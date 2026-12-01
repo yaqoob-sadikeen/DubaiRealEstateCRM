@@ -1,0 +1,500 @@
+status: exited
+stdout file: /figaro/tool-output/bash/4/stdout (48629 bytes)
+stderr file: /figaro/tool-output/bash/4/stderr (0 bytes)
+exit code: 0
+
+--- stdout ---
+--- Mobile outline ---
+/tmp/svish-vite/src/mobile/MobileApp.tsx:17:type MobilePage =
+/tmp/svish-vite/src/mobile/MobileApp.tsx:26:type Sheet = "quick" | "filters" | "call" | "lead" | "task" | "note" | "edit" | "actions" | null;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:27:type CallEntry = { outcome: string; note: string; when: string };
+/tmp/svish-vite/src/mobile/MobileApp.tsx:28:type LeadFilters = { stage: string; source: string; agent: string; overdue: boolean };
+/tmp/svish-vite/src/mobile/MobileApp.tsx:30:type MobileAppProps = {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:56:function MobileBadge({ stage }: { stage: Stage }) {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:68:function MobileAvatar({ name }: { name: string }) {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:80:function BottomSheet({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:108:function OfflineBanner({ onRetry }: { onRetry: () => void }) {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:120:function InstallBanner() {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:121:  const [prompt, setPrompt] = useState<Event | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:122:  const [visible, setVisible] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:123:  const [ios, setIos] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:162:function MobileHome({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:175:  const [favorites, setFavorites] = useState<number[]>([]);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:367:function SwipeLeadCard({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:377:  const [offset, setOffset] = useState(0);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:433:function MobileLeads({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:452:  const [query, setQuery] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:453:  const [view, setView] = useState("All");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:454:  const [visible, setVisible] = useState(10);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:455:  const [refreshing, setRefreshing] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:456:  const [mode, setMode] = useState<"List" | "Board" | "Calendar">("List");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:563:function MobileLeadDetail({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:588:  const [tab, setTab] = useState("Overview");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:589:  const [preview, setPreview] = useState<string | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:590:  const [uploaded, setUploaded] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:777:function MobileInfo({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:806:function MobileTasks({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:851:function MobilePipeline({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:861:  const [stage, setStage] = useState<Stage>("New");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:862:  const [agent, setAgent] = useState("All agents");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:863:  const [source, setSource] = useState("All sources");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:954:function MobileTeam({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:967:  const [selected, setSelected] = useState<TeamMember | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:968:  const [adding, setAdding] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:969:  const [name, setName] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:970:  const [email, setEmail] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:971:  const [newRole, setNewRole] = useState<Role>("Agent");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1082:function MobileSettings({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1091:  const [theme, setTheme] = useState<"Light" | "Dark" | "System">(
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1094:  const [language, setLanguage] = useState<"English" | "العربية">("English");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1095:  const [passwordOpen, setPasswordOpen] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1096:  const [termsOpen, setTermsOpen] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1097:  const [biometricSupported, setBiometricSupported] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1098:  const [biometricEnabled, setBiometricEnabled] = useState(
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1101:  const [channels, setChannels] = useState({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1107:  const [types, setTypes] = useState({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1113:  const [crmStages, setCrmStages] = useState<string[]>(() => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1117:  const [crmSources, setCrmSources] = useState<string[]>(() => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1449:function QuickActions({ choose }: { choose: (sheet: Sheet) => void }) {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1474:function LogCallSheet({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1487:  const [leadId, setLeadId] = useState(selectedLead?.id ?? leads[0]?.id);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1488:  const [outcome, setOutcome] = useState("Answered");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1489:  const [note, setNote] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1490:  const [followup, setFollowup] = useState("Tomorrow");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1563:function QuickLeadSheet({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1579:  const [more, setMore] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1580:  const [name, setName] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1581:  const [phone, setPhone] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1582:  const [nationality, setNationality] = useState("Indian");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1583:  const [source, setSource] = useState("Bayut");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1584:  const [purpose, setPurpose] = useState<Lead["purpose"]>("Investment");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1585:  const [budget, setBudget] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1754:function EditLeadSheet({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1765:  const [name, setName] = useState(lead.name);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1766:  const [phone, setPhone] = useState(lead.phone);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1767:  const [email, setEmail] = useState(lead.email);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1768:  const [budget, setBudget] = useState(String(lead.budget));
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1769:  const [purpose, setPurpose] = useState<Lead["purpose"]>(lead.purpose);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1830:export default function MobileApp({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1841:  const [page, setPage] = useState<MobilePage>("home");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1842:  const [sheet, setSheet] = useState<Sheet>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1843:  const [selected, setSelected] = useState<Lead | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1844:  const [actionLead, setActionLead] = useState<Lead | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1845:  const [activities, setActivities] = useState<Record<number, CallEntry[]>>({});
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1846:  const [toast, setToast] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1847:  const [online, setOnline] = useState(navigator.onLine);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1848:  const [feature, setFeature] = useState<FeatureKey | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1849:  const [checkedIn, setCheckedIn] = useState(false);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1850:  const [tasks, setTasks] = useState(initialTasks);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1851:  const [filters, setFilters] = useState<LeadFilters>({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:5:export type FeatureKey =
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:48:export function MobileMore({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:171:export function FeaturePage({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:229:function Notifications({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:230:  const [items, setItems] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:289:function Chat({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:290:  const [messages, setMessages] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:294:  const [text, setText] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:327:function Calendar({ leads }: { leads: Lead[] }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:328:  const [selected, setSelected] = useState(20);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:329:  const [view, setView] = useState<"Month" | "Agenda">("Month");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:330:  const [month, setMonth] = useState(4);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:390:function Meetings({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:391:  const [meetings, setMeetings] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:454:function Attendance({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:455:  const [checkedIn, setCheckedIn] = useState(false);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:456:  const [stamp, setStamp] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:481:function League() {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:517:function Reports({ leads }: { leads: Lead[] }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:518:  const [period, setPeriod] = useState("This month");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:572:function Targets({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:573:  const [target, setTarget] = useState(10000000);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:603:function Commissions() {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:604:  const [selected, setSelected] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:644:function Payments({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:645:  const [paid, setPaid] = useState<number[]>([1]);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:681:function Score() {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:708:function SharedPool({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:752:function SavedViews({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:753:  const [views, setViews] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:758:  const [name, setName] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:806:function Documents({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:807:  const [documents, setDocuments] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:850:function TodaysWork({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:851:  const [done, setDone] = useState<number[]>([]);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:899:function Portfolio({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:900:  const [sent, setSent] = useState<number[]>([]);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:931:function ContentDashboard({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:932:  const [posts, setPosts] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:977:function Support({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:978:  const [message, setMessage] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:979:  const [sent, setSent] = useState(false);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1023:function Assistant() {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1024:  const [messages, setMessages] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1027:  const [text, setText] = useState("");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1065:export function LeadCalendar({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1072:  const [selected, setSelected] = useState(20);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1096:export function LeadBoard({
+--- Mobile key features ---
+/tmp/svish-vite/src/mobile/MobileApp.tsx:8:  sources,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:14:import { FeatureKey, FeaturePage, LeadBoard, LeadCalendar, MobileMore } from "./MobileFeatures";
+/tmp/svish-vite/src/mobile/MobileApp.tsx:21:  | "pipeline"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:26:type Sheet = "quick" | "filters" | "call" | "lead" | "task" | "note" | "edit" | "actions" | null;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:27:type CallEntry = { outcome: string; note: string; when: string };
+/tmp/svish-vite/src/mobile/MobileApp.tsx:28:type LeadFilters = { stage: string; source: string; agent: string; overdue: boolean };
+/tmp/svish-vite/src/mobile/MobileApp.tsx:46:  pipeline: "Pipeline",
+/tmp/svish-vite/src/mobile/MobileApp.tsx:121:  const [prompt, setPrompt] = useState<Event | null>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:130:    const handler = (event: Event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:131:      event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:132:      setPrompt(event);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:135:    window.addEventListener("beforeinstallprompt", handler);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:136:    return () => window.removeEventListener("beforeinstallprompt", handler);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:142:    await (prompt as Event & { prompt: () => Promise<void> }).prompt();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:167:  onAssign,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:173:  onAssign: (lead: Lead, agent: string) => void;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:199:              <a href={`tel:${lead.phone}`} onClick={(event) => event.stopPropagation()}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:204:                target="_blank"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:205:                onClick={(event) => event.stopPropagation()}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:217:          ["Viewings", "9", "calendar"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:239:                  <Icon name={index === 0 ? "phone" : index === 1 ? "document" : "calendar"} />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:244:                    {lead.source} · {lead.overdue ? "Overdue" : "Due today"}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:286:      <section className="m-card m-pipeline-mini">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:289:            <h2>Pipeline snapshot</h2>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:296:            <div className="m-pipeline-row" key={stage}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:308:      <section className="m-card m-source-mini">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:311:            <h2>Leads by source</h2>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:315:        <div className="m-source-bars">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:316:          {sources.map((source, index) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:317:            const count = leads.filter((lead) => lead.source === source).length;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:319:              <div key={source}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:326:                <span>{source === "Property Finder" ? "PF" : source.split(" ")[0]}</span>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:336:              <h2>Unassigned leads</h2>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:341:            .filter((lead) => lead.agent === "Unassigned")
+/tmp/svish-vite/src/mobile/MobileApp.tsx:348:                  <small>{lead.source}</small>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:350:                <select value={lead.agent} onChange={(event) => onAssign(lead, event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:351:                  <option>Unassigned</option>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:394:        onTouchStart={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:395:          touchX.current = event.touches[0].clientX;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:397:        onTouchMove={(event) =>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:398:          setOffset(Math.max(-110, Math.min(110, event.touches[0].clientX - touchX.current)))
+/tmp/svish-vite/src/mobile/MobileApp.tsx:420:            {lead.agent !== "Unassigned" && <MobileAvatar name={lead.agent} />}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:424:            <Icon name="calendar" size={16} />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:456:  const [mode, setMode] = useState<"List" | "Board" | "Calendar">("List");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:459:    const matchesSearch =
+/tmp/svish-vite/src/mobile/MobileApp.tsx:464:      (view === "Unassigned" && lead.agent === "Unassigned") ||
+/tmp/svish-vite/src/mobile/MobileApp.tsx:468:      (filters.source === "All sources" || lead.source === filters.source) &&
+/tmp/svish-vite/src/mobile/MobileApp.tsx:471:    return matchesSearch && matchesView && matchesFilters;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:476:      onTouchStart={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:477:        if (window.scrollY === 0) touchY.current = event.touches[0].clientY;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:479:      onTouchEnd={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:480:        if (window.scrollY === 0 && event.changedTouches[0].clientY - touchY.current > 80) {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:493:        {(["List", "Board", "Calendar"] as const).map((item) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:504:      {mode === "Calendar" && <LeadCalendar leads={filtered} openLead={openLead} />}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:507:          <div className="m-search">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:508:            <Icon name="search" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:511:              onChange={(event) => setQuery(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:512:              placeholder="Search name or phone"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:519:            {["All", "My leads", ...(role !== "Agent" ? ["Unassigned"] : []), "Overdue"].map(
+/tmp/svish-vite/src/mobile/MobileApp.tsx:569:  onAssignment,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:581:  onAssignment: (agent: string) => void;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:610:              onChange={(event) => onUpdate({ ...lead, stage: event.target.value as Stage })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:622:          <a href={`https://wa.me/${lead.phone.replace(/\D/g, "")}`} target="_blank">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:628:        {["Overview", "Timeline", "Tasks", "Documents"].map((item) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:638:              <label className="m-mobile-assignment">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:640:                <select value={lead.agent} onChange={(event) => onAssignment(event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:641:                  <option>Unassigned</option>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:648:                <small>Select Unassigned to revoke the current agent’s access.</small>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:670:              title="Requirements"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:685:              <Icon name="phone" /> Log a call
+/tmp/svish-vite/src/mobile/MobileApp.tsx:694:                  <strong>Call · {entry.outcome}</strong>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:695:                  <p>{entry.note || "No note added"}</p>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:706:                <p>Shared property brochure and payment plan.</p>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:725:        {tab === "Documents" && (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:726:          <section className="m-card m-documents">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:728:              <img src={preview} alt="Document preview" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:732:            <h2>{preview ? "Document preview" : "Add a document"}</h2>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:733:            <select aria-label="Document type">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:749:                  onChange={(event) => upload(event.target.files?.[0])}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:754:                <input type="file" onChange={(event) => upload(event.target.files?.[0])} />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:762:                notify("Document uploaded privately");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:765:              {uploaded ? "Uploaded" : "Upload document"}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:768:              <Icon name="lock" size={16} /> Sensitive documents are stored privately.
+/tmp/svish-vite/src/mobile/MobileApp.tsx:851:function MobilePipeline({
+/tmp/svish-vite/src/mobile/MobileApp.tsx:863:  const [source, setSource] = useState("All sources");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:869:      (source === "All sources" || lead.source === source),
+/tmp/svish-vite/src/mobile/MobileApp.tsx:874:      onTouchStart={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:875:        touchX.current = event.touches[0].clientX;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:877:      onTouchEnd={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:878:        const distance = event.changedTouches[0].clientX - touchX.current;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:883:      <div className="m-pipeline-filters">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:884:        <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:892:        <select value={source} onChange={(event) => setSource(event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:893:          <option>All sources</option>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:894:          {sources.map((item) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:911:      <div className="m-pipeline-heading">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:918:      <div className="m-pipeline-list">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:922:            <article className="m-pipeline-card" key={lead.id}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:923:              <button className="m-pipeline-main" onClick={() => openLead(lead)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:935:                  onChange={(event) => onMove(lead, event.target.value as Stage)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1008:                onChange={(event) => setSelected({ ...selected, role: event.target.value as Role })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1020:                onChange={(event) => setSelected({ ...selected, active: event.target.checked })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1042:            onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1043:              event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1054:              <input value={name} onChange={(event) => setName(event.target.value)} required />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1062:                onChange={(event) => setEmail(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1068:              <select value={newRole} onChange={(event) => setNewRole(event.target.value as Role)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1110:    meetings: true,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1117:  const [crmSources, setCrmSources] = useState<string[]>(() => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1118:    const saved = localStorage.getItem("svish-mobile-sources");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1119:    return saved ? JSON.parse(saved) : sources;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1124:    document.documentElement.dataset.mobileTheme = theme.toLowerCase();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1129:    localStorage.setItem("svish-mobile-sources", JSON.stringify(crmSources));
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1130:  }, [crmStages, crmSources]);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1133:    document.documentElement.dir = language === "العربية" ? "rtl" : "ltr";
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1134:    document.documentElement.lang = language === "العربية" ? "ar" : "en";
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1136:      document.documentElement.dir = "ltr";
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1306:            ["leads", "New leads", "When a lead is assigned to you", "users"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1307:            ["followups", "Follow-up reminders", "Due & overdue follow-ups", "calendar"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1308:            ["meetings", "Meetings", "Upcoming & scheduled meetings", "phone"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1309:            ["broadcasts", "Broadcasts", "Team-wide announcements", "edit"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1310:          ].map(([key, title, note, icon]) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1318:                <small>{note}</small>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1339:              onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1340:                event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1374:            <Icon name="document" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1383:              staff. Sensitive identity documents are encrypted and access is logged.
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1392:            <h3>Pipeline stages</h3>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1397:                  onChange={(event) =>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1400:                        itemIndex === index ? event.target.value : item,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1417:            <h3>Lead sources</h3>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1418:            {crmSources.map((source, index) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1419:              <div key={`${source}-${index}`}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1421:                  value={source}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1422:                  onChange={(event) =>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1423:                    setCrmSources(
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1424:                      crmSources.map((item, itemIndex) =>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1425:                        itemIndex === index ? event.target.value : item,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1432:                    setCrmSources(crmSources.filter((_, itemIndex) => itemIndex !== index))
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1439:            <button onClick={() => setCrmSources([...crmSources, "New source"])}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1440:              <Icon name="plus" /> Add source
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1452:    ["call", "Log a call", "Record an outcome in seconds", "phone"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1454:    ["note", "Add note", "Save a quick client note", "edit"],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1458:      {actions.map(([sheet, label, note, icon]) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1465:            <small>{note}</small>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1485:  onSave: (lead: Lead, outcome: string, note: string, followup: string) => void;
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1488:  const [outcome, setOutcome] = useState("Answered");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1489:  const [note, setNote] = useState("");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1491:  const noteRef = useRef<HTMLInputElement>(null);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1492:  useEffect(() => noteRef.current?.focus(), []);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1495:    <BottomSheet title="Log a call" onClose={onClose} full>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1498:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1499:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1500:          if (lead) onSave(lead, outcome, note, followup);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1505:          <select value={leadId} onChange={(event) => setLeadId(Number(event.target.value))}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1514:          <legend>Outcome</legend>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1515:          <div className="m-outcome-chips">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1520:                  className={outcome === item ? "active" : ""}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1521:                  onClick={() => setOutcome(item)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1531:          Quick note <span>Optional</span>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1533:            ref={noteRef}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1534:            value={note}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1535:            onChange={(event) => setNote(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1574:    source: string,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1583:  const [source, setSource] = useState("Bayut");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1590:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1591:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1592:          onSave(name, phone, nationality, source, purpose, Number(budget));
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1600:            onChange={(event) => setName(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1618:              onChange={(event) => setPhone(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1626:            <select value={nationality} onChange={(event) => setNationality(event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1635:            Source
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1636:            <select value={source} onChange={(event) => setSource(event.target.value)}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1637:              {sources.map((item) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1647:            onChange={(event) => setPurpose(event.target.value as Lead["purpose"])}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1661:            onChange={(event) => setBudget(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1739:              <input placeholder="Optional source detail" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1774:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1775:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1781:          <input value={name} onChange={(event) => setName(event.target.value)} required />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1789:            onChange={(event) => setPhone(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1799:            onChange={(event) => setEmail(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1808:            onChange={(event) => setBudget(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1815:            onChange={(event) => setPurpose(event.target.value as Lead["purpose"])}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1853:    source: "All sources",
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1860:    document.documentElement.dataset.mobileTheme =
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1862:    window.addEventListener("online", update);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1863:    window.addEventListener("offline", update);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1865:      window.removeEventListener("online", update);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1866:      window.removeEventListener("offline", update);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1882:  const saveCall = (lead: Lead, outcome: string, note: string, followup: string) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1888:      [lead.id]: [{ outcome, note, when: `Today, ${when}` }, ...(current[lead.id] ?? [])],
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1900:    source: string,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1923:        source,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1928:        agent: role === "Agent" ? userName : "Unassigned",
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1953:          assigneeName={userName}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1973:          onAssignment={(agent) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1977:              agent === "Unassigned"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:1979:                : `${selected.name} assigned to ${agent}`,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2026:        <button aria-label="Search" onClick={() => navigate("leads")}>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2027:          <Icon name="search" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2037:            onAssign={(lead, agent) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2042:                agent === "Unassigned"
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2044:                  : `${lead.name} assigned to ${agent}`,
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2070:        {page === "pipeline" && (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2071:          <MobilePipeline
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2143:          className={page === "pipeline" ? "active" : ""}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2144:          onClick={() => navigate("pipeline")}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2146:          <Icon name="pipeline" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2147:          <span>Pipeline</span>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2169:                onChange={(event) => setFilters({ ...filters, stage: event.target.value })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2178:              Source
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2180:                value={filters.source}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2181:                onChange={(event) => setFilters({ ...filters, source: event.target.value })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2183:                <option>All sources</option>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2184:                {sources.map((source) => (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2185:                  <option key={source}>{source}</option>
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2190:              Assigned agent
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2193:                onChange={(event) => setFilters({ ...filters, agent: event.target.value })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2205:                onChange={(event) => setFilters({ ...filters, overdue: event.target.checked })}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2218:            <a href={`https://wa.me/${actionLead.phone.replace(/\D/g, "")}`} target="_blank">
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2222:              <Icon name="phone" /> Log a call
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2225:              <Icon name="pipeline" />
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2228:                onChange={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2232:                        ? { ...item, stage: event.target.value as Stage }
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2260:              <Icon name="calendar" /> Snooze follow-up
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2277:      {(sheet === "task" || sheet === "note") && (
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2279:          title={sheet === "task" ? "Add task" : "Add note"}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2284:            onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2285:              event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2286:              const form = new FormData(event.currentTarget);
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2301:              notify(sheet === "task" ? "Task added" : "Note saved");
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2305:              {sheet === "task" ? "Task" : "Note"}
+/tmp/svish-vite/src/mobile/MobileApp.tsx:2309:                placeholder={sheet === "task" ? "What needs to be done?" : "Write a quick note…"}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:7:  | "calendar"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:8:  | "meetings"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:13:  | "targets"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:15:  | "payments"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:19:  | "documents"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:21:  | "portfolio"
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:27:  chat: "Team chat",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:28:  calendar: "Calendar",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:29:  meetings: "Meetings",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:34:  targets: "Targets",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:36:  payments: "Booking payments",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:38:  pool: "Shared pool",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:39:  saved: "Search & saved views",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:40:  documents: "Documents",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:42:  portfolio: "Client portfolio",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:76:        ["chat", "Team chat", "message"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:78:        ["calendar", "Calendar", "calendar"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:79:        ["meetings", "Meetings", "users"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:80:        ["attendance", "Attendance", "calendar"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:88:        ["reports", "Reports", "pipeline"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:89:        ["targets", "Targets", "briefcase"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:90:        ["commissions", "Commissions", "document"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:91:        ["payments", "Booking payments", "check"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:98:        ["pool", "Shared pool", "users"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:99:        ["saved", "Search & saved views", "search"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:100:        ["documents", "Documents", "document"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:106:        ["portfolio", "Client portfolio", "briefcase"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:161:        <Icon name={checkedIn ? "check" : "calendar"} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:175:  assigneeName,
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:183:  assigneeName: string;
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:200:        {feature === "calendar" && <Calendar leads={leads} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:201:        {feature === "meetings" && <Meetings notify={notify} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:205:        {feature === "targets" && <Targets notify={notify} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:207:        {feature === "payments" && <Payments notify={notify} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:213:            assigneeName={assigneeName}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:218:        {feature === "documents" && <Documents notify={notify} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:220:        {feature === "portfolio" && <Portfolio notify={notify} />}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:247:      title: "Lead assigned",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:248:      copy: "Ishaan Patel was assigned to you",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:306:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:307:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:316:          onChange={(event) => setText(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:327:function Calendar({ leads }: { leads: Lead[] }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:335:      <div className="m-calendar-switch">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:344:        <section className="m-calendar-card m-card">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:350:          <div className="m-calendar-grid">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:390:function Meetings({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:391:  const [meetings, setMeetings] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:410:          setMeetings([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:411:            ...meetings,
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:413:              title: "New client meeting",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:414:              client: "Unassigned client",
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:419:          notify("Meeting scheduled");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:422:        <Icon name="plus" /> Schedule meeting
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:425:        {meetings.map((meeting, index) => (
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:427:            className={meeting.done ? "is-done" : ""}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:429:              setMeetings(
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:430:                meetings.map((item, itemIndex) =>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:434:              notify(meeting.done ? "Meeting reopened" : "Meeting completed");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:436:            key={`${meeting.title}-${index}`}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:442:              <strong>{meeting.title}</strong>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:443:              <small>{meeting.client}</small>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:444:              <time>{meeting.time}</time>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:446:            <Icon name={meeting.done ? "check" : "chevron"} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:465:        <Icon name={checkedIn ? "check" : "calendar"} size={30} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:552:          <small>Calls, notes & meetings</small>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:572:function Targets({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:573:  const [target, setTarget] = useState(10000000);
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:576:    <section className="m-targets">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:578:        <span>MONTHLY SALES TARGET</span>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:579:        <strong>AED {(target / 1000000).toFixed(1)}M</strong>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:581:          <i style={{ width: `${Math.min((achieved / target) * 100, 100)}%` }} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:584:          AED 6.2M achieved <b>{Math.round((achieved / target) * 100)}%</b>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:588:        Update personal target
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:592:          value={target}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:593:          onChange={(event) => setTarget(Number(event.target.value))}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:596:      <button className="m-primary" onClick={() => notify("Target updated")}>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:597:        Save target
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:620:              <Icon name="document" />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:644:function Payments({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:648:    ["Dilani Jayawardena", "Booking payment", "AED 25,000"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:659:            notify(paid.includes(index) ? "Payment marked pending" : "Payment marked received");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:711:  assigneeName,
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:716:  assigneeName: string;
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:719:  const pool = leads.filter((lead) => lead.agent === "Unassigned");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:722:      <p className="m-feature-intro">Claim an unassigned lead to add it to your active pipeline.</p>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:724:        {pool.length === 0 && <p className="m-empty-feature">The shared pool is clear.</p>}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:730:                  item.id === lead.id ? { ...item, agent: assigneeName } : item,
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:741:                {lead.source} · {lead.purpose}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:763:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:764:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:773:          onChange={(event) => setName(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:784:              <Icon name="search" />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:788:              <small>Saved lead search</small>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:792:              onClick={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:793:                event.stopPropagation();
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:806:function Documents({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:807:  const [documents, setDocuments] = useState([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:814:        <Icon name="upload" /> Upload document
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:818:          onChange={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:819:            const file = event.target.files?.[0];
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:821:            setDocuments([
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:823:              ...documents,
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:825:            notify("Document added privately");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:830:        <Icon name="lock" /> Sensitive documents are stored privately.
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:833:        {documents.map(([name, info]) => (
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:836:              <Icon name="document" />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:854:    ["Marina Gate viewing", "Meeting · 4:00 PM"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:855:    ["Send payment plan comparison", "Task · Before 6:00 PM"],
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:886:              <Icon name={done.includes(index) ? "check" : "calendar"} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:899:function Portfolio({ notify }: { notify: (message: string) => void }) {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:907:    <section className="m-portfolio">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:919:              notify("Portfolio shared with client");
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:985:        <p>Support will respond in Team chat shortly.</p>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:994:      onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:995:        event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1014:          onChange={(event) => setMessage(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1025:    { text: "Ask me about your leads, tasks, pipeline, or today’s priorities.", mine: false },
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1038:        onSubmit={(event) => {
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1039:          event.preventDefault();
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1054:          onChange={(event) => setText(event.target.value)}
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1065:export function LeadCalendar({
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1078:    <div className="m-inline-calendar">
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1079:      <Calendar leads={leads} />
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1126:                      <small>{lead.source}</small>
+/tmp/svish-vite/src/mobile/MobileFeatures.tsx:1132:                    onChange={(event) => moveLead(lead, event.target.value as Stage)}
+
+--- stderr ---

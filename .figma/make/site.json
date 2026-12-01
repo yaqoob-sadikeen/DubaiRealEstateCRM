@@ -1,0 +1,10 @@
+{
+  "description": "A mobile-friendly CRM for Dubai real estate teams to manage buyer and investor leads, track follow-ups and deals, and coordinate agents.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

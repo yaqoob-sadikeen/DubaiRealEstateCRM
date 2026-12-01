@@ -1,0 +1,1563 @@
+status: exited
+stdout file: /figaro/tool-output/bash/5/stdout (54660 bytes)
+stderr file: /figaro/tool-output/bash/5/stderr (0 bytes)
+exit code: 0
+
+OUTPUT TRUNCATED: the head-and-tail previews below are INCOMPLETE; the middle is omitted. Complete output is saved at the stdout/stderr paths above. If your task depends on omitted content, you MUST use `read` on the relevant file and follow its continuation offsets through the required content before generating or changing code. Do not guess or infer omitted content from the preview. Reading with bash again can truncate again.
+
+--- stdout (head + tail; full output in file above) ---
+--- App chunks: startup/data state ---
+import { useEffect, useMemo, useState } from "react";
+import { Icon } from "./components/Icon";
+import MobileApp from "./mobile/MobileApp";
+import {
+  areas,
+  initialLeads,
+  initialTasks,
+  Lead,
+  Role,
+  sources,
+  Stage,
+  stageColors,
+  StaffCredential,
+  staffCredentials,
+  TaskItem,
+  team,
+} from "./data/mockData";
+
+type Page = "dashboard" | "leads" | "pipeline" | "tasks" | "team" | "settings" | "more";
+type InterestedProperty = {
+  id: number;
+  name: string;
+  detail: string;
+  price: string;
+};
+
+const money = (value: number, currency = "AED") =>
+  new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value) +
+  ` ${currency}`;
+
+function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
+  const initials = name
+    .split(" ")
+    .map((part) => part[0])
+    .slice(0, 2)
+    .join("");
+  return <span className={`avatar avatar-${size}`}>{initials}</span>;
+}
+
+function Badge({ stage }: { stage: Stage }) {
+  return (
+    <span
+      className="stage-badge"
+      style={{ color: stageColors[stage], background: `${stageColors[stage]}14` }}
+    >
+      <i style={{ background: stageColors[stage] }} />
+      {stage}
+    </span>
+  );
+}
+
+function Brand({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`brand ${compact ? "brand-compact" : ""}`}>
+      <img src="/svish-realty-logo.png" alt="Svish Realty" />
+    </div>
+  );
+}
+
+function Login({
+  accounts,
+  onLogin,
+}: {
+  accounts: StaffCredential[];
+  onLogin: (account: StaffCredential) => void;
+}) {
+  const [show, setShow] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [email, setEmail] = useState("suhail@svishrealty.com");
+  const [password, setPassword] = useState("Suhail@2026");
+  const [error, setError] = useState("");
+  const [showAccounts, setShowAccounts] = useState(false);
+  const biometricEmail = localStorage.getItem("svish-biometric-email");
+  const biometricEnabled = localStorage.getItem("svish-biometric-enabled") === "true";
+  const biometricLogin = async () => {
+    if (!biometricEnabled || !biometricEmail || !("PublicKeyCredential" in window)) return;
+    try {
+      const credential = await navigator.credentials.get({
+        publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          userVerification: "required",
+          timeout: 60000,
+        },
+      });
+      const account = accounts.find((item) => item.email === biometricEmail);
+      if (credential && account) onLogin(account);
+    } catch {
+      setError("Biometric verification was cancelled or unavailable.");
+    }
+  };
+  return (
+    <div className="login-page">
+      <div className="login-brand-panel">
+        <div className="login-pattern" />
+        <div className="login-brand-content">
+          <Brand />
+          <div className="login-quote">
+            <span>UAE REAL ESTATE CRM</span>
+            <h1>
+              Relationships first.
+              <br />
+              Opportunities followed.
+            </h1>
+            <p>One calm, focused workspace for every client conversation and property journey.</p>
+          </div>
+          <small>Dubai, United Arab Emirates</small>
+        </div>
+      </div>
+      <div className="login-form-panel">
+        <form
+          className="login-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const account = accounts.find(
+              (item) =>
+                item.email.toLowerCase() === email.trim().toLowerCase() &&
+                item.password === password,
+            );
+            if (!account) {
+              setError("Email or password is incorrect.");
+              return;
+            }
+            setError("");
+            onLogin(account);
+          }}
+        >
+          <div className="mobile-login-brand">
+            <Brand />
+          </div>
+          <span className="eyebrow">STAFF PORTAL</span>
+          <h2>Welcome back</h2>
+          <p>Sign in to access your workspace.</p>
+          <label>
+            Email address
+            <input
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@svishrealty.com"
+            />
+          </label>
+          <label>
+            Password
+            <div className="password-wrap">
+              <input
+                type={show ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              <button type="button" onClick={() => setShow(!show)}>
+                <Icon name="eye" />
+              </button>
+            </div>
+          </label>
+          <div className="remember-row">
+            <label>
+              <input type="checkbox" defaultChecked /> Remember me
+            </label>
+            <button type="button" className="link-btn" onClick={() => setResetSent(true)}>
+              {resetSent ? "Reset link sent" : "Forgot password?"}
+            </button>
+          </div>
+          {error && <p className="login-error">{error}</p>}
+          <button className="primary-btn login-btn">
+            Sign in <Icon name="arrow" />
+          </button>
+          {biometricEnabled && biometricEmail && (
+            <button type="button" className="biometric-login-btn" onClick={biometricLogin}>
+              <Icon name="lock" /> Unlock with device biometrics
+            </button>
+          )}
+          <p className="privacy-copy">
+            <Icon name="lock" size={13} /> Secure access for invited staff only
+          </p>
+          <button
+            type="button"
+            className="demo-accounts-toggle"
+            onClick={() => setShowAccounts(!showAccounts)}
+          >
+            {showAccounts ? "Hide demo staff credentials" : "View demo staff credentials"}
+          </button>
+          {showAccounts && (
+            <div className="demo-accounts">
+              {accounts.map((account) => (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmail(account.email);
+                    setPassword(account.password);
+                    setShowAccounts(false);
+                    setError("");
+                  }}
+                  key={account.email}
+                >
+                  <span>
+                    <strong>{account.name}</strong>
+                    <small>{account.role}</small>
+                  </span>
+                  <code>
+                    {account.email}
+                    <br />
+                    {account.password}
+                  </code>
+                </button>
+              ))}
+            </div>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Sidebar({
+  page,
+  setPage,
+  role,
+  userName,
+  userEmail,
+  taskCount,
+  onLogout,
+  collapsed,
+  setCollapsed,
+  mobileOpen,
+  setMobileOpen,
+}: {
+  page: Page;
+  setPage: (p: Page) => void;
+  role: Role;
+  userName: string;
+  userEmail: string;
+  taskCount: number;
+  onLogout: () => void;
+  collapsed: boolean;
+  setCollapsed: (v: boolean) => void;
+  mobileOpen: boolean;
+  setMobileOpen: (v: boolean) => void;
+}) {
+  const [accountOpen, setAccountOpen] = useState(false);
+  const nav: Array<[Page, string, string]> = [
+    ["dashboard", "Dashboard", "grid"],
+    ["leads", "Leads", "users"],
+    ["pipeline", "Pipeline", "pipeline"],
+    ["tasks", "Tasks", "check"],
+    ...(role !== "Agent" ? [["team", "Team", "briefcase"] as [Page, string, string]] : []),
+    ...(role === "Admin" ? [["settings", "Settings", "settings"] as [Page, string, string]] : []),
+    ["more", "More", "more"],
+  ];
+  return (
+    <>
+      {mobileOpen && (
+        <button className="scrim" onClick={() => setMobileOpen(false)} aria-label="Close menu" />
+      )}
+      <aside
+        className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
+      >
+        <div className="sidebar-head">
+          <Brand compact={collapsed} />
+          <button className="collapse-btn" onClick={() => setCollapsed(!collapsed)}>
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
+        <nav>
+          <span className="nav-label">WORKSPACE</span>
+          {nav.map(([id, label, icon]) => (
+            <button
+              key={id}
+              className={page === id ? "active" : ""}
+              onClick={() => {
+                setPage(id);
+                setMobileOpen(false);
+              }}
+            >
+              <Icon name={icon} />
+              <span>{label}</span>
+              {id === "tasks" && <em>{taskCount}</em>}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-help">
+          <div className="help-icon">?</div>
+          <div>
+            <strong>Need help?</strong>
+            <span>View the team guide</span>
+          </div>
+        </div>
+        <div className="sidebar-user">
+          <Avatar name={userName} />
+          <div>
+            <strong>{userName}</strong>
+            <span>{role}</span>
+          </div>
+          <button
+            className="sidebar-account-trigger"
+            onClick={() => setAccountOpen(!accountOpen)}
+            aria-label="Account options"
+            aria-expanded={accountOpen}
+          >
+            <Icon name="more" />
+          </button>
+          {accountOpen && (
+            <div className="sidebar-account-menu">
+              <div>
+                <Avatar name={userName} />
+                <span>
+                  <strong>{userName}</strong>
+                  <small>{userEmail}</small>
+                </span>
+              </div>
+              <button onClick={onLogout}>
+                <Icon name="logout" /> Log out
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function Topbar({
+  role,
+  userName,
+  setMobileOpen,
+}: {
+  role: Role;
+  userName: string;
+  setMobileOpen: (v: boolean) => void;
+}) {
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([
+    {
+      id: 1,
+      title: "Follow-up due",
+      detail: "Call Aarav Malhotra before 2:30 PM",
+      time: "12 min ago",
+      read: false,
+    },
+    {
+      id: 2,
+      title: "Viewing confirmed",
+      detail: "Marina Gate viewing confirmed for 4:00 PM",
+      time: "1 hr ago",
+      read: false,
+    },
+    {
+      id: 3,
+      title: "Lead assigned",
+      detail: "Ishaan Patel was assigned to your team",
+      time: "Yesterday",
+      read: false,
+    },
+    {
+      id: 4,
+      title: "Task completed",
+      detail: "Payment plan comparison was completed",
+      time: "Yesterday",
+      read: true,
+    },
+  ]);
+  return (
+    <header className="topbar">
+      <button className="mobile-menu" onClick={() => setMobileOpen(true)}>
+        <Icon name="menu" />
+      </button>
+      <div className="topbar-actions">
+        <button
+          className="icon-btn notification"
+          onClick={() => setNotificationsOpen(!notificationsOpen)}
+          aria-expanded={notificationsOpen}
+        >
+          <Icon name="bell" />
+          {notifications.some((item) => !item.read) && <i />}
+        </button>
+        {notificationsOpen && (
+          <section className="desktop-notifications">
+            <header>
+              <div>
+                <h2>Notifications</h2>
+                <span>{notifications.filter((item) => !item.read).length} unread</span>
+              </div>
+              <button
+                onClick={() =>
+                  setNotifications(notifications.map((item) => ({ ...item, read: true })))
+                }
+              >
+                Mark all read
+              </button>
+            </header>
+            {notifications.slice(0, 4).map((item) => (
+              <button
+                className={item.read ? "" : "unread"}
+                onClick={() =>
+                  setNotifications(
+                    notifications.map((entry) =>
+                      entry.id === item.id ? { ...entry, read: true } : entry,
+                    ),
+                  )
+                }
+                key={item.id}
+              >
+                <span>
+                  <Icon name="bell" />
+                </span>
+                <div>
+                  <strong>{item.title}</strong>
+                  <p>{item.detail}</p>
+                  <small>{item.time}</small>
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
+        <div className="top-avatar">
+          <Avatar name={userName} />
+          <span>{role}</span>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function PageHeader({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="page-header">
+      <div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      <div className="page-actions">{children}</div>
+    </div>
+  );
+}
+
+function Dashboard({
+  role,
+  userName,
+  leads,
+  agents,
+  onOpenLead,
+  onAssign,
+}: {
+  role: Role;
+  userName: string;
+  leads: Lead[];
+  agents: typeof team;
+  onOpenLead: (lead: Lead) => void;
+  onAssign: (lead: Lead, agent: string) => void;
+}) {
+  const followups = leads.filter((l) => l.nextFollowUp.startsWith("Today")).slice(0, 4);
+  const sourceCounts = sources.map((source) => ({
+    source,
+    count: leads.filter((l) => l.source === source).length,
+  }));
+  const maxSource = Math.max(...sourceCounts.map((s) => s.count));
+  const agentCounts = team
+    .filter((m) => m.role === "Agent")
+    .map((m) => ({ ...m, count: leads.filter((l) => l.agent === m.name).length }));
+  const stageCounts = (Object.keys(stageColors) as Stage[])
+    .filter((s) => s !== "Lost")
+    .map((stage) => ({ stage, count: leads.filter((l) => l.stage === stage).length }));
+  return (
+    <>
+      <PageHeader
+        title={`Good morning, ${userName.split(" ")[0]}`}
+        description="Here’s what needs your attention today."
+      >
+        <button className="date-btn">
+          <Icon name="calendar" /> May 20 – May 26
+        </button>
+      </PageHeader>
+      <div className="stat-grid">
+        {[
+          ["New leads this week", "18", "+12%", "users", "navy"],
+          ["Follow-ups due today", "7", "2 overdue", "phone", "red"],
+          ["Viewings this week", "9", "3 today", "calendar", "gold"],
+          ["Deals in progress", "6", "AED 18.4M", "briefcase", "green"],
+        ].map(([label, value, note, icon, color]) => (
+          <div className="stat-card" key={label}>
+            <div className={`stat-icon ${color}`}>
+              <Icon name={icon} />
+            </div>
+            <span>{label}</span>
+            <strong>{value}</strong>
+            <small className={color === "red" ? "danger" : ""}>{note}</small>
+          </div>
+        ))}
+      </div>
+      <div className="dashboard-grid">
+        <section className="panel followups-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Follow-ups due today</h2>
+              <p>Stay on top of your client conversations.</p>
+            </div>
+            <button className="text-btn">
+              View all <Icon name="arrow" size={15} />
+            </button>
+          </div>
+          <div className="followup-list">
+            {followups.map((lead) => (
+              <button className="followup-row" key={lead.id} onClick={() => onOpenLead(lead)}>
+                <Avatar name={lead.name} />
+                <div className="followup-person">
+                  <strong>{lead.name}</strong>
+                  <span>{lead.phone}</span>
+                </div>
+                <Badge stage={lead.stage} />
+                <div className="followup-time">
+                  <span>{lead.nextFollowUp.replace("Today, ", "")}</span>
+                  {lead.overdue && <em>OVERDUE</em>}
+                </div>
+--- components around lead detail/activity ---
+              </select>
+            </div>
+          </FormSection>
+          <FormSection title="Requirements" note="What are they looking for?">
+            <div className="field full">
+              <label>Purpose</label>
+              <div className="segmented">
+                {(["Investment", "End-use", "Both"] as Lead["purpose"][]).map((option) => (
+                  <button
+                    className={purpose === option ? "active" : ""}
+                    onClick={() => setPurpose(option)}
+                    key={option}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <label>Financing</label>
+              <select value={financing} onChange={(event) => setFinancing(event.target.value)}>
+                <option>Cash</option>
+                <option>Mortgage</option>
+                <option>Unknown</option>
+              </select>
+            </div>
+            <div className="field toggle-field">
+              <label>Golden Visa interest</label>
+              <button
+                className={`toggle ${goldenVisa ? "active" : ""}`}
+                onClick={() => setGoldenVisa(!goldenVisa)}
+              >
+                <i />
+              </button>
+            </div>
+            <div className="field">
+              <label>Budget min</label>
+              <input placeholder="1,000,000" />
+            </div>
+            <div className="field">
+              <label>Budget max</label>
+              <input
+                type="number"
+                value={budget}
+                onChange={(event) => setBudget(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Currency</label>
+              <select
+                value={currency}
+                onChange={(event) => setCurrency(event.target.value as Lead["currency"])}
+              >
+                <option>AED</option>
+                <option>USD</option>
+                <option>INR</option>
+                <option>LKR</option>
+                <option>GBP</option>
+                <option>EUR</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Bedrooms</label>
+              <select value={bedrooms} onChange={(event) => setBedrooms(event.target.value)}>
+                <option>Studio</option>
+                <option>1 BR</option>
+                <option>2 BR</option>
+                <option>3 BR</option>
+                <option>4 BR</option>
+              </select>
+            </div>
+            <div className="field full">
+              <label>Preferred areas</label>
+              <div className="tag-picker">
+                {areas.map((a) => (
+                  <button
+                    className={selectedAreas.includes(a) ? "selected" : ""}
+                    onClick={() =>
+                      setSelectedAreas((current) =>
+                        current.includes(a)
+                          ? current.filter((item) => item !== a)
+                          : [...current, a],
+                      )
+                    }
+                    key={a}
+                  >
+                    {a}
+                    {selectedAreas.includes(a) && <Icon name="x" size={12} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </FormSection>
+          <FormSection title="Source & assignment" note="Where did this lead come from?">
+            <div className="field">
+              <label>Lead source</label>
+              <select value={source} onChange={(event) => setSource(event.target.value)}>
+                {sources.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Campaign or listing reference</label>
+              <input
+                value={sourceDetail}
+                onChange={(event) => setSourceDetail(event.target.value)}
+                placeholder="Optional"
+              />
+            </div>
+            {role !== "Agent" && (
+              <div className="field full">
+                <label>Assigned agent</label>
+                <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+                  <option>Unassigned</option>
+                  {agents
+                    .filter((m) => m.role === "Agent")
+                    .map((m) => (
+                      <option key={m.id}>{m.name}</option>
+                    ))}
+                </select>
+              </div>
+            )}
+          </FormSection>
+        </div>
+        <div className="drawer-footer">
+          <button className="outline-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary-btn" onClick={save}>
+            {lead ? "Save changes" : "Add lead"}
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function FormSection({
+  title,
+  note,
+  children,
+}: {
+  title: string;
+  note: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="form-section">
+      <div className="form-section-title">
+        <h3>{title}</h3>
+        <p>{note}</p>
+      </div>
+      <div className="form-grid">{children}</div>
+    </section>
+  );
+}
+
+function LeadDetail({
+  lead,
+  role,
+  agents,
+  onBack,
+  onStage,
+  onAssignment,
+  onEdit,
+  properties,
+  onAddProperty,
+  tasks,
+  setTasks,
+}: {
+  lead: Lead;
+  role: Role;
+  agents: typeof team;
+  onBack: () => void;
+  onStage: (s: Stage) => void;
+  onAssignment: (agent: string) => void;
+  onEdit: () => void;
+  properties: InterestedProperty[];
+  onAddProperty: (property: InterestedProperty) => void;
+  tasks: TaskItem[];
+  setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>;
+}) {
+  const [tab, setTab] = useState("Timeline");
+  const [activity, setActivity] = useState("");
+  const [activities, setActivities] = useState([
+    {
+      type: "phone",
+      title: "Call completed",
+      copy: "Discussed 2BR options in Dubai Marina. Client prefers a high floor with a sea view.",
+      when: "Today, 10:42 AM",
+      by: "Kavindi Perera",
+    },
+    {
+      type: "message",
+      title: "WhatsApp message sent",
+      copy: "Shared Marina Gate II brochure and payment plan.",
+      when: "Yesterday, 4:18 PM",
+      by: "Kavindi Perera",
+    },
+    {
+      type: "pipeline",
+      title: "Stage changed",
+      copy: "Contacted → Qualified",
+      when: "May 18, 2:10 PM",
+      by: "Kavindi Perera",
+    },
+    {
+      type: "users",
+      title: "Lead assigned",
+      copy: "Assigned to Kavindi Perera",
+      when: "May 17, 9:30 AM",
+      by: "Suhail Sadikeen",
+    },
+  ]);
+  const [propertyOpen, setPropertyOpen] = useState(false);
+  const [propertyName, setPropertyName] = useState("");
+  const [propertyDetail, setPropertyDetail] = useState("");
+  const [propertyPrice, setPropertyPrice] = useState("");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDue, setTaskDue] = useState("");
+  return (
+    <>
+      <button className="back-btn" onClick={onBack}>
+        ‹ Back to leads
+      </button>
+      <div className="detail-header">
+        <div className="detail-person">
+          <Avatar name={lead.name} size="lg" />
+          <div>
+            <div className="detail-name">
+              <h1>
+                {lead.flag} {lead.name}
+              </h1>
+              <span>ID · SV-{String(lead.id).padStart(4, "0")}</span>
+            </div>
+            <div className="detail-meta">
+              <select value={lead.stage} onChange={(e) => onStage(e.target.value as Stage)}>
+                {Object.keys(stageColors).map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+              {role === "Agent" ? (
+                <span>
+                  <Avatar name={lead.agent} size="sm" /> {lead.agent}
+                </span>
+              ) : (
+                <label className="detail-assignment">
+                  <span>Agent access</span>
+                  <select value={lead.agent} onChange={(event) => onAssignment(event.target.value)}>
+                    <option>Unassigned</option>
+                    {agents
+                      .filter((member) => member.role === "Agent" && member.active)
+                      .map((member) => (
+                        <option key={member.id}>{member.name}</option>
+                      ))}
+                  </select>
+                </label>
+              )}
+              <span>{lead.source}</span>
+            </div>
+          </div>
+        </div>
+        <div className="detail-actions">
+          <a className="call-btn" href={`tel:${lead.phone}`}>
+            <Icon name="phone" /> Call
+          </a>
+          <a
+            className="wa-btn"
+            href={`https://wa.me/${lead.phone.replace(/\D/g, "")}`}
+            target="_blank"
+          >
+            <Icon name="message" /> WhatsApp
+          </a>
+          <label>
+            <Icon name="calendar" />
+            <span>
+              Next follow-up<small>{lead.nextFollowUp}</small>
+            </span>
+            <input type="date" />
+          </label>
+        </div>
+      </div>
+      <div className="detail-grid">
+        <div className="detail-left">
+          <InfoCard title="Contact information" onEdit={onEdit}>
+            <Info label="Phone" value={lead.pho
+
+[truncated: omitted lines 809-893 (3530 bytes, bytes 25566-29095)]
+
+         </button>
+              </div>
+              <div className="timeline">
+                {activities.map((a, i) => (
+                  <div className="timeline-item" key={i}>
+                    <div className="timeline-icon">
+                      <Icon name={a.type} size={16} />
+                    </div>
+                    <div>
+                      <div className="timeline-title">
+                        <strong>{a.title}</strong>
+                        <span>{a.when}</span>
+                      </div>
+                      <p>{a.copy}</p>
+                      <small>{a.by}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {tab === "Tasks" && (
+            <div className="tab-content">
+              <div className="inline-add">
+                <input
+                  placeholder="Add a task..."
+                  value={taskTitle}
+                  onChange={(event) => setTaskTitle(event.target.value)}
+                />
+                <input
+                  type="date"
+                  value={taskDue}
+                  onChange={(event) => setTaskDue(event.target.value)}
+                />
+                <button
+                  className="primary-btn"
+                  onClick={() => {
+                    if (!taskTitle.trim()) return;
+                    setTasks((items) => [
+                      ...items,
+                      {
+                        id: Date.now(),
+                        title: taskTitle,
+                        lead: lead.name,
+                        group: "Upcoming",
+                        due: taskDue || "No due date",
+                        done: false,
+                      },
+                    ]);
+                    setTaskTitle("");
+                    setTaskDue("");
+                  }}
+                >
+                  <Icon name="plus" /> Add
+                </button>
+              </div>
+              {tasks
+                .filter((task) => task.lead === lead.name)
+                .slice(0, 6)
+                .map((t) => (
+                  <label className="detail-task" key={t.id}>
+                    <input
+                      type="checkbox"
+                      checked={t.done}
+                      onChange={() =>
+                        setTasks((items) =>
+                          items.map((item) =>
+                            item.id === t.id
+                              ? {
+                                  ...item,
+                                  done: !item.done,
+                                  group: !item.done ? "Completed" : "Upcoming",
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{t.title}</strong>
+                      <small>{t.due}</small>
+                    </span>
+                  </label>
+                ))}
+            </div>
+          )}
+          {tab === "Documents" && (
+            <div className="tab-content">
+              <div className="document-upload">
+                <Icon name="upload" size={30} />
+                <h3>Upload client document</h3>
+                <p>Drag and drop a file here, or click to browse.</p>
+                <select>
+                  <option>Passport</option>
+                  <option>Emirates ID</option>
+                  <option>Visa</option>
+                  <option>Proof of funds</option>
+                  <option>Reservation form</option>
+                  <option>SPA</option>
+                  <option>Other</option>
+                </select>
+              </div>
+              <p className="privacy-note">
+                <Icon name="lock" size={15} /> Sensitive documents are stored privately.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+      {propertyOpen && (
+        <>
+          <button
+            className="modal-scrim"
+            onClick={() => setPropertyOpen(false)}
+            aria-label="Close property editor"
+          />
+          <section className="desktop-modal property-editor" role="dialog" aria-modal="true">
+            <div className="desktop-modal-head">
+              <div>
+                <span>INTERESTED PROPERTY</span>
+                <h2>Add property or project</h2>
+              </div>
+              <button onClick={() => setPropertyOpen(false)}>
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="desktop-modal-body">
+              <label>
+                Property or project name
+                <input
+                  autoFocus
+                  value={propertyName}
+                  onChange={(event) => setPropertyName(event.target.value)}
+                  placeholder="e.g. Creek Beach · Savanna"
+                />
+              </label>
+              <label>
+                Property details
+                <input
+                  value={propertyDetail}
+                  onChange={(event) => setPropertyDetail(event.target.value)}
+                  placeholder="e.g. 2 BR · 1,148 sq ft · Emaar"
+                />
+              </label>
+              <label>
+                Asking price
+                <input
+                  value={propertyPrice}
+                  onChange={(event) => setPropertyPrice(event.target.value)}
+                  placeholder="e.g. AED 2,480,000"
+                />
+              </label>
+            </div>
+            <div className="desktop-modal-footer">
+              <button className="outline-btn" onClick={() => setPropertyOpen(false)}>
+                Cancel
+              </button>
+              <button
+                className="primary-btn"
+                onClick={() => {
+                  if (!propertyName.trim()) return;
+                  onAddProperty({
+                    id: Date.now(),
+                    name: propertyName,
+                    detail: propertyDetail || "Property details not added",
+                    price: propertyPrice || "Price on request",
+                  });
+                  setPropertyName("");
+                  setPropertyDetail("");
+                  setPropertyPrice("");
+                  setPropertyOpen(false);
+                }}
+              >
+                Add property
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+function InfoCard({
+  title,
+  children,
+  onEdit,
+}: {
+  title: string;
+  children: React.ReactNode;
+  onEdit: () => void;
+}) {
+  return (
+    <section className="panel info-card">
+      <div className="panel-head">
+        <h2>{title}</h2>
+        <button className="icon-btn" onClick={onEdit} aria-label={`Edit ${title}`}>
+          <Icon name="edit" size={16} />
+        </button>
+      </div>
+      <div className="info-grid">{children}</div>
+    </section>
+  );
+}
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="info-item">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function PipelinePage({
+  leads,
+  onOpen,
+  onAdd,
+}: {
+  leads: Lead[];
+  onOpen: (l: Lead) => void;
+  onAdd: () => void;
+}) {
+  const stages = (Object.keys(stageColors) as Stage[]).filter((s) => s !== "Lost");
+  const [agent, setAgent] = useState("All agents");
+  const [source, setSource] = useState("All sources");
+  const filtered = leads.filter(
+    (lead) =>
+      (agent === "All agents" || lead.agent === agent) &&
+      (source === "All sources" || lead.source === source),
+  );
+  return (
+    <>
+      <PageHeader title="Pipeline" description="Move leads forward and keep every deal visible.">
+        <select
+          className="header-select"
+          value={agent}
+          onChange={(event) => setAgent(event.target.value)}
+        >
+          <option>All agents</option>
+          {team
+            .filter((m) => m.role === "Agent")
+            .map((m) => (
+              <option key={m.id}>{m.name}</option>
+            ))}
+        </select>
+        <select
+          className="header-select"
+          value={source}
+          onChange={(event) => setSource(event.target.value)}
+        >
+          <option>All sources</option>
+          {sources.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </PageHeader>
+      <div className="kanban">
+        {stages.map((stage) => {
+          const list = filtered.filter((l) => l.stage === stage);
+          return (
+            <section className="kanban-col" key={stage}>
+              <div className="kanban-head">
+                <div>
+                  <i style={{ background: stageColors[stage] }} />
+                  <strong>{stage}</strong>
+                  <span>{list.length}</span>
+                </div>
+                <small>
+                  {money(
+                    list.reduce(
+                      (a, l) =>
+                        a +
+                        (l.currency === "AED"
+                          ? l.budget
+                          : l.budget / (l.currency === "INR" ? 22 : 90)),
+                      0,
+                    ),
+                  )}
+                </small>
+              </div>
+              <div className="kanban-cards">
+                {list.map((lead) => (
+                  <button
+                    draggable
+                    className="kanban-card"
+                    onClick={() => onOpen(lead)}
+                    key={lead.id}
+                  >
+                    <div className="kanban-card-head">
+                      <span className="flag">{lead.flag}</span>
+                      {lead.overdue && <span className="overdue-dot">Overdue</span>}
+                      <Icon name="more" size={16} />
+                    </div>
+                    <strong>{lead.name}</strong>
+                    <span>{lead.area}</span>
+                    <b>{money(lead.budget, lead.currency)}</b>
+                    <div>
+                      <span className="purpose-tag">{lead.purpose}</span>
+                      <Avatar name={lead.agent} size="sm" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <button className="add-card" onClick={onAdd}>
+                <Icon name="plus" size={15} /> Add lead
+              </button>
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function TasksPage({
+  tasks,
+  setTasks,
+  onOpenLead,
+}: {
+  tasks: TaskItem[];
+  setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>;
+  onOpenLead: (name: string) => void;
+}) {
+  const [menuId, setMenuId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<TaskItem | null>(null);
+  const startNew = () =>
+    setEditing({
+      id: Date.now(),
+      title: "",
+      lead: "General",
+      group: "Today",
+      due: "Today, 5:00 PM",
+      done: false,
+    });
+  const saveTask = () => {
+    if (!editing?.title.trim()) return;
+    setTasks((items) => {
+      const exists = items.some((item) => item.id === editing.id);
+      return exists
+        ? items.map((item) => (item.id === editing.id ? editing : item))
+        : [editing, ...items];
+    });
+    setEditing(null);
+  };
+  const remaining = tasks.filter(
+    (task) => !task.done && (task.group === "Overdue" || task.group === "Today"),
+  ).length;
+  return (
+    <>
+      <PageHeader title="Tasks" description="Your day, clearly organised.">
+        <button className="primary-btn" onClick={startNew}>
+--- route render/main ---
+    window.setTimeout(() => setDesktopNotice(""), 2500);
+  };
+  const addTeamUser = (name: string, email: string, userRole: Role) => {
+    const id = Date.now();
+    const password = `${name.split(" ")[0]}@2026`;
+    setTeamMembers((items) => [
+      ...items,
+      {
+        id,
+        name,
+        email,
+        role: userRole,
+        initials: name
+          .split(" ")
+          .map((part) => part[0])
+          .slice(0, 2)
+          .join(""),
+        languages: ["English"],
+        active: true,
+        openLeads: 0,
+      },
+    ]);
+    setAccounts((items) => [...items, { memberId: id, name, email, password, role: userRole }]);
+    showDesktopNotice(`User created · Temporary password: ${password}`);
+  };
+  const handleDesktopAction = (event: React.MouseEvent<HTMLDivElement>) => {
+    const button = (event.target as HTMLElement).closest("button");
+    if (!button || button.disabled) return;
+    const label = button.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    if (label === "View all") {
+      setPage("leads");
+      showDesktopNotice("Showing all follow-ups");
+    } else if (label.startsWith("Open pipeline")) {
+      setPage("pipeline");
+    } else if (label === "View team") {
+      setPage("team");
+    } else if (label.includes("Import CSV")) {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".csv,text/csv";
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        setLeads((items) => [
+          {
+            ...initialLeads[0],
+            id: Date.now(),
+            name: `Imported lead · ${file.name.replace(/\.csv$/i, "")}`,
+            agent: "Unassigned",
+          },
+          ...items,
+        ]);
+        showDesktopNotice("CSV imported and one preview lead added");
+      };
+      input.click();
+    } else if (label.includes("More filters")) {
+      showDesktopNotice("Stage and source filters are ready above the lead table");
+    } else if (button.closest(".bulkbar") && label === "Assign") {
+      const names = Array.from(document.querySelectorAll(".leads-table tbody input:checked"))
+        .map((input) => input.closest("tr")?.querySelector(".name-cell strong")?.textContent)
+        .filter(Boolean);
+      if (names.length === 0) {
+        showDesktopNotice("Select one or more leads first");
+      } else {
+        const assignedAgent =
+          (document.querySelector(".bulk-agent-select") as HTMLSelectElement | null)?.value ??
+          "Unassigned";
+        setLeads((items) =>
+          items.map((lead) =>
+            names.includes(lead.name) ? { ...lead, agent: assignedAgent } : lead,
+          ),
+        );
+        showDesktopNotice(
+          assignedAgent === "Unassigned"
+            ? `Access revoked for ${names.length} leads`
+            : `${names.length} leads assigned to ${assignedAgent}`,
+        );
+      }
+    } else if (button.closest(".bulkbar") && label === "Change stage") {
+      const names = Array.from(document.querySelectorAll(".leads-table tbody input:checked"))
+        .map((input) => input.closest("tr")?.querySelector(".name-cell strong")?.textContent)
+        .filter(Boolean);
+      if (names.length === 0) {
+        showDesktopNotice("Select one or more leads first");
+      } else {
+        setLeads((items) =>
+          items.map((lead) =>
+            names.includes(lead.name) ? { ...lead, stage: "Qualified" as Stage } : lead,
+          ),
+        );
+        showDesktopNotice(`${names.length} leads moved to Qualified`);
+      }
+    } else if (label === "Archive lead" && selected) {
+      setLeads((items) => items.filter((lead) => lead.id !== selected.id));
+      setSelected(null);
+      showDesktopNotice("Lead archived");
+    } else if (label === "Mark as lost" && selected) {
+      setLostOpen(true);
+    } else if (label.includes("Add lead") && page === "pipeline") {
+      setDrawerLead(null);
+      setDrawer(true);
+    } else if (label === "View profile") {
+      showDesktopNotice("Team profile opened");
+    } else if (["Previous", "Next", "1", "2", "3"].includes(label)) {
+      showDesktopNotice(`Lead page ${label === "Next" ? "2" : label === "Previous" ? "1" : label}`);
+    } else if (button.classList.contains("date-btn")) {
+      showDesktopNotice("Showing the current seven-day reporting period");
+    } else if (button.closest(".task-row") && label) {
+      const lead = leads.find((item) => label.includes(item.name));
+      if (lead) setSelected(lead);
+    }
+  };
+  if (!loggedIn)
+    return (
+      <Login
+        accounts={accounts}
+        onLogin={(account) => {
+          setRole(account.role);
+          setSessionName(account.name);
+          setSessionEmail(account.email);
+          setPage("dashboard");
+          setSelected(null);
+          setLoggedIn(true);
+        }}
+      />
+    );
+  if (isMobile) {
+    return (
+      <MobileApp
+        leads={leads}
+        setLeads={setLeads}
+        role={role}
+        userName={sessionName}
+        userEmail={sessionEmail}
+        teamMembers={teamMembers}
+        onAddUser={addTeamUser}
+        onUpdateTeamMember={(member) =>
+          setTeamMembers((items) => items.map((item) => (item.id === member.id ? member : item)))
+        }
+        onLogout={() => setLoggedIn(false)}
+      />
+    );
+  }
+  return (
+    <div className="app-shell" onClickCapture={handleDesktopAction}>
+      <Sidebar
+        page={page}
+        setPage={(p) => {
+          setPage(p);
+          setSelected(null);
+        }}
+        role={role}
+        userName={sessionName}
+        userEmail={sessionEmail}
+        taskCount={openTaskCount}
+        onLogout={() => {
+          setLoggedIn(false);
+          setSelected(null);
+          setPage("dashboard");
+        }}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        mobileOpen={mobileOpen}
+        setMobileOpen={setMobileOpen}
+      />
+      <div className={`app-main ${collapsed ? "wide" : ""}`}>
+        <Topbar role={role} userName={sessionName} setMobileOpen={setMobileOpen} />
+        <main className="content">
+          {selected ? (
+            <LeadDetail
+              lead={selected}
+              role={role}
+              agents={teamMembers}
+              onBack={() => setSelected(null)}
+              onStage={(stage) => {
+                setLeads(leads.map((l) => (l.id === selected.id ? { ...l, stage } : l)));
+                setSelected({ ...selected, stage });
+              }}
+              onAssignment={(agent) => {
+                setLeads((items) =>
+                  items.map((item) => (item.id === selected.id ? { ...item, agent } : item)),
+                );
+                setSelected({ ...selected, agent });
+                showDesktopNotice(
+                  agent === "Unassigned"
+                    ? `Agent access revoked for ${selected.name}`
+                    : `${selected.name} assigned to ${agent}`,
+                );
+              }}
+              onEdit={() => {
+                setDrawerLead(selected);
+                setDrawer(true);
+              }}
+              properties={
+                leadProperties[selected.id] ?? [
+                  {
+                    id: 1,
+                    name: "Marina Vista · Tower 2",
+                    detail: "2 BR · 1,148 sq ft · Emaar",
+                    price: "AED 2,480,000",
+                  },
+                ]
+              }
+              onAddProperty={(property) =>
+                setLeadProperties((current) => ({
+                  ...current,
+                  [selected.id]: [
+                    ...(current[selected.id] ?? [
+                      {
+                        id: 1,
+                        name: "Marina Vista · Tower 2",
+                        detail: "2 BR · 1,148 sq ft · Emaar",
+                        price: "AED 2,480,000",
+                      },
+                    ]),
+                    property,
+                  ],
+                }))
+              }
+              tasks={tasks}
+              setTasks={setTasks}
+            />
+          ) : (
+            <>
+              {page === "dashboard" && (
+                <Dashboard
+                  role={role}
+                  userName={sessionName}
+                  leads={visibleLeads}
+                  agents={teamMembers}
+                  onOpenLead={setSelected}
+                  onAssign={(lead, agent) => {
+                    setLeads((items) =>
+                      items.map((item) => (item.id === lead.id ? { ...item, agent } : item)),
+                    );
+                    showDesktopNotice(
+                      agent === "Unassigned"
+                        ? `${lead.name} access revoked`
+                        : `${lead.name} assigned to ${agent}`,
+                    );
+                  }}
+                />
+              )}
+              {page === "leads" && (
+                <LeadsPage
+                  leads={visibleLeads}
+                  role={role}
+                  onOpen={setSelected}
+                  onAdd={() => {
+                    setDrawerLead(null);
+                    setDrawer(true);
+                  }}
+                />
+              )}
+              {page === "pipeline" && (
+                <PipelinePage
+                  leads={visibleLeads}
+                  onOpen={setSelected}
+                  onAdd={() => {
+                    setDrawerLead(null);
+                    setDrawer(true);
+                  }}
+                />
+              )}
+              {page === "tasks" && (
+                <TasksPage
+                  tasks={tasks}
+                  setTasks={setTasks}
+                  onOpenLead={(name) => {
+                    const lead = leads.find((item) => item.name === name);
+                    if (lead) setSelected(lead);
+                    else showDesktopNotice("This task is not linked to an active lead");
+                  }}
+                />
+              )}
+              {page === "team" && role !== "Agent" && (
+                <TeamPage
+                  role={role}
+                  members={teamMembers}
+                  onAddUser={addTeamUser}
+                  onUpdateMember={(member) =>
+                    setTeamMembers((items) =>
+                      items.map((item) => (item.id === member.id ? member : item)),
+                    )
+                  }
+                />
+              )}
+              {page === "settings" && role === "Admin" && <SettingsPage userEmail={sessionEmail} />}
+              {page === "more" && (
+                <DesktopMorePage
+                  leads={visibleLeads}
+                  onClaimLead={(lead) => {
+                    setLeads((items) =>
+                      items.map((item) =>
+                        item.id === lead.id ? { ...item, agent: sessionName } : item,
+                      ),
+                    );
+                  }}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+      {drawer && (
+        <LeadDrawer
+          role={role}
+          currentUserName={sessionName}
+          agents={teamMembers}
+          lead={drawerLead ?? undefined}
+          onClose={() => setDrawer(false)}
+          onSave={(savedLead) => {
+            if (drawerLead) {
+              setLeads((items) =>
+                items.map((item) => (item.id === savedLead.id ? savedLead : item)),
+              );
+              if (selected?.id === savedLead.id) setSelected(savedLead);
+              showDesktopNotice("Lead information updated");
+            } else {
+              setLeads((items) => [savedLead, ...items]);
+              showDesktopNotice("Lead added");
+            }
+            setDrawer(false);
+            setDrawerLead(null);
+          }}
+        />
+      )}
+      {lostOpen && selected && (
+        <>
+          <button
+            className="modal-scrim"
+            onClick={() => setLostOpen(false)}
+            aria-label="Close lost lead dialog"
+          />
+          <section className="desktop-modal" role="dialog" aria-modal="true">
+            <div className="desktop-modal-head">
+              <div>
+                <span>LEAD OUTCOME</span>
+                <h2>Mark {selected.name} as lost</h2>
+              </div>
+              <button onClick={() => setLostOpen(false)}>
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="desktop-modal-body">
+              <label className="full">
+                Lost reason
+                <select value={lostReason} onChange={(event) => setLostReason(event.target.value)}>
+                  <option value="">Select a required reason</option>
+                  <option>Budget mismatch</option>
+                  <option>Purchased elsewhere</option>
+                  <option>Unable to contact</option>
+                  <option>Timeline changed</option>
+                  <option>Not interested</option>
+                </select>
+              </label>
+            </div>
+            <div className="desktop-modal-footer">
+              <button className="outline-btn" onClick={() => setLostOpen(false)}>
+                Cancel
+              </button>
+              <button
+                className="primary-btn"
+                disabled={!lostReason}
+                onClick={() => {
+                  setLeads((items) =>
+                    items.map((lead) =>
+                      lead.id === selected.id ? { ...lead, stage: "Lost" as Stage } : lead,
+                    ),
+                  );
+                  setSelected({ ...selected, stage: "Lost" });
+                  showDesktopNotice(`Lead marked lost · ${lostReason}`);
+                  setLostReason("");
+                  setLostOpen(false);
+                }}
+              >
+                Mark as lost
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+      {desktopNotice && <div className="desktop-toast">{desktopNotice}</div>}
+    </div>
+  );
+}
+
+--- stderr ---
+
+
+Use `read` on the stdout/stderr paths above for the full output.
