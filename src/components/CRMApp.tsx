@@ -7,9 +7,10 @@ import {
   saveLeadAction,
   savePrivateNoteAction,
   saveTaskAction,
+  setDemoMode,
   setTaskStatusAction,
   uploadProtectedDocumentAction,
-} from '@/app/(frontend)/actions'
+} from '@/lib/crm-actions'
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
 import { askSvish, type AskSvishMessage } from '@/lib/ask-svish-client'
 import { Icon } from './Icon'
@@ -127,15 +128,23 @@ function Brand({ compact = false }: { compact?: boolean }) {
   )
 }
 
+const demoLoginOptions: { role: Role; label: string; access: string }[] = [
+  { role: 'Admin', label: 'Admin', access: 'Full access' },
+  { role: 'Manager', label: 'Manager', access: 'All but user admin' },
+  { role: 'Agent', label: 'Agent', access: 'Own leads only' },
+]
+
 function Login({
   onLogin,
+  onDemoLogin,
 }: {
   onLogin: (email: string, password: string) => Promise<string | null>
+  onDemoLogin?: (role: Role) => void
 }) {
   const [show, setShow] = useState(false)
   const [resetSent, setResetSent] = useState(false)
-  const [email, setEmail] = useState('suhail@svishrealty.com')
-  const [password, setPassword] = useState('Suhail@2026')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   return (
@@ -208,6 +217,28 @@ function Login({
           <button className="primary-btn login-btn" disabled={pending}>
             {pending ? 'Signing in…' : 'Sign in'} <Icon name="arrow" />
           </button>
+          {onDemoLogin && (
+            <div className="mt-5">
+              <div className="flex items-center gap-3 text-[9px] font-semibold tracking-[0.12em] text-[#8d95a2]">
+                <span className="h-px flex-1 bg-[#e3e6eb]" />
+                QUICK DEMO ACCESS
+                <span className="h-px flex-1 bg-[#e3e6eb]" />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {demoLoginOptions.map((option) => (
+                  <button
+                    key={option.role}
+                    type="button"
+                    className="outline-btn !h-auto !flex-col !gap-0.5 !px-2 !py-2.5"
+                    onClick={() => onDemoLogin(option.role)}
+                  >
+                    <span className="text-xs">{option.label}</span>
+                    <span className="text-[9px] font-medium text-[#8d95a2]">{option.access}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="privacy-copy">
             <Icon name="lock" size={13} /> Secure access for invited staff only
           </p>
@@ -680,21 +711,26 @@ function Dashboard({
 function LeadsPage({
   leads,
   role,
+  currentUserName,
+  agents,
   onOpen,
   onAdd,
 }: {
   leads: Lead[]
   role: Role
+  currentUserName: string
+  agents: typeof team
   onOpen: (l: Lead) => void
   onAdd: () => void
 }) {
   const [tab, setTab] = useState('All')
   const [query, setQuery] = useState('')
   const [stage, setStage] = useState('All stages')
+  const activeAgents = agents.filter((member) => member.role === 'Agent' && member.active)
   const shown = leads.filter((l) => {
     const matchesTab =
       tab === 'All' ||
-      (tab === 'My leads' && l.agent === 'Kavindi Perera') ||
+      (tab === 'My leads' && l.agent === currentUserName) ||
       (tab === 'Unassigned' && l.agent === 'Unassigned') ||
       (tab === 'Overdue follow-up' && l.overdue)
     return (
@@ -730,7 +766,7 @@ function LeadsPage({
                 {t === 'All'
                   ? leads.length
                   : t === 'My leads'
-                    ? leads.filter((l) => l.agent === 'Kavindi Perera').length
+                    ? leads.filter((l) => l.agent === currentUserName).length
                     : t === 'Unassigned'
                       ? leads.filter((l) => l.agent === 'Unassigned').length
                       : leads.filter((l) => l.overdue).length}
@@ -766,13 +802,14 @@ function LeadsPage({
         {role !== 'Agent' && (
           <div className="bulkbar">
             <span>Select leads to bulk assign or change stage</span>
-            <select className="bulk-agent-select" defaultValue="Rohan Shah">
+            <select
+              className="bulk-agent-select"
+              defaultValue={activeAgents[0]?.name ?? 'Unassigned'}
+            >
               <option>Unassigned</option>
-              {team
-                .filter((member) => member.role === 'Agent' && member.active)
-                .map((member) => (
-                  <option key={member.id}>{member.name}</option>
-                ))}
+              {activeAgents.map((member) => (
+                <option key={member.id}>{member.name}</option>
+              ))}
             </select>
             <button>Assign</button>
             <button>Change stage</button>
@@ -945,6 +982,16 @@ function LeadDrawer({
               : '🇦🇪'
     onSave({
       ...seed,
+      // A new lead starts fresh rather than inheriting the template lead's status.
+      ...(lead
+        ? {}
+        : {
+            stage: 'New' as Stage,
+            nextFollowUp: 'Not scheduled',
+            nextFollowUpISO: null,
+            lastContacted: 'Just now',
+            overdue: false,
+          }),
       id: lead?.id ?? Date.now(),
       name: name.trim(),
       phone: `${countryCode} ${phone.trim()}`,
@@ -1403,7 +1450,9 @@ function LeadDetail({
             {['Timeline', 'Tasks', 'Notes', 'Documents'].map((t) => (
               <button className={tab === t ? 'active' : ''} onClick={() => setTab(t)} key={t}>
                 {t}
-                {t === 'Tasks' && <span>3</span>}
+                {t === 'Tasks' && (
+                  <span>{tasks.filter((task) => task.lead === lead.name && !task.done).length}</span>
+                )}
               </button>
             ))}
           </div>
@@ -1849,10 +1898,12 @@ function PipelinePage({
 function TasksPage({
   tasks,
   setTasks,
+  leads,
   onOpenLead,
 }: {
   tasks: TaskItem[]
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
+  leads: Lead[]
   onOpenLead: (name: string) => void
 }) {
   const [menuId, setMenuId] = useState<string | number | null>(null)
@@ -2049,7 +2100,7 @@ function TasksPage({
                   onChange={(event) => setEditing({ ...editing, lead: event.target.value })}
                 >
                   <option>General</option>
-                  {initialLeads.map((lead) => (
+                  {leads.map((lead) => (
                     <option key={lead.id}>{lead.name}</option>
                   ))}
                 </select>
@@ -2947,9 +2998,11 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
 export default function App({
   initialSession,
   initialData,
+  demoLoginEnabled = false,
 }: {
   initialSession: AppSession | null
   initialData: CRMInitialData | null
+  demoLoginEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
   const [role, setRole] = useState<Role>(initialSession?.role ?? 'Manager')
@@ -3029,8 +3082,45 @@ export default function App({
     showDesktopNotice(successMessage)
     return true
   }
+  const persistBulk = async (
+    matches: (lead: Lead) => boolean,
+    change: (lead: Lead) => Lead,
+    successMessage: string,
+  ) => {
+    const updated = leads.filter(matches).map(change)
+    const results = await Promise.all(updated.map((lead) => saveLeadAction(lead)))
+    const saved = updated.filter((_, index) => results[index].ok)
+    const savedById = new Map(saved.map((lead) => [String(lead.id), lead]))
+    setLeads((items) => items.map((item) => savedById.get(String(item.id)) ?? item))
+    const failed = updated.length - saved.length
+    showDesktopNotice(
+      failed === 0 ? successMessage : `${saved.length} saved, ${failed} could not be updated`,
+    )
+  }
+  const demoLogin = (demoRole: Role) => {
+    const member = team.find((item) => item.role === demoRole && item.active)
+    if (!member) return
+    setDemoMode(true)
+    setSession({
+      id: member.id,
+      name: member.name,
+      email: member.email,
+      role: member.role,
+      teamId: null,
+      demo: true,
+    })
+    setRole(member.role)
+    setSessionName(member.name)
+    setSessionEmail(member.email)
+    setTeamMembers(team)
+    setLeads(initialLeads)
+    setTasks(initialTasks)
+    setPage('dashboard')
+    setSelected(null)
+  }
   const logout = async () => {
-    await fetch('/api/app-auth/logout', { method: 'POST' })
+    if (session?.demo) setDemoMode(false)
+    else await fetch('/api/app-auth/logout', { method: 'POST' })
     setSession(null)
     setSelected(null)
     setPage('dashboard')
@@ -3077,12 +3167,9 @@ export default function App({
         const assignedAgent =
           (document.querySelector('.bulk-agent-select') as HTMLSelectElement | null)?.value ??
           'Unassigned'
-        setLeads((items) =>
-          items.map((lead) =>
-            names.includes(lead.name) ? { ...lead, agent: assignedAgent } : lead,
-          ),
-        )
-        showDesktopNotice(
+        void persistBulk(
+          (lead) => names.includes(lead.name),
+          (lead) => ({ ...lead, agent: assignedAgent }),
           assignedAgent === 'Unassigned'
             ? `Access revoked for ${names.length} leads`
             : `${names.length} leads assigned to ${assignedAgent}`,
@@ -3095,12 +3182,11 @@ export default function App({
       if (names.length === 0) {
         showDesktopNotice('Select one or more leads first')
       } else {
-        setLeads((items) =>
-          items.map((lead) =>
-            names.includes(lead.name) ? { ...lead, stage: 'Qualified' as Stage } : lead,
-          ),
+        void persistBulk(
+          (lead) => names.includes(lead.name),
+          (lead) => ({ ...lead, stage: 'Qualified' as Stage }),
+          `${names.length} leads moved to Qualified`,
         )
-        showDesktopNotice(`${names.length} leads moved to Qualified`)
       }
     } else if (label === 'Archive lead' && selected) {
       setLeads((items) => items.filter((lead) => lead.id !== selected.id))
@@ -3125,6 +3211,7 @@ export default function App({
   if (!session)
     return (
       <Login
+        onDemoLogin={demoLoginEnabled ? demoLogin : undefined}
         onLogin={async (email, password) => {
           const response = await fetch('/api/app-auth/login', {
             method: 'POST',
@@ -3157,6 +3244,7 @@ export default function App({
         userName={sessionName}
         userEmail={sessionEmail}
         teamMembers={teamMembers}
+        tasks={tasks}
         onAddUser={addTeamUser}
         onUpdateTeamMember={(member) =>
           setTeamMembers((items) => items.map((item) => (item.id === member.id ? member : item)))
@@ -3260,6 +3348,8 @@ export default function App({
                 <LeadsPage
                   leads={visibleLeads}
                   role={role}
+                  currentUserName={sessionName}
+                  agents={teamMembers}
                   onOpen={setSelected}
                   onAdd={() => {
                     setDrawerLead(null)
@@ -3281,6 +3371,7 @@ export default function App({
                 <TasksPage
                   tasks={tasks}
                   setTasks={setTasks}
+                  leads={visibleLeads}
                   onOpenLead={(name) => {
                     const lead = leads.find((item) => item.name === name)
                     if (lead) setSelected(lead)

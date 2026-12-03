@@ -52,6 +52,8 @@ export type AppSession = {
   email: string
   role: Role
   teamId: string | number | null
+  /** True for one-click demo role logins: browser-only data, no Payload session. */
+  demo?: boolean
 }
 
 export function serializeSession(user: User): AppSession {

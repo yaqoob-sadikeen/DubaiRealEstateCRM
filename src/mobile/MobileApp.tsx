@@ -4,7 +4,7 @@ import {
   saveActivityAction,
   savePrivateNoteAction,
   uploadProtectedDocumentAction,
-} from '@/app/(frontend)/actions'
+} from '@/lib/crm-actions'
 import { Icon } from '../components/Icon'
 import {
   areas,
@@ -15,8 +15,8 @@ import {
   sources,
   Stage,
   stageColors,
+  TaskItem,
   TeamMember,
-  team,
 } from '../data/mockData'
 import { FeatureKey, FeaturePage, LeadBoard, LeadCalendar, MobileMore } from './MobileFeatures'
 
@@ -43,6 +43,7 @@ type MobileAppProps = {
   userName: string
   userEmail: string
   teamMembers: TeamMember[]
+  tasks: TaskItem[]
   onAddUser: (name: string, email: string, role: Role) => void
   onUpdateTeamMember: (member: TeamMember) => void
   onPersistLead: (lead: Lead, successMessage: string) => Promise<boolean>
@@ -625,6 +626,7 @@ function MobileLeadDetail({
   lead,
   role,
   agents,
+  tasks,
   onBack,
   onUpdate,
   onAssignment,
@@ -637,6 +639,7 @@ function MobileLeadDetail({
   lead: Lead
   role: Role
   agents: TeamMember[]
+  tasks: TaskItem[]
   onBack: () => void
   onUpdate: (lead: Lead) => void
   onAssignment: (agent: string) => void
@@ -798,7 +801,8 @@ function MobileLeadDetail({
         )}
         {tab === 'Tasks' && (
           <section className="m-card m-detail-tasks">
-            {initialTasks.slice(0, 4).map((task) => (
+            {tasks.length === 0 && <p>No tasks for this lead yet.</p>}
+            {tasks.slice(0, 4).map((task) => (
               <label key={task.id}>
                 <input type="checkbox" defaultChecked={task.done} />
                 <span>
@@ -988,10 +992,12 @@ function MobileTasks({
 
 function MobilePipeline({
   leads,
+  agents,
   onMove,
   openLead,
 }: {
   leads: Lead[]
+  agents: TeamMember[]
   onMove: (lead: Lead, stage: Stage) => void
   openLead: (lead: Lead) => void
 }) {
@@ -1023,7 +1029,7 @@ function MobilePipeline({
       <div className="m-pipeline-filters">
         <select value={agent} onChange={(event) => setAgent(event.target.value)}>
           <option>All agents</option>
-          {team
+          {agents
             .filter((member) => member.role === 'Agent')
             .map((member) => (
               <option key={member.id}>{member.name}</option>
@@ -1967,6 +1973,7 @@ export default function MobileApp({
   userName,
   userEmail,
   teamMembers,
+  tasks: initialTaskList,
   onAddUser,
   onUpdateTeamMember,
   onPersistLead,
@@ -1981,7 +1988,7 @@ export default function MobileApp({
   const [online, setOnline] = useState(navigator.onLine)
   const [feature, setFeature] = useState<FeatureKey | null>(null)
   const [checkedIn, setCheckedIn] = useState(false)
-  const [tasks, setTasks] = useState(initialTasks)
+  const [tasks, setTasks] = useState<TaskItem[]>(initialTaskList)
   const [filters, setFilters] = useState<LeadFilters>({
     stage: 'All stages',
     source: 'All sources',
@@ -2073,6 +2080,11 @@ export default function MobileApp({
               : '🇦🇪'
     const next: Lead = {
         ...seed,
+        // Don't copy another client's contact details or follow-up date into a new lead.
+        email: '',
+        agentId: null,
+        nextFollowUpISO: null,
+        sourceDetail: '',
         id: `new-${crypto.randomUUID()}`,
         name,
         phone,
@@ -2123,6 +2135,7 @@ export default function MobileApp({
           lead={selected}
           role={role}
           agents={teamMembers}
+          tasks={tasks.filter((task) => task.lead === selected.name)}
           onBack={() => setSelected(null)}
           onUpdate={updateLead}
           onAssignment={(agent) => {
@@ -2237,6 +2250,7 @@ export default function MobileApp({
         {page === 'pipeline' && (
           <MobilePipeline
             leads={visibleLeads}
+            agents={teamMembers}
             openLead={setSelected}
             onMove={(lead, stage) => {
               void onPersistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
@@ -2357,7 +2371,7 @@ export default function MobileApp({
                 onChange={(event) => setFilters({ ...filters, agent: event.target.value })}
               >
                 <option>All agents</option>
-                {team.map((member) => (
+                {teamMembers.map((member) => (
                   <option key={member.id}>{member.name}</option>
                 ))}
               </select>
