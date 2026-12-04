@@ -14,6 +14,26 @@ import {
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
 import { askSvish, type AskSvishMessage } from '@/lib/ask-svish-client'
 import { Icon } from './Icon'
+import {
+  dateKey,
+  DueDateTimePicker,
+  dueFromISO,
+  dueToISO,
+  type DueValue,
+  formatDueLabel,
+  groupForDue,
+} from './DueDateTimePicker'
+import ThemeSwitch from './ThemeSwitch'
+import { signInWithGoogle } from '@/lib/firebase-client'
+import { countryByIso, countryByName } from '../data/countries'
+import { CountryPicker } from './CountryPicker'
+import { useCountryPair } from '@/lib/use-country-pair'
+import {
+  applyDesktopTheme,
+  type DesktopTheme,
+  readDesktopTheme,
+  THEME_CHANGE_EVENT,
+} from '@/lib/desktop-theme'
 import MobileApp from '../mobile/MobileApp'
 import {
   areas,
@@ -29,12 +49,28 @@ import {
 } from '../data/mockData'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'tasks' | 'team' | 'settings' | 'more'
+
+/** Response from the sign-in API routes. */
+type SignInResult =
+  | { ok: false; error: string; pending?: boolean }
+  | { ok: true; data: CRMInitialData & { session: AppSession } }
+  | { ok: true; demo: true; profile: { name: string; email: string } }
 type InterestedProperty = {
   id: number
   name: string
   detail: string
   price: string
 }
+
+/** Sample property shown on a lead until properties are added for it. */
+const defaultInterestedProperties: InterestedProperty[] = [
+  {
+    id: 1,
+    name: 'Marina Vista · Tower 2',
+    detail: '2 BR · 1,148 sq ft · Emaar',
+    price: 'AED 2,480,000',
+  },
+]
 
 const money = (value: number, currency = 'AED') =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value) +
@@ -134,11 +170,37 @@ const demoLoginOptions: { role: Role; label: string; access: string }[] = [
   { role: 'Agent', label: 'Agent', access: 'Own leads only' },
 ]
 
+function GoogleLogo() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  )
+}
+
 function Login({
   onLogin,
+  onGoogleLogin,
   onDemoLogin,
 }: {
   onLogin: (email: string, password: string) => Promise<string | null>
+  /** Resolves to an error message, or null on success or cancel. */
+  onGoogleLogin?: () => Promise<string | null>
   onDemoLogin?: (role: Role) => void
 }) {
   const [show, setShow] = useState(false)
@@ -147,6 +209,7 @@ function Login({
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [googlePending, setGooglePending] = useState(false)
   return (
     <div className="login-page">
       <div className="login-brand-panel">
@@ -214,9 +277,33 @@ function Login({
             </button>
           </div>
           {error && <p className="login-error">{error}</p>}
-          <button className="primary-btn login-btn" disabled={pending}>
+          <button className="primary-btn login-btn" disabled={pending || googlePending}>
             {pending ? 'Signing in…' : 'Sign in'} <Icon name="arrow" />
           </button>
+          {onGoogleLogin && (
+            <>
+              <div className="mt-4 flex items-center gap-3 text-[10px] text-[#8d95a2]">
+                <span className="h-px flex-1 bg-[#e3e6eb]" />
+                or
+                <span className="h-px flex-1 bg-[#e3e6eb]" />
+              </div>
+              <button
+                type="button"
+                className="mt-4 flex h-[46px] w-full items-center justify-center gap-3 rounded-[7px] border border-[#dadce0] bg-white text-[13px] font-medium text-[#3c4043] transition-colors hover:bg-[#f8f9fa] disabled:opacity-60"
+                disabled={pending || googlePending}
+                onClick={async () => {
+                  setGooglePending(true)
+                  setError('')
+                  const nextError = await onGoogleLogin()
+                  if (nextError) setError(nextError)
+                  setGooglePending(false)
+                }}
+              >
+                <GoogleLogo />
+                {googlePending ? 'Signing in with Google…' : 'Continue with Google'}
+              </button>
+            </>
+          )}
           {onDemoLogin && (
             <div className="mt-5">
               <div className="flex items-center gap-3 text-[9px] font-semibold tracking-[0.12em] text-[#8d95a2]">
@@ -401,6 +488,7 @@ function Topbar({
         <Icon name="menu" />
       </button>
       <div className="topbar-actions">
+        <ThemeSwitch />
         <button
           className="icon-btn notification"
           onClick={() => setNotificationsOpen(!notificationsOpen)}
@@ -795,9 +883,6 @@ function LeadsPage({
               <option key={s}>{s}</option>
             ))}
           </select>
-          <button className="filter-btn">
-            <Icon name="filter" /> More filters <span>2</span>
-          </button>
         </div>
         {role !== 'Agent' && (
           <div className="bulkbar">
@@ -948,12 +1033,18 @@ function LeadDrawer({
   onSave: (lead: Lead) => void
 }) {
   const [name, setName] = useState(lead?.name ?? '')
-  const initialPhone = lead?.phone.match(/^(\+\d+)\s*(.*)$/)
-  const [countryCode, setCountryCode] = useState(initialPhone?.[1] ?? '+971')
-  const [phone, setPhone] = useState(initialPhone?.[2] ?? '')
+  const {
+    phoneIso,
+    legacyCode,
+    countryCode,
+    localNumber,
+    residence,
+    choosePhoneCountry,
+    chooseResidence,
+  } = useCountryPair({ phone: lead?.phone, residence: lead?.residence })
+  const [phone, setPhone] = useState(localNumber)
   const [email, setEmail] = useState(lead?.email ?? '')
   const [nationality, setNationality] = useState(lead?.nationality ?? 'Indian')
-  const [residence, setResidence] = useState(lead?.residence ?? 'UAE')
   const [language, setLanguage] = useState(lead?.language ?? 'English')
   const [purpose, setPurpose] = useState<Lead['purpose']>(lead?.purpose ?? 'Investment')
   const [financing, setFinancing] = useState(lead?.financing ?? 'Unknown')
@@ -1038,29 +1129,23 @@ function LeadDrawer({
             <div className="field full">
               <label>Phone number</label>
               <div className="phone-input">
-                <select
-                  value={countryCode}
-                  onChange={(event) => setCountryCode(event.target.value)}
-                >
-                  <option>+91</option>
-                  <option>+94</option>
-                  <option>+971</option>
-                </select>
+                <CountryPicker
+                  label="Country code"
+                  display="dial"
+                  value={phoneIso}
+                  fallbackLabel={legacyCode}
+                  onChange={choosePhoneCountry}
+                />
                 <input
                   placeholder="Phone number"
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                 />
               </div>
-              <div className="shortcuts">
-                <button onClick={() => setCountryCode('+91')}>+91 India</button>
-                <button onClick={() => setCountryCode('+94')}>+94 Sri Lanka</button>
-                <button onClick={() => setCountryCode('+971')}>+971 UAE</button>
-              </div>
             </div>
             <div className="field full">
               <label>WhatsApp number</label>
-              <input placeholder="+91 00000 00000" />
+              <input placeholder={`${countryCode || '+971'} 00000 00000`} />
               <label className="check-label">
                 <input type="checkbox" defaultChecked /> Same as phone number
               </label>
@@ -1088,12 +1173,13 @@ function LeadDrawer({
             </div>
             <div className="field">
               <label>Country of residence</label>
-              <select value={residence} onChange={(event) => setResidence(event.target.value)}>
-                <option>UAE</option>
-                <option>India</option>
-                <option>Sri Lanka</option>
-                <option>United Kingdom</option>
-              </select>
+              <CountryPicker
+                label="Country of residence"
+                display="name"
+                value={countryByName(residence)?.iso ?? ''}
+                fallbackLabel={residence}
+                onChange={(iso) => chooseResidence(countryByIso(iso)!.name)}
+              />
             </div>
             <div className="field">
               <label>Preferred language</label>
@@ -1276,7 +1362,7 @@ function LeadDetail({
   onAssignment,
   onEdit,
   properties,
-  onAddProperty,
+  onSaveProperty,
   tasks,
   setTasks,
 }: {
@@ -1288,7 +1374,8 @@ function LeadDetail({
   onAssignment: (agent: string) => void
   onEdit: () => void
   properties: InterestedProperty[]
-  onAddProperty: (property: InterestedProperty) => void
+  /** Adds the property, or replaces the existing one with the same id. */
+  onSaveProperty: (property: InterestedProperty) => void
   tasks: TaskItem[]
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
 }) {
@@ -1332,11 +1419,21 @@ function LeadDetail({
     },
   ])
   const [propertyOpen, setPropertyOpen] = useState(false)
+  // null while adding a new property; the property's id while editing one.
+  const [editingPropertyId, setEditingPropertyId] = useState<number | null>(null)
   const [propertyName, setPropertyName] = useState('')
   const [propertyDetail, setPropertyDetail] = useState('')
   const [propertyPrice, setPropertyPrice] = useState('')
+  const openPropertyEditor = (property: InterestedProperty | null) => {
+    setEditingPropertyId(property?.id ?? null)
+    setPropertyName(property?.name ?? '')
+    setPropertyDetail(property?.detail ?? '')
+    setPropertyPrice(property?.price ?? '')
+    setPropertyOpen(true)
+  }
   const [taskTitle, setTaskTitle] = useState('')
-  const [taskDue, setTaskDue] = useState('')
+  const [taskDue, setTaskDue] = useState<DueValue>({ date: '', time: '' })
+  const [taskError, setTaskError] = useState('')
   return (
     <>
       <button className="back-btn" onClick={onBack}>
@@ -1425,18 +1522,26 @@ function LeadDetail({
             <Info label="Preferred areas" value={lead.area} />
             <Info label="Golden Visa" value={lead.goldenVisa ? 'Interested' : 'Not specified'} />
           </InfoCard>
-          <InfoCard title="Interested properties" onEdit={() => setPropertyOpen(true)}>
+          <InfoCard title="Interested properties">
             {properties.map((property) => (
               <div className="property-card" key={property.id}>
                 <div className="property-image">SR</div>
-                <div>
+                <div className="property-info">
                   <strong>{property.name}</strong>
                   <span>{property.detail}</span>
                   <b>{property.price}</b>
                 </div>
+                <button
+                  className="icon-btn property-edit"
+                  onClick={() => openPropertyEditor(property)}
+                  aria-label={`Edit ${property.name}`}
+                  title="Edit property"
+                >
+                  <Icon name="edit" size={15} />
+                </button>
               </div>
             ))}
-            <button className="text-btn" onClick={() => setPropertyOpen(true)}>
+            <button className="text-btn" onClick={() => openPropertyEditor(null)}>
               <Icon name="plus" size={14} /> Add property or project
             </button>
           </InfoCard>
@@ -1528,24 +1633,22 @@ function LeadDetail({
           )}
           {tab === 'Tasks' && (
             <div className="tab-content">
-              <div className="inline-add">
+              <div className="inline-add !grid-cols-[minmax(0,1fr)_auto_auto] items-start">
                 <input
                   placeholder="Add a task..."
                   value={taskTitle}
                   onChange={(event) => setTaskTitle(event.target.value)}
                 />
-                <input
-                  type="date"
-                  value={taskDue}
-                  onChange={(event) => setTaskDue(event.target.value)}
-                />
+                <DueDateTimePicker value={taskDue} onChange={setTaskDue} compact />
                 <button
                   className="primary-btn"
                   onClick={async () => {
-                    if (!taskTitle.trim()) return
-                    const due = taskDue ? new Date(`${taskDue}T12:00:00`).toISOString() : ''
+                    if (!taskTitle.trim()) return setTaskError('Enter a task title.')
+                    if (!taskDue.date) return setTaskError('Pick a due date.')
+                    const due = dueToISO(taskDue)
                     const result = await saveTaskAction(lead.id, taskTitle, due)
-                    if (!result.ok) return
+                    if (!result.ok) return setTaskError(result.error)
+                    setTaskError('')
                     setTasks((items) => [
                       ...items,
                       {
@@ -1553,19 +1656,24 @@ function LeadDetail({
                         title: taskTitle,
                         lead: lead.name,
                         leadId: lead.id,
-                        group: 'Upcoming',
-                        due: taskDue || 'No due date',
+                        group: groupForDue(taskDue),
+                        due: formatDueLabel(taskDue),
                         dueAt: due,
                         done: false,
                       },
                     ])
                     setTaskTitle('')
-                    setTaskDue('')
+                    setTaskDue({ date: '', time: '' })
                   }}
                 >
                   <Icon name="plus" /> Add
                 </button>
               </div>
+              {taskError && (
+                <p role="alert" className="-mt-2.5 mb-3 text-[11px] font-medium text-[var(--red)]">
+                  {taskError}
+                </p>
+              )}
               {tasks
                 .filter((task) => task.lead === lead.name)
                 .slice(0, 6)
@@ -1701,7 +1809,7 @@ function LeadDetail({
             <div className="desktop-modal-head">
               <div>
                 <span>INTERESTED PROPERTY</span>
-                <h2>Add property or project</h2>
+                <h2>{editingPropertyId === null ? 'Add property or project' : 'Edit property or project'}</h2>
               </div>
               <button onClick={() => setPropertyOpen(false)}>
                 <Icon name="x" />
@@ -1742,19 +1850,16 @@ function LeadDetail({
                 className="primary-btn"
                 onClick={() => {
                   if (!propertyName.trim()) return
-                  onAddProperty({
-                    id: Date.now(),
-                    name: propertyName,
-                    detail: propertyDetail || 'Property details not added',
-                    price: propertyPrice || 'Price on request',
+                  onSaveProperty({
+                    id: editingPropertyId ?? Date.now(),
+                    name: propertyName.trim(),
+                    detail: propertyDetail.trim() || 'Property details not added',
+                    price: propertyPrice.trim() || 'Price on request',
                   })
-                  setPropertyName('')
-                  setPropertyDetail('')
-                  setPropertyPrice('')
                   setPropertyOpen(false)
                 }}
               >
-                Add property
+                {editingPropertyId === null ? 'Add property' : 'Save changes'}
               </button>
             </div>
           </section>
@@ -1771,15 +1876,18 @@ function InfoCard({
 }: {
   title: string
   children: React.ReactNode
-  onEdit: () => void
+  /** Shows a header edit button when provided. */
+  onEdit?: () => void
 }) {
   return (
     <section className="panel info-card">
       <div className="panel-head">
         <h2>{title}</h2>
-        <button className="icon-btn" onClick={onEdit} aria-label={`Edit ${title}`}>
-          <Icon name="edit" size={16} />
-        </button>
+        {onEdit && (
+          <button className="icon-btn" onClick={onEdit} aria-label={`Edit ${title}`}>
+            <Icon name="edit" size={16} />
+          </button>
+        )}
       </div>
       <div className="info-grid">{children}</div>
     </section>
@@ -1908,23 +2016,54 @@ function TasksPage({
 }) {
   const [menuId, setMenuId] = useState<string | number | null>(null)
   const [editing, setEditing] = useState<TaskItem | null>(null)
-  const startNew = () =>
-    setEditing({
+  const [dueValue, setDueValue] = useState<DueValue>({ date: '', time: '' })
+  const [taskError, setTaskError] = useState('')
+  const [savingTask, setSavingTask] = useState(false)
+  const openEditor = (task: TaskItem) => {
+    setEditing(task)
+    setDueValue(dueFromISO(task.dueAt))
+    setTaskError('')
+  }
+  const startNew = () => {
+    const due = { date: dateKey(new Date()), time: '17:00' }
+    openEditor({
       id: Date.now(),
       title: '',
       lead: 'General',
-      group: 'Today',
-      due: 'Today, 5:00 PM',
+      group: groupForDue(due),
+      due: formatDueLabel(due),
+      dueAt: dueToISO(due),
       done: false,
     })
-  const saveTask = () => {
-    if (!editing?.title.trim()) return
-    setTasks((items) => {
-      const exists = items.some((item) => item.id === editing.id)
-      return exists
-        ? items.map((item) => (item.id === editing.id ? editing : item))
-        : [editing, ...items]
+    setDueValue(due)
+  }
+  const changeDue = (next: DueValue) => {
+    setDueValue(next)
+    if (!editing) return
+    setEditing({
+      ...editing,
+      due: formatDueLabel(next),
+      dueAt: next.date ? dueToISO(next) : undefined,
+      group: editing.group === 'Completed' ? 'Completed' : groupForDue(next),
     })
+  }
+  const saveTask = async () => {
+    if (!editing) return
+    if (!editing.title.trim()) return setTaskError('Enter a task title.')
+    const isNew = !tasks.some((item) => item.id === editing.id)
+    if (isNew && !dueValue.date) return setTaskError('Pick a due date.')
+    let saved = editing
+    if (isNew) {
+      setSavingTask(true)
+      const leadId = leads.find((lead) => lead.name === editing.lead)?.id ?? null
+      const result = await saveTaskAction(leadId, editing.title, dueToISO(dueValue))
+      setSavingTask(false)
+      if (!result.ok) return setTaskError(result.error)
+      saved = { ...editing, id: result.data, leadId }
+    }
+    setTasks((items) =>
+      isNew ? [saved, ...items] : items.map((item) => (item.id === saved.id ? saved : item)),
+    )
     setEditing(null)
   }
   const remaining = tasks.filter(
@@ -1988,7 +2127,7 @@ function TasksPage({
                       <div className="task-options">
                         <button
                           onClick={() => {
-                            setEditing(task)
+                            openEditor(task)
                             setMenuId(null)
                           }}
                         >
@@ -2107,11 +2246,12 @@ function TasksPage({
               </label>
               <label>
                 Due
-                <input
-                  value={editing.due}
-                  onChange={(event) => setEditing({ ...editing, due: event.target.value })}
-                  placeholder="Tomorrow, 10:00 AM"
-                />
+                <DueDateTimePicker value={dueValue} onChange={changeDue} />
+                {!dueValue.date && editing.due && editing.due !== 'No due date' && (
+                  <small className="mt-1.5 block font-medium text-[var(--muted)]">
+                    Currently: {editing.due}
+                  </small>
+                )}
               </label>
               <label>
                 Section
@@ -2133,11 +2273,16 @@ function TasksPage({
               </label>
             </div>
             <div className="desktop-modal-footer">
+              {taskError && (
+                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+                  {taskError}
+                </p>
+              )}
               <button className="outline-btn" onClick={() => setEditing(null)}>
                 Cancel
               </button>
-              <button className="primary-btn" onClick={saveTask}>
-                Save task
+              <button className="primary-btn" onClick={saveTask} disabled={savingTask}>
+                {savingTask ? 'Saving…' : 'Save task'}
               </button>
             </div>
           </section>
@@ -2174,7 +2319,7 @@ function TeamPage({
       </PageHeader>
       <div className="team-grid">
         {members.map((member) => (
-          <section className="panel team-card" key={member.id}>
+          <section className="team-card" key={member.id}>
             <div className="team-card-head">
               <Avatar name={member.name} size="lg" />
               <span className={`status ${member.active ? 'active' : ''}`}>
@@ -2646,9 +2791,7 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
     })),
   )
   const [sourceList, setSourceList] = useState(sources)
-  const [appearance, setAppearance] = useState(
-    () => localStorage.getItem('svish-desktop-theme') || 'System',
-  )
+  const [appearance, setAppearance] = useState<DesktopTheme>(readDesktopTheme)
   const [language, setLanguage] = useState('English')
   const [notifications, setNotifications] = useState({
     leads: true,
@@ -2663,10 +2806,12 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
   )
   const [biometricMessage, setBiometricMessage] = useState('')
   const [saved, setSaved] = useState(false)
+  // Keep this selector in sync when the header switch changes the theme.
   useEffect(() => {
-    localStorage.setItem('svish-desktop-theme', appearance)
-    document.documentElement.dataset.desktopTheme = appearance.toLowerCase()
-  }, [appearance])
+    const sync = (event: Event) => setAppearance((event as CustomEvent<DesktopTheme>).detail)
+    window.addEventListener(THEME_CHANGE_EVENT, sync)
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, sync)
+  }, [])
   useEffect(() => {
     const check = async () => {
       if (!window.isSecureContext || !('PublicKeyCredential' in window)) return
@@ -2891,10 +3036,10 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
               <div className="settings-choice full">
                 <span>Appearance</span>
                 <div>
-                  {['Light', 'Dark', 'System'].map((option) => (
+                  {(['Light', 'Dark', 'System'] as const).map((option) => (
                     <button
                       className={appearance === option ? 'active' : ''}
-                      onClick={() => setAppearance(option)}
+                      onClick={() => applyDesktopTheme(option)}
                       key={option}
                     >
                       {option}
@@ -2999,10 +3144,12 @@ export default function App({
   initialSession,
   initialData,
   demoLoginEnabled = false,
+  googleSignInEnabled = false,
 }: {
   initialSession: AppSession | null
   initialData: CRMInitialData | null
   demoLoginEnabled?: boolean
+  googleSignInEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
   const [role, setRole] = useState<Role>(initialSession?.role ?? 'Manager')
@@ -3097,21 +3244,29 @@ export default function App({
       failed === 0 ? successMessage : `${saved.length} saved, ${failed} could not be updated`,
     )
   }
-  const demoLogin = (demoRole: Role) => {
+  /** Shows the CRM for a signed-in staff account. */
+  const startSession = (data: CRMInitialData & { session: AppSession }) => {
+    setSession(data.session)
+    setRole(data.session.role)
+    setSessionName(data.session.name)
+    setSessionEmail(data.session.email)
+    setTeamMembers(data.teamMembers)
+    setLeads(data.leads)
+    setTasks(data.tasks)
+    setPage('dashboard')
+    setSelected(null)
+  }
+  /** Signs in to the sample-data demo, optionally as a real (Google-verified) person. */
+  const demoLogin = (demoRole: Role, profile?: { name: string; email: string }) => {
     const member = team.find((item) => item.role === demoRole && item.active)
     if (!member) return
+    const name = profile?.name ?? member.name
+    const email = profile?.email ?? member.email
     setDemoMode(true)
-    setSession({
-      id: member.id,
-      name: member.name,
-      email: member.email,
-      role: member.role,
-      teamId: null,
-      demo: true,
-    })
+    setSession({ id: member.id, name, email, role: member.role, teamId: null, demo: true })
     setRole(member.role)
-    setSessionName(member.name)
-    setSessionEmail(member.email)
+    setSessionName(name)
+    setSessionEmail(email)
     setTeamMembers(team)
     setLeads(initialLeads)
     setTasks(initialTasks)
@@ -3155,8 +3310,6 @@ export default function App({
         showDesktopNotice('CSV imported and one preview lead added')
       }
       input.click()
-    } else if (label.includes('More filters')) {
-      showDesktopNotice('Stage and source filters are ready above the lead table')
     } else if (button.closest('.bulkbar') && label === 'Assign') {
       const names = Array.from(document.querySelectorAll('.leads-table tbody input:checked'))
         .map((input) => input.closest('tr')?.querySelector('.name-cell strong')?.textContent)
@@ -3218,21 +3371,33 @@ export default function App({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password }),
           })
-          const result = (await response.json()) as
-            | { ok: false; error: string }
-            | { ok: true; data: CRMInitialData & { session: AppSession } }
+          const result = (await response.json()) as SignInResult
           if (!result.ok) return result.error
-          setSession(result.data.session)
-          setRole(result.data.session.role)
-          setSessionName(result.data.session.name)
-          setSessionEmail(result.data.session.email)
-          setTeamMembers(result.data.teamMembers)
-          setLeads(result.data.leads)
-          setTasks(result.data.tasks)
-          setPage('dashboard')
-          setSelected(null)
+          if ('data' in result) startSession(result.data)
           return null
         }}
+        onGoogleLogin={
+          googleSignInEnabled
+            ? async () => {
+                try {
+                  const idToken = await signInWithGoogle()
+                  if (!idToken) return null // window closed
+                  const response = await fetch('/api/app-auth/google', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ idToken }),
+                  })
+                  const result = (await response.json()) as SignInResult
+                  if (!result.ok) return result.error
+                  if ('demo' in result) demoLogin('Admin', result.profile)
+                  else startSession(result.data)
+                  return null
+                } catch (error) {
+                  return error instanceof Error ? error.message : 'Google sign-in failed.'
+                }
+              }
+            : undefined
+        }
       />
     )
   if (isMobile) {
@@ -3296,31 +3461,18 @@ export default function App({
                 setDrawerLead(selected)
                 setDrawer(true)
               }}
-              properties={
-                leadProperties[String(selected.id)] ?? [
-                  {
-                    id: 1,
-                    name: 'Marina Vista · Tower 2',
-                    detail: '2 BR · 1,148 sq ft · Emaar',
-                    price: 'AED 2,480,000',
-                  },
-                ]
-              }
-              onAddProperty={(property) =>
-                setLeadProperties((current) => ({
-                  ...current,
-                  [String(selected.id)]: [
-                    ...(current[String(selected.id)] ?? [
-                      {
-                        id: 1,
-                        name: 'Marina Vista · Tower 2',
-                        detail: '2 BR · 1,148 sq ft · Emaar',
-                        price: 'AED 2,480,000',
-                      },
-                    ]),
-                    property,
-                  ],
-                }))
+              properties={leadProperties[String(selected.id)] ?? defaultInterestedProperties}
+              onSaveProperty={(property) =>
+                setLeadProperties((current) => {
+                  const list = current[String(selected.id)] ?? defaultInterestedProperties
+                  const exists = list.some((item) => item.id === property.id)
+                  return {
+                    ...current,
+                    [String(selected.id)]: exists
+                      ? list.map((item) => (item.id === property.id ? property : item))
+                      : [...list, property],
+                  }
+                })
               }
               tasks={tasks}
               setTasks={setTasks}

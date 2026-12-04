@@ -14,6 +14,15 @@
   --muted: #71696b;
   --red: #c33a41;
   --green: #137c5b;
+  --picker-bg: #ffffff;
+  --picker-text: #292527;
+  --picker-hover: #f6e9ec;
+  /* Metallic stat cards */
+  --stat-surface: linear-gradient(135deg, #e0e0e000, #c0c0c000);
+  --stat-shadow:
+    6px 6px 12px rgba(0, 0, 0, 0.3), -6px -6px 12px rgba(255, 255, 255, 0.3),
+    inset 2px 2px 4px rgba(255, 255, 255, 0.4), inset -2px -2px 4px rgba(0, 0, 0, 0.5);
+  --stat-shine: rgba(255, 255, 255, 0.7);
 }
 
 @layer base {
@@ -651,20 +660,59 @@
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 15px;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+/* Metallic card: embossed shadows with a moving shine behind the content.
+   Shared by the dashboard stat cards and the Team page member cards. */
+.stat-card,
+.team-card {
+  background: var(--stat-surface);
+  border-radius: 30px;
+  box-shadow: var(--stat-shadow);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
 }
 .stat-card {
   min-height: 125px;
   padding: 19px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  position: relative;
   display: grid;
   grid-template-columns: 48px 1fr;
   grid-template-rows: auto 1fr auto;
   column-gap: 13px;
+}
+.stat-card::before,
+.team-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(45deg, transparent, var(--stat-shine), transparent);
+  background-size: 200% 200%;
+  animation: stat-shine 2s infinite ease-in-out;
+  pointer-events: none;
+}
+@keyframes stat-shine {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stat-card::before,
+  .team-card::before {
+    animation: none;
+  }
 }
 .stat-icon {
   grid-row: 1/3;
@@ -1051,8 +1099,7 @@
   padding-left: 8px;
   font-size: 10px;
 }
-.filterbar select,
-.filter-btn {
+.filterbar select {
   height: 36px;
   border: 1px solid #dfe2e8;
   background: white;
@@ -1060,21 +1107,6 @@
   color: #5a6474;
   padding: 0 11px;
   font-size: 10px;
-}
-.filter-btn {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.filter-btn span {
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: var(--navy);
-  color: white;
-  display: grid;
-  place-items: center;
-  font-size: 8px;
 }
 .bulkbar {
   display: flex;
@@ -1323,9 +1355,10 @@
 }
 .phone-input {
   display: grid;
-  grid-template-columns: 75px 1fr;
+  grid-template-columns: 86px 1fr;
 }
-.phone-input select {
+.phone-input select,
+.phone-input .country-trigger {
   border-radius: 6px 0 0 6px;
 }
 .phone-input input {
@@ -1334,6 +1367,7 @@
 }
 .shortcuts {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   margin-top: 6px;
 }
@@ -1629,10 +1663,15 @@
 .property-card {
   grid-column: 1/-1;
   display: flex;
+  align-items: center;
   gap: 10px;
   padding: 9px;
   border: 1px solid var(--line);
   border-radius: 7px;
+}
+.property-edit {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .property-image {
   width: 60px;
@@ -1644,7 +1683,8 @@
   place-items: center;
   font-size: 10px;
 }
-.property-card > div:last-child {
+.property-info {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2201,10 +2241,10 @@
 .team-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
+  gap: 22px;
 }
 .team-card {
-  padding: 20px;
+  padding: 22px;
 }
 .team-card-head {
   display: flex;
@@ -3658,6 +3698,14 @@
 :root[data-desktop-theme='dark'] {
   --line: #302b2d;
   --muted: #aaa3a5;
+  --picker-bg: #151314;
+  --picker-text: #f7f4f5;
+  --picker-hover: #2a1f22;
+  --stat-surface: linear-gradient(135deg, #222024, #111013);
+  --stat-shadow:
+    6px 6px 12px rgba(0, 0, 0, 0.7), -6px -6px 12px rgba(255, 255, 255, 0.05),
+    inset 2px 2px 4px rgba(255, 255, 255, 0.08), inset -2px -2px 4px rgba(0, 0, 0, 0.6);
+  --stat-shine: rgba(255, 255, 255, 0.08);
   color-scheme: dark;
 }
 
@@ -3670,7 +3718,6 @@
 
 :root[data-desktop-theme='dark'] .topbar,
 :root[data-desktop-theme='dark'] .panel,
-:root[data-desktop-theme='dark'] .stat-card,
 :root[data-desktop-theme='dark'] .followup-row,
 :root[data-desktop-theme='dark'] .leads-table td,
 :root[data-desktop-theme='dark'] .leads-table th,
@@ -3713,6 +3760,14 @@
   :root[data-desktop-theme='system'] {
     --line: #302b2d;
     --muted: #aaa3a5;
+    --picker-bg: #151314;
+    --picker-text: #f7f4f5;
+    --picker-hover: #2a1f22;
+    --stat-surface: linear-gradient(135deg, #222024, #111013);
+    --stat-shadow:
+      6px 6px 12px rgba(0, 0, 0, 0.7), -6px -6px 12px rgba(255, 255, 255, 0.05),
+      inset 2px 2px 4px rgba(255, 255, 255, 0.08), inset -2px -2px 4px rgba(0, 0, 0, 0.6);
+    --stat-shine: rgba(255, 255, 255, 0.08);
     color-scheme: dark;
   }
 
@@ -3725,7 +3780,6 @@
 
   :root[data-desktop-theme='system'] .topbar,
   :root[data-desktop-theme='system'] .panel,
-  :root[data-desktop-theme='system'] .stat-card,
   :root[data-desktop-theme='system'] .followup-row,
   :root[data-desktop-theme='system'] .leads-table td,
   :root[data-desktop-theme='system'] .leads-table th,
@@ -4693,12 +4747,9 @@
 
   .m-phone-field {
     display: grid;
-    grid-template-columns: 87px 1fr;
+    grid-template-columns: 96px 1fr;
   }
 
-  .m-phone-field select {
-    border-radius: 10px 0 0 10px;
-  }
 
   .m-phone-field input {
     border-left: 0;
@@ -7207,4 +7258,343 @@
   color: var(--m-accent);
   font-size: 12px;
   font-weight: 700;
+}
+
+/* Dark metallic stat cards: tinted icon tiles and brighter notes instead of
+   the light pastel tiles used in light mode. */
+:root[data-desktop-theme='dark'] .stat-icon.navy {
+  background: rgb(113 19 35 / 0.45);
+  color: #f3aab7;
+}
+:root[data-desktop-theme='dark'] .stat-icon.red {
+  background: rgb(195 58 65 / 0.22);
+  color: #ff9aa0;
+}
+:root[data-desktop-theme='dark'] .stat-icon.gold {
+  background: rgb(164 125 38 / 0.22);
+  color: #e6c26c;
+}
+:root[data-desktop-theme='dark'] .stat-icon.green {
+  background: rgb(19 124 91 / 0.25);
+  color: #6fd9ae;
+}
+:root[data-desktop-theme='dark'] .stat-card > small {
+  color: #5fcf9f;
+}
+
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] .stat-icon.navy {
+    background: rgb(113 19 35 / 0.45);
+    color: #f3aab7;
+  }
+  :root[data-desktop-theme='system'] .stat-icon.red {
+    background: rgb(195 58 65 / 0.22);
+    color: #ff9aa0;
+  }
+  :root[data-desktop-theme='system'] .stat-icon.gold {
+    background: rgb(164 125 38 / 0.22);
+    color: #e6c26c;
+  }
+  :root[data-desktop-theme='system'] .stat-icon.green {
+    background: rgb(19 124 91 / 0.25);
+    color: #6fd9ae;
+  }
+  :root[data-desktop-theme='system'] .stat-card > small {
+    color: #5fcf9f;
+  }
+}
+
+/* Dark metallic team cards: light text and tinted chips instead of the
+   light-mode navy text and pastel fills. */
+:root[data-desktop-theme='dark'] .team-card h2,
+:root[data-desktop-theme='dark'] .team-card .team-stats strong {
+  color: #ffffff;
+}
+:root[data-desktop-theme='dark'] .team-card .role-pill {
+  background: rgb(164 125 38 / 0.22);
+  color: #e6c26c;
+}
+:root[data-desktop-theme='dark'] .team-card .language-list span {
+  border-color: #3a3436;
+  color: #c9c2c4;
+}
+:root[data-desktop-theme='dark'] .team-card .status.active {
+  color: #5fcf9f;
+}
+:root[data-desktop-theme='dark'] .team-card .status.active::before {
+  background: #5fcf9f;
+}
+
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] .team-card h2,
+  :root[data-desktop-theme='system'] .team-card .team-stats strong {
+    color: #ffffff;
+  }
+  :root[data-desktop-theme='system'] .team-card .role-pill {
+    background: rgb(164 125 38 / 0.22);
+    color: #e6c26c;
+  }
+  :root[data-desktop-theme='system'] .team-card .language-list span {
+    border-color: #3a3436;
+    color: #c9c2c4;
+  }
+  :root[data-desktop-theme='system'] .team-card .status.active {
+    color: #5fcf9f;
+  }
+  :root[data-desktop-theme='system'] .team-card .status.active::before {
+    background: #5fcf9f;
+  }
+  :root[data-desktop-theme='system'] .team-card > .outline-btn {
+    border-color: #40383a;
+    color: #ffffff;
+    background: #211e20;
+  }
+}
+
+/* Dark mode: icon buttons (edit pencils, notification bell) and the
+   Interested properties text, which otherwise stay white or dark red. */
+:root[data-desktop-theme='dark'] .icon-btn {
+  border-color: #40383a;
+  color: #d9d2d4;
+  background: #211e20;
+}
+:root[data-desktop-theme='dark'] .property-card b,
+:root[data-desktop-theme='dark'] .info-card .text-btn {
+  color: #f08a9b;
+}
+
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] .icon-btn {
+    border-color: #40383a;
+    color: #d9d2d4;
+    background: #211e20;
+  }
+  :root[data-desktop-theme='system'] .property-card b,
+  :root[data-desktop-theme='system'] .info-card .text-btn {
+    color: #f08a9b;
+  }
+}
+
+/* ---------- Searchable country picker ---------- */
+
+.country-trigger {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid #dfe2e8;
+  border-radius: 6px;
+  outline: 0;
+  color: #3c4658;
+  background: white;
+  font-size: 10px;
+  text-align: left;
+}
+.country-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.country-trigger:focus-visible,
+.country-trigger[aria-expanded='true'] {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px #7a102118;
+}
+
+.country-search {
+  margin: 8px;
+  padding: 0 10px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.country-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0 !important;
+  outline: 0;
+  padding: 0 !important;
+  color: inherit;
+  background: transparent !important;
+  font-size: 12px;
+}
+.country-search input {
+  color: var(--picker-text);
+}
+.country-list {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+  overscroll-behavior: contain;
+}
+.country-group {
+  padding: 8px 8px 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.country-option {
+  min-height: 34px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.country-option > span {
+  flex: 1;
+  min-width: 0;
+}
+.country-option > small {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.country-option.is-active {
+  background: var(--picker-hover);
+}
+.country-option.is-selected {
+  color: var(--navy);
+  font-weight: 700;
+}
+.country-option > svg {
+  color: var(--navy);
+}
+.country-empty {
+  padding: 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Desktop dark mode */
+:root[data-desktop-theme='dark'] .country-trigger {
+  border-color: #40383a;
+  color: #ffffff;
+  background: #211e20;
+}
+:root[data-desktop-theme='dark'] .country-option.is-selected,
+:root[data-desktop-theme='dark'] .country-option > svg {
+  color: #f08a9b;
+}
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] .country-trigger {
+    border-color: #40383a;
+    color: #ffffff;
+    background: #211e20;
+  }
+  :root[data-desktop-theme='system'] .country-option.is-selected,
+  :root[data-desktop-theme='system'] .country-option > svg {
+    color: #f08a9b;
+  }
+}
+
+/* Mobile: field matches the other quick-lead inputs; list opens as a bottom sheet */
+.m-quick-lead .country-trigger {
+  height: 50px;
+  margin-top: 7px;
+  padding: 0 12px;
+  border-color: var(--m-line);
+  border-radius: 10px;
+  color: var(--m-text);
+  background: var(--m-card);
+  font-size: 16px;
+}
+.m-phone-field .country-trigger {
+  border-radius: 10px 0 0 10px;
+}
+.country-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.country-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgb(11 11 13 / 0.45);
+}
+.country-sheet {
+  position: relative;
+  max-height: 75vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px 22px 0 0;
+  color: var(--m-text, var(--picker-text));
+  background: var(--m-card, var(--picker-bg));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  --line: var(--m-line, #e9e3e5);
+  --muted: var(--m-muted, #746c6e);
+  --picker-text: var(--m-text, #151517);
+}
+.country-sheet-head {
+  min-height: 56px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--m-line, var(--line));
+  font-size: 16px;
+}
+.country-sheet-head button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 8px;
+}
+.country-sheet .country-search {
+  margin: 12px 16px 8px;
+  height: 46px;
+  border-radius: 12px;
+}
+.country-sheet .country-search input {
+  font-size: 16px;
+}
+.country-sheet .country-list {
+  flex: 1;
+  max-height: none;
+  padding: 0 10px 16px;
+}
+.country-sheet .country-option {
+  min-height: 48px;
+  padding: 0 10px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.country-sheet .country-option > small {
+  font-size: 14px;
+}
+.country-sheet .country-group {
+  font-size: 11px;
+}
+:root[data-mobile-theme='dark'] .country-sheet .country-option.is-active {
+  background: #2a1f22;
+}
+:root[data-mobile-theme='dark'] .country-sheet .country-option.is-selected,
+:root[data-mobile-theme='dark'] .country-sheet .country-option > svg {
+  color: #f08a9b;
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) .country-sheet .country-option.is-active {
+    background: #2a1f22;
+  }
+  :root:not([data-mobile-theme='light']) .country-sheet .country-option.is-selected,
+  :root:not([data-mobile-theme='light']) .country-sheet .country-option > svg {
+    color: #f08a9b;
+  }
 }

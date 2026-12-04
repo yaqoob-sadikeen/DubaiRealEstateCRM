@@ -3,9 +3,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   saveActivityAction,
   savePrivateNoteAction,
+  saveTaskAction,
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import { Icon } from '../components/Icon'
+import { countryByIso, countryByName } from '../data/countries'
+import { CountryPicker } from '../components/CountryPicker'
+import { useCountryPair } from '@/lib/use-country-pair'
+import {
+  dateKey,
+  DueDateTimePicker,
+  dueToISO,
+  type DueValue,
+  formatDueLabel,
+  groupForDue,
+} from '../components/DueDateTimePicker'
 import {
   areas,
   initialLeads,
@@ -1713,11 +1725,14 @@ function QuickLeadSheet({
     source: string,
     purpose: Lead['purpose'],
     budget: number,
+    residence: string,
   ) => void
 }) {
   const [more, setMore] = useState(false)
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const { phoneIso, countryCode, residence, choosePhoneCountry, chooseResidence } =
+    useCountryPair({})
   const [nationality, setNationality] = useState('Indian')
   const [source, setSource] = useState('Bayut')
   const [purpose, setPurpose] = useState<Lead['purpose']>('Investment')
@@ -1728,7 +1743,15 @@ function QuickLeadSheet({
         className="m-quick-lead"
         onSubmit={(event) => {
           event.preventDefault()
-          onSave(name, phone, nationality, source, purpose, Number(budget))
+          onSave(
+            name,
+            `${countryCode} ${phone.trim()}`,
+            nationality,
+            source,
+            purpose,
+            Number(budget),
+            residence,
+          )
         }}
       >
         <label>
@@ -1744,11 +1767,13 @@ function QuickLeadSheet({
         <label>
           Phone
           <div className="m-phone-field">
-            <select aria-label="Country code">
-              <option>+91</option>
-              <option>+94</option>
-              <option>+971</option>
-            </select>
+            <CountryPicker
+              label="Country code"
+              display="dial"
+              variant="sheet"
+              value={phoneIso}
+              onChange={choosePhoneCountry}
+            />
             <input
               required
               type="tel"
@@ -1812,17 +1837,19 @@ function QuickLeadSheet({
             </label>
             <label>
               WhatsApp
-              <input type="tel" inputMode="tel" placeholder="Same as phone" />
+              <input type="tel" inputMode="tel" placeholder={`Same as phone (${countryCode})`} />
             </label>
             <div className="m-form-two">
               <label>
                 Country of residence
-                <select>
-                  <option>UAE</option>
-                  <option>India</option>
-                  <option>Sri Lanka</option>
-                  <option>United Kingdom</option>
-                </select>
+                <CountryPicker
+                  label="Country of residence"
+                  display="name"
+                  variant="sheet"
+                  value={countryByName(residence)?.iso ?? ''}
+                  fallbackLabel={residence}
+                  onChange={(iso) => chooseResidence(countryByIso(iso)!.name)}
+                />
               </label>
               <label>
                 Preferred language
@@ -1989,6 +2016,11 @@ export default function MobileApp({
   const [feature, setFeature] = useState<FeatureKey | null>(null)
   const [checkedIn, setCheckedIn] = useState(false)
   const [tasks, setTasks] = useState<TaskItem[]>(initialTaskList)
+  const [sheetDue, setSheetDue] = useState<DueValue>({ date: '', time: '' })
+  const [sheetSaving, setSheetSaving] = useState(false)
+  useEffect(() => {
+    if (sheet === 'task') setSheetDue({ date: dateKey(new Date()), time: '17:00' })
+  }, [sheet])
   const [filters, setFilters] = useState<LeadFilters>({
     stage: 'All stages',
     source: 'All sources',
@@ -2066,6 +2098,7 @@ export default function MobileApp({
     source: string,
     purpose: Lead['purpose'],
     budget: number,
+    residence: string,
   ) => {
     const seed = leads[0] ?? initialLeads[0]
     const flag =
@@ -2090,6 +2123,7 @@ export default function MobileApp({
         phone,
         nationality,
         flag,
+        residence,
         source,
         purpose,
         budget,
@@ -2466,18 +2500,26 @@ export default function MobileApp({
         >
           <form
             className="m-simple-form"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault()
               const form = new FormData(event.currentTarget)
               if (sheet === 'task') {
+                if (!sheetDue.date) return notify('Pick a due date')
+                const title = String(form.get('entry') || '').trim() || 'New task'
+                const dueAt = dueToISO(sheetDue)
+                setSheetSaving(true)
+                const result = await saveTaskAction(null, title, dueAt)
+                setSheetSaving(false)
+                if (!result.ok) return notify(result.error)
                 setTasks([
                   ...tasks,
                   {
-                    id: Date.now(),
-                    title: String(form.get('entry') || 'New task'),
+                    id: result.data,
+                    title,
                     lead: 'General',
-                    group: 'Today',
-                    due: 'Today',
+                    group: groupForDue(sheetDue),
+                    due: formatDueLabel(sheetDue),
+                    dueAt,
                     done: false,
                   },
                 ])
@@ -2497,10 +2539,10 @@ export default function MobileApp({
             {sheet === 'task' && (
               <label>
                 Due
-                <input type="datetime-local" />
+                <DueDateTimePicker value={sheetDue} onChange={setSheetDue} large />
               </label>
             )}
-            <button className="m-primary" disabled={!online}>
+            <button className="m-primary" disabled={!online || sheetSaving}>
               Save
             </button>
           </form>
