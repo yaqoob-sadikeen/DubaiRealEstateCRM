@@ -1,133 +1,79 @@
 import 'server-only'
 
-import { randomBytes } from 'crypto'
-import config from '@payload-config'
+import { eq } from 'drizzle-orm'
 import { cookies } from 'next/headers'
-import { getPayload } from 'payload'
-import type { User } from '@/payload-types'
+import { cache } from 'react'
+import { db } from '@/db'
+import { users, type DbUser } from '@/db/schema'
 import {
   FIREBASE_SESSION_COOKIE,
-  firebaseAdminAuth,
   isFirebaseServerConfigured,
+  verifyAppSession,
 } from '@/lib/firebase-admin'
 
-export const APP_SESSION_COOKIE = 'app-session'
-const APP_USER_COLLECTION = 'users' as const
-
-export const appSessionCookieOptions = {
+/** Options for the httpOnly session cookie set after a Firebase sign-in. */
+export const sessionCookieOptions = {
   httpOnly: true,
-  sameSite: 'none' as const,
-  secure: true,
-  partitioned: true,
+  sameSite: 'lax' as const,
+  secure: process.env.NODE_ENV === 'production',
   path: '/',
   maxAge: 8 * 60 * 60,
 }
 
+export type StaffLookup =
+  | { status: 'ok'; user: DbUser }
+  | { status: 'none' }
+  /** The email belongs to a staff record already linked to a different Firebase account. */
+  | { status: 'conflict' }
+
 /**
- * Finds the staff account for an identity Firebase has already verified.
- * This is a system lookup (the person isn't signed in to Payload yet), so it
- * bypasses access rules; it only ever matches on the verified email.
+ * Finds the staff record for a Firebase identity: first by Firebase user id,
+ * then by verified email (an admin may have added the person before their first
+ * sign-in). A match by email is linked to the Firebase user id for next time.
  */
-export async function findStaffByEmail(email: string): Promise<User | null> {
-  const payload = await getPayload({ config })
-  const result = await payload.find({
-    collection: APP_USER_COLLECTION,
-    where: { email: { equals: email.trim().toLowerCase() } },
-    depth: 0,
-    limit: 1,
-    overrideAccess: true,
-  })
-  const doc = result.docs[0]
-  // Local API docs don't carry `collection`; access rules rely on it.
-  return doc ? ({ ...doc, collection: APP_USER_COLLECTION } as User) : null
+export async function findStaffForIdentity(uid: string, email: string): Promise<StaffLookup> {
+  const [byUid] = await db.select().from(users).where(eq(users.firebaseUid, uid)).limit(1)
+  if (byUid) return { status: 'ok', user: byUid }
+
+  const [byEmail] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email.trim().toLowerCase()))
+    .limit(1)
+  if (!byEmail) return { status: 'none' }
+  if (byEmail.firebaseUid && byEmail.firebaseUid !== uid) return { status: 'conflict' }
+
+  await db.update(users).set({ firebaseUid: uid }).where(eq(users.id, byEmail.id))
+  return { status: 'ok', user: { ...byEmail, firebaseUid: uid } }
 }
 
 /**
- * Creates an inactive Agent account for a new Google user. They can't see any
- * CRM data until an admin activates the account and assigns a team.
+ * Records a new self sign-up as an inactive Agent with no team. They see
+ * nothing until an admin activates the account on the Team page.
  */
-export async function createPendingStaff(name: string, email: string) {
-  const payload = await getPayload({ config })
-  await payload.create({
-    collection: APP_USER_COLLECTION,
-    data: {
-      name: name.trim().slice(0, 120) || email,
-      email: email.trim().toLowerCase(),
-      // Payload auth accounts need a password; this one is random and unused
-      // because the person signs in with Google.
-      password: randomBytes(32).toString('base64url'),
-      role: 'agent',
-      active: false,
-    },
-    overrideAccess: true,
+export async function createPendingStaff(uid: string, name: string, email: string) {
+  await db.insert(users).values({
+    firebaseUid: uid,
+    email: email.trim().toLowerCase(),
+    name: name.trim().slice(0, 120) || email,
+    role: 'agent',
+    active: false,
   })
 }
 
-export function createAppAuth(appUserCollection: typeof APP_USER_COLLECTION) {
-  return {
-    async currentUser(): Promise<User | null> {
-      const jar = await cookies()
-
-      // Email/password sessions issued by Payload.
-      const token = jar.get(APP_SESSION_COOKIE)?.value
-      if (token) {
-        try {
-          const payload = await getPayload({ config })
-          const authHeaders = new Headers({ Authorization: `JWT ${token}` })
-          const { user } = await payload.auth({ headers: authHeaders })
-          if (user && user.collection === appUserCollection) return user as User
-        } catch {
-          // Fall through to other session types.
-        }
-      }
-
-      // Google sessions issued by Firebase.
-      const firebaseSession = jar.get(FIREBASE_SESSION_COOKIE)?.value
-      if (firebaseSession && isFirebaseServerConfigured()) {
-        try {
-          const decoded = await firebaseAdminAuth().verifySessionCookie(firebaseSession, true)
-          if (!decoded.email || !decoded.email_verified) return null
-          const user = await findStaffByEmail(decoded.email)
-          if (user && user.active !== false) return user
-        } catch {
-          return null
-        }
-      }
-      return null
-    },
-
-    async authenticate(email: string, password: string) {
-      const payload = await getPayload({ config })
-      const result = await payload.login({
-        collection: appUserCollection,
-        data: { email, password },
-        overrideAccess: false,
-      })
-      if (!result.token || !result.user) {
-        throw new Error('Unable to create an app session.')
-      }
-
-      const user = result.user as User
-      if (user.collection !== appUserCollection) {
-        throw new Error('Unable to create an app session.')
-      }
-      if (user.active === false) throw new Error('This staff account is inactive.')
-      return { token: result.token, user }
-    },
-
-    async login(email: string, password: string): Promise<User> {
-      const { token, user } = await this.authenticate(email, password)
-      ;(await cookies()).set(APP_SESSION_COOKIE, token, appSessionCookieOptions)
-      return user
-    },
-
-    async logout(): Promise<void> {
-      const jar = await cookies()
-      jar.delete(APP_SESSION_COOKIE)
-      jar.delete(FIREBASE_SESSION_COOKIE)
-    },
+/**
+ * The signed-in, active staff member for this request, or null. Cached per
+ * request so pages and actions can call it freely.
+ */
+export const getCurrentAppUser = cache(async (): Promise<DbUser | null> => {
+  const sessionCookie = (await cookies()).get(FIREBASE_SESSION_COOKIE)?.value
+  if (!sessionCookie || !isFirebaseServerConfigured()) return null
+  try {
+    // Also rejects sessions revoked at sign-out or disabled in Firebase.
+    const decoded = await verifyAppSession(sessionCookie)
+    const [user] = await db.select().from(users).where(eq(users.firebaseUid, decoded.uid)).limit(1)
+    return user && user.active ? user : null
+  } catch {
+    return null
   }
-}
-
-export const appAuth = createAppAuth(APP_USER_COLLECTION)
-export const getCurrentAppUser = appAuth.currentUser
+})

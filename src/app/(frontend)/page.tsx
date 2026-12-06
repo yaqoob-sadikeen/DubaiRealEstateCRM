@@ -2,15 +2,18 @@ import CRMApp from '@/components/CRMApp'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import { loadCRMData, serializeSession } from '@/lib/crm-data'
 
+// Always render per request: the page depends on the signed-in user.
+export const dynamic = 'force-dynamic'
+
 export default async function HomePage() {
   const user = await getCurrentAppUser()
   const data = user ? await loadCRMData(user) : null
-  // One-click role logins load mock data in the browser only. They are on for
+  // One-click role logins load sample data in the browser only. They are on for
   // local development and hidden in production builds unless explicitly enabled.
   const demoLoginEnabled =
     process.env.NODE_ENV !== 'production' || process.env.ENABLE_DEMO_LOGIN === 'true'
-  // Show the Google button only when both the browser and server settings exist.
-  const googleSignInEnabled = Boolean(
+  // Sign-in needs both the browser and the server Firebase settings.
+  const firebaseEnabled = Boolean(
     process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
       process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN &&
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID &&
@@ -23,7 +26,7 @@ export default async function HomePage() {
       initialSession={user ? serializeSession(user) : null}
       initialData={data}
       demoLoginEnabled={demoLoginEnabled}
-      googleSignInEnabled={googleSignInEnabled}
+      firebaseEnabled={firebaseEnabled}
     />
   )
 }

@@ -3,12 +3,16 @@
 import Image from 'next/image'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  addStaffAction,
+  deleteTaskAction,
   saveActivityAction,
   saveLeadAction,
   savePrivateNoteAction,
   saveTaskAction,
   setDemoMode,
   setTaskStatusAction,
+  updateStaffAction,
+  updateTaskAction,
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
@@ -24,7 +28,12 @@ import {
   groupForDue,
 } from './DueDateTimePicker'
 import ThemeSwitch from './ThemeSwitch'
-import { signInWithGoogle } from '@/lib/firebase-client'
+import {
+  sendPasswordReset,
+  signInWithEmail,
+  signInWithGoogle,
+  signUpWithEmail,
+} from '@/lib/firebase-client'
 import { countryByIso, countryByName } from '../data/countries'
 import { CountryPicker } from './CountryPicker'
 import { useCountryPair } from '@/lib/use-country-pair'
@@ -46,15 +55,17 @@ import {
   stageColors,
   TaskItem,
   team,
+  type TeamMember,
 } from '../data/mockData'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'tasks' | 'team' | 'settings' | 'more'
 
-/** Response from the sign-in API routes. */
+/** Response from the sign-in API route. */
 type SignInResult =
-  | { ok: false; error: string; pending?: boolean }
+  | { ok: false; error: string; pending?: boolean; unverified?: boolean }
   | { ok: true; data: CRMInitialData & { session: AppSession } }
-  | { ok: true; demo: true; profile: { name: string; email: string } }
+/** What a login-screen handler reports back: an error, a notice, or nothing (success/cancel). */
+type LoginFeedback = { error?: string; info?: string } | null
 type InterestedProperty = {
   id: number
   name: string
@@ -195,21 +206,48 @@ function GoogleLogo() {
 
 function Login({
   onLogin,
+  onSignUp,
+  onResetPassword,
   onGoogleLogin,
   onDemoLogin,
 }: {
-  onLogin: (email: string, password: string) => Promise<string | null>
-  /** Resolves to an error message, or null on success or cancel. */
-  onGoogleLogin?: () => Promise<string | null>
+  onLogin?: (email: string, password: string) => Promise<LoginFeedback>
+  onSignUp?: (name: string, email: string, password: string) => Promise<LoginFeedback>
+  onResetPassword?: (email: string) => Promise<LoginFeedback>
+  /** Resolves to feedback, or null on success or cancel. */
+  onGoogleLogin?: () => Promise<LoginFeedback>
   onDemoLogin?: (role: Role) => void
 }) {
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin')
   const [show, setShow] = useState(false)
-  const [resetSent, setResetSent] = useState(false)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
   const [pending, setPending] = useState(false)
   const [googlePending, setGooglePending] = useState(false)
+  const busy = pending || googlePending
+  const accountsEnabled = Boolean(onLogin)
+
+  const switchMode = (next: typeof mode) => {
+    setMode(next)
+    setError('')
+    setInfo('')
+    setPassword('')
+  }
+  const showFeedback = (feedback: LoginFeedback) => {
+    setError(feedback?.error ?? '')
+    setInfo(feedback?.info ?? '')
+  }
+
+  const heading =
+    mode === 'signup'
+      ? { title: 'Create your account', text: 'An administrator approves new staff accounts.' }
+      : mode === 'reset'
+        ? { title: 'Reset your password', text: 'We’ll email you a link to choose a new password.' }
+        : { title: 'Welcome back', text: 'Sign in to access your workspace.' }
+
   return (
     <div className="login-page">
       <div className="login-brand-panel">
@@ -233,10 +271,19 @@ function Login({
           className="login-card"
           onSubmit={async (e) => {
             e.preventDefault()
+            if (!accountsEnabled) return
             setPending(true)
-            setError('')
-            const nextError = await onLogin(email, password)
-            if (nextError) setError(nextError)
+            showFeedback(null)
+            let feedback: LoginFeedback = null
+            if (mode === 'signin') feedback = (await onLogin?.(email, password)) ?? null
+            else if (mode === 'signup') {
+              feedback = (await onSignUp?.(name, email, password)) ?? null
+              if (feedback?.info) {
+                setMode('signin')
+                setPassword('')
+              }
+            } else feedback = (await onResetPassword?.(email)) ?? null
+            showFeedback(feedback)
             setPending(false)
           }}
         >
@@ -244,43 +291,103 @@ function Login({
             <Brand />
           </div>
           <span className="eyebrow">STAFF PORTAL</span>
-          <h2>Welcome back</h2>
-          <p>Sign in to access your workspace.</p>
+          <h2>{heading.title}</h2>
+          <p>{heading.text}</p>
+          {!accountsEnabled && (
+            <p className="login-error">
+              Sign-in isn’t configured on this server yet. Add the Firebase settings to .env.local.
+            </p>
+          )}
+          {mode === 'signup' && (
+            <label>
+              Full name
+              <input
+                value={name}
+                autoComplete="name"
+                required
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Your name"
+              />
+            </label>
+          )}
           <label>
             Email address
             <input
               type="email"
               value={email}
+              autoComplete="email"
+              required
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@svishrealty.com"
             />
           </label>
-          <label>
-            Password
-            <div className="password-wrap">
-              <input
-                type={show ? 'text' : 'password'}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-              <button type="button" onClick={() => setShow(!show)}>
-                <Icon name="eye" />
+          {mode !== 'reset' && (
+            <label>
+              Password
+              <div className="password-wrap">
+                <input
+                  type={show ? 'text' : 'password'}
+                  value={password}
+                  required
+                  minLength={mode === 'signup' ? 8 : undefined}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label={show ? 'Hide password' : 'Show password'}
+                  onClick={() => setShow(!show)}
+                >
+                  <Icon name="eye" />
+                </button>
+              </div>
+            </label>
+          )}
+          {mode === 'signin' && (
+            <div className="remember-row">
+              <span />
+              <button type="button" className="link-btn" onClick={() => switchMode('reset')}>
+                Forgot password?
               </button>
             </div>
-          </label>
-          <div className="remember-row">
-            <label>
-              <input type="checkbox" defaultChecked /> Remember me
-            </label>
-            <button type="button" className="link-btn" onClick={() => setResetSent(true)}>
-              {resetSent ? 'Reset link sent' : 'Forgot password?'}
-            </button>
-          </div>
+          )}
           {error && <p className="login-error">{error}</p>}
-          <button className="primary-btn login-btn" disabled={pending || googlePending}>
-            {pending ? 'Signing in…' : 'Sign in'} <Icon name="arrow" />
+          {info && (
+            <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{info}</p>
+          )}
+          <button className="primary-btn login-btn" disabled={busy || !accountsEnabled}>
+            {mode === 'signup'
+              ? pending
+                ? 'Creating account…'
+                : 'Create account'
+              : mode === 'reset'
+                ? pending
+                  ? 'Sending…'
+                  : 'Send reset link'
+                : pending
+                  ? 'Signing in…'
+                  : 'Sign in'}{' '}
+            <Icon name="arrow" />
           </button>
-          {onGoogleLogin && (
+          {mode !== 'signin' ? (
+            <button
+              type="button"
+              className="link-btn mt-3 w-full text-center"
+              onClick={() => switchMode('signin')}
+            >
+              Back to sign in
+            </button>
+          ) : (
+            accountsEnabled && (
+              <p className="mt-3 text-center text-xs text-[#8d95a2]">
+                New to Svish?{' '}
+                <button type="button" className="link-btn" onClick={() => switchMode('signup')}>
+                  Create an account
+                </button>
+              </p>
+            )
+          )}
+          {onGoogleLogin && mode !== 'reset' && (
             <>
               <div className="mt-4 flex items-center gap-3 text-[10px] text-[#8d95a2]">
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
@@ -290,12 +397,11 @@ function Login({
               <button
                 type="button"
                 className="mt-4 flex h-[46px] w-full items-center justify-center gap-3 rounded-[7px] border border-[#dadce0] bg-white text-[13px] font-medium text-[#3c4043] transition-colors hover:bg-[#f8f9fa] disabled:opacity-60"
-                disabled={pending || googlePending}
+                disabled={busy}
                 onClick={async () => {
                   setGooglePending(true)
-                  setError('')
-                  const nextError = await onGoogleLogin()
-                  if (nextError) setError(nextError)
+                  showFeedback(null)
+                  showFeedback(await onGoogleLogin())
                   setGooglePending(false)
                 }}
               >
@@ -304,7 +410,7 @@ function Login({
               </button>
             </>
           )}
-          {onDemoLogin && (
+          {onDemoLogin && mode === 'signin' && (
             <div className="mt-5">
               <div className="flex items-center gap-3 text-[9px] font-semibold tracking-[0.12em] text-[#8d95a2]">
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
@@ -327,7 +433,7 @@ function Login({
             </div>
           )}
           <p className="privacy-copy">
-            <Icon name="lock" size={13} /> Secure access for invited staff only
+            <Icon name="lock" size={13} /> Secure access for approved staff only
           </p>
         </form>
       </div>
@@ -2018,6 +2124,7 @@ function TasksPage({
   const [editing, setEditing] = useState<TaskItem | null>(null)
   const [dueValue, setDueValue] = useState<DueValue>({ date: '', time: '' })
   const [taskError, setTaskError] = useState('')
+  const [listError, setListError] = useState('')
   const [savingTask, setSavingTask] = useState(false)
   const openEditor = (task: TaskItem) => {
     setEditing(task)
@@ -2053,18 +2160,49 @@ function TasksPage({
     const isNew = !tasks.some((item) => item.id === editing.id)
     if (isNew && !dueValue.date) return setTaskError('Pick a due date.')
     let saved = editing
+    const leadId = leads.find((lead) => lead.name === editing.lead)?.id ?? null
+    setSavingTask(true)
     if (isNew) {
-      setSavingTask(true)
-      const leadId = leads.find((lead) => lead.name === editing.lead)?.id ?? null
       const result = await saveTaskAction(leadId, editing.title, dueToISO(dueValue))
       setSavingTask(false)
       if (!result.ok) return setTaskError(result.error)
       saved = { ...editing, id: result.data, leadId }
+    } else {
+      const dueAt = dueValue.date ? dueToISO(dueValue) : editing.dueAt
+      if (!dueAt) {
+        setSavingTask(false)
+        return setTaskError('Pick a due date.')
+      }
+      const result = await updateTaskAction(editing.id, leadId, editing.title, dueAt, editing.done)
+      setSavingTask(false)
+      if (!result.ok) return setTaskError(result.error)
+      saved = { ...editing, leadId, dueAt }
     }
     setTasks((items) =>
       isNew ? [saved, ...items] : items.map((item) => (item.id === saved.id ? saved : item)),
     )
     setEditing(null)
+  }
+  /** Completes or reopens a task, showing the change at once and undoing it if saving fails. */
+  const toggleDone = async (task: TaskItem) => {
+    const flip = (item: TaskItem): TaskItem =>
+      item.id === task.id
+        ? {
+            ...item,
+            done: !task.done,
+            group: !task.done
+              ? 'Completed'
+              : item.dueAt && new Date(item.dueAt) < new Date()
+                ? 'Overdue'
+                : 'Upcoming',
+          }
+        : item
+    setTasks((items) => items.map(flip))
+    const result = await setTaskStatusAction(task.id, !task.done)
+    if (!result.ok) {
+      setListError(result.error)
+      setTasks((items) => items.map((item) => (item.id === task.id ? task : item)))
+    } else setListError('')
   }
   const remaining = tasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
@@ -2076,6 +2214,11 @@ function TasksPage({
           <Icon name="plus" /> Add task
         </button>
       </PageHeader>
+      {listError && (
+        <p role="alert" className="mb-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
+          {listError}
+        </p>
+      )}
       <div className="tasks-layout">
         <div className="tasks-main">
           {(['Overdue', 'Today', 'Upcoming', 'Completed'] as const).map((group) => (
@@ -2092,18 +2235,7 @@ function TasksPage({
                 .filter((t) => t.group === group)
                 .map((task) => (
                   <div className={`task-row ${task.done ? 'done' : ''}`} key={task.id}>
-                    <button
-                      className="task-check"
-                      onClick={() =>
-                        setTasks(
-                          tasks.map((t) =>
-                            t.id === task.id
-                              ? { ...t, done: !t.done, group: !t.done ? 'Completed' : 'Today' }
-                              : t,
-                          ),
-                        )
-                      }
-                    >
+                    <button className="task-check" onClick={() => void toggleDone(task)}>
                       {task.done && <Icon name="check" size={14} />}
                     </button>
                     <div>
@@ -2135,26 +2267,19 @@ function TasksPage({
                         </button>
                         <button
                           onClick={() => {
-                            setTasks((items) =>
-                              items.map((item) =>
-                                item.id === task.id
-                                  ? {
-                                      ...item,
-                                      done: !item.done,
-                                      group: !item.done ? 'Completed' : 'Today',
-                                    }
-                                  : item,
-                              ),
-                            )
+                            void toggleDone(task)
                             setMenuId(null)
                           }}
                         >
                           <Icon name="check" /> {task.done ? 'Reopen task' : 'Mark complete'}
                         </button>
                         <button
-                          onClick={() => {
-                            setTasks((items) => items.filter((item) => item.id !== task.id))
+                          onClick={async () => {
                             setMenuId(null)
+                            const result = await deleteTaskAction(task.id)
+                            if (!result.ok) return setListError(result.error)
+                            setListError('')
+                            setTasks((items) => items.filter((item) => item.id !== task.id))
                           }}
                           className="danger"
                         >
@@ -2780,6 +2905,7 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
 
 function SettingsPage({ userEmail }: { userEmail: string }) {
   const [settingsTab, setSettingsTab] = useState('Pipeline stages')
+  const [passwordNotice, setPasswordNotice] = useState('')
   const [stages, setStages] = useState<
     Array<{ id: string; name: string; color: string; type: string }>
   >(
@@ -3098,21 +3224,25 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
                 </button>
               </div>
               <form
-                onSubmit={(event) => {
+                onSubmit={async (event) => {
                   event.preventDefault()
-                  saveSettings()
+                  try {
+                    await sendPasswordReset(userEmail)
+                    setPasswordNotice(`Reset link sent to ${userEmail}.`)
+                  } catch (error) {
+                    setPasswordNotice(
+                      error instanceof Error ? error.message : 'The reset email could not be sent.',
+                    )
+                  }
                 }}
               >
                 <h3>Change password</h3>
-                <label>
-                  Current password
-                  <input type="password" required />
-                </label>
-                <label>
-                  New password
-                  <input type="password" minLength={8} required />
-                </label>
-                <button className="primary-btn">Update password</button>
+                <p className="text-xs text-[#8d95a2]">
+                  We’ll email a secure link to {userEmail} so you can choose a new password. If you
+                  sign in with Google, manage your password in your Google account instead.
+                </p>
+                {passwordNotice && <p className="text-xs font-medium">{passwordNotice}</p>}
+                <button className="primary-btn">Email me a reset link</button>
               </form>
               <div className="security-row">
                 <span>
@@ -3144,12 +3274,12 @@ export default function App({
   initialSession,
   initialData,
   demoLoginEnabled = false,
-  googleSignInEnabled = false,
+  firebaseEnabled = false,
 }: {
   initialSession: AppSession | null
   initialData: CRMInitialData | null
   demoLoginEnabled?: boolean
-  googleSignInEnabled?: boolean
+  firebaseEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
   const [role, setRole] = useState<Role>(initialSession?.role ?? 'Manager')
@@ -3190,27 +3320,27 @@ export default function App({
     setDesktopNotice(message)
     window.setTimeout(() => setDesktopNotice(''), 2500)
   }
-  const addTeamUser = (name: string, email: string, userRole: Role) => {
-    const id = Date.now()
-    const password = `${name.split(' ')[0]}@2026`
-    setTeamMembers((items) => [
-      ...items,
-      {
-        id,
-        name,
-        email,
-        role: userRole,
-        initials: name
-          .split(' ')
-          .map((part) => part[0])
-          .slice(0, 2)
-          .join(''),
-        languages: ['English'],
-        active: true,
-        openLeads: 0,
-      },
-    ])
-    showDesktopNotice(`User created · Temporary password: ${password}`)
+  /** Adds a staff member; resolves to an error message, or null on success. */
+  const addTeamUser = async (name: string, email: string, userRole: Role) => {
+    const result = await addStaffAction(name, email, userRole)
+    if (!result.ok) {
+      showDesktopNotice(result.error)
+      return result.error
+    }
+    setTeamMembers((items) => [...items, result.data])
+    showDesktopNotice(`${name} added · they can now sign in with ${email}`)
+    return null
+  }
+  const updateTeamMember = async (member: TeamMember) => {
+    const result = await updateStaffAction(member.id, member.role, member.active)
+    if (!result.ok) {
+      showDesktopNotice(result.error)
+      return
+    }
+    setTeamMembers((items) =>
+      items.map((item) => (item.id === member.id ? { ...item, ...result.data } : item)),
+    )
+    showDesktopNotice(`${member.name}’s access updated`)
   }
   const persistLead = async (next: Lead, successMessage: string) => {
     const result = await saveLeadAction(next)
@@ -3361,45 +3491,84 @@ export default function App({
       if (lead) setSelected(lead)
     }
   }
-  if (!session)
+  if (!session) {
+    /** Turns a verified Firebase ID token into an app session. */
+    const exchangeToken = async (idToken: string): Promise<LoginFeedback> => {
+      const response = await fetch('/api/app-auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      })
+      const result = (await response.json()) as SignInResult
+      if (!result.ok) return result.pending ? { info: result.error } : { error: result.error }
+      startSession(result.data)
+      return null
+    }
+    const asFeedback = (error: unknown, fallback: string): LoginFeedback => ({
+      error: error instanceof Error ? error.message : fallback,
+    })
     return (
       <Login
         onDemoLogin={demoLoginEnabled ? demoLogin : undefined}
-        onLogin={async (email, password) => {
-          const response = await fetch('/api/app-auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password }),
-          })
-          const result = (await response.json()) as SignInResult
-          if (!result.ok) return result.error
-          if ('data' in result) startSession(result.data)
-          return null
-        }}
+        onLogin={
+          firebaseEnabled
+            ? async (email, password) => {
+                try {
+                  const result = await signInWithEmail(email, password)
+                  if ('unverified' in result) {
+                    return {
+                      info: 'Please verify your email first. We’ve sent a new verification link to your inbox.',
+                    }
+                  }
+                  return await exchangeToken(result.idToken)
+                } catch (error) {
+                  return asFeedback(error, 'Sign-in failed.')
+                }
+              }
+            : undefined
+        }
+        onSignUp={
+          firebaseEnabled
+            ? async (name, email, password) => {
+                try {
+                  await signUpWithEmail(name, email, password)
+                  return {
+                    info: 'Account created. Check your inbox to verify your email, then sign in. An administrator will approve your access.',
+                  }
+                } catch (error) {
+                  return asFeedback(error, 'The account could not be created.')
+                }
+              }
+            : undefined
+        }
+        onResetPassword={
+          firebaseEnabled
+            ? async (email) => {
+                try {
+                  await sendPasswordReset(email)
+                  return { info: 'If an account exists for this email, a reset link is on its way.' }
+                } catch (error) {
+                  return asFeedback(error, 'The reset email could not be sent.')
+                }
+              }
+            : undefined
+        }
         onGoogleLogin={
-          googleSignInEnabled
+          firebaseEnabled
             ? async () => {
                 try {
                   const idToken = await signInWithGoogle()
                   if (!idToken) return null // window closed
-                  const response = await fetch('/api/app-auth/google', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ idToken }),
-                  })
-                  const result = (await response.json()) as SignInResult
-                  if (!result.ok) return result.error
-                  if ('demo' in result) demoLogin('Admin', result.profile)
-                  else startSession(result.data)
-                  return null
+                  return await exchangeToken(idToken)
                 } catch (error) {
-                  return error instanceof Error ? error.message : 'Google sign-in failed.'
+                  return asFeedback(error, 'Google sign-in failed.')
                 }
               }
             : undefined
         }
       />
     )
+  }
   if (isMobile) {
     return (
       <MobileApp
@@ -3411,9 +3580,7 @@ export default function App({
         teamMembers={teamMembers}
         tasks={tasks}
         onAddUser={addTeamUser}
-        onUpdateTeamMember={(member) =>
-          setTeamMembers((items) => items.map((item) => (item.id === member.id ? member : item)))
-        }
+        onUpdateTeamMember={updateTeamMember}
         onPersistLead={persistLead}
         onLogout={logout}
       />
@@ -3536,11 +3703,7 @@ export default function App({
                   role={role}
                   members={teamMembers}
                   onAddUser={addTeamUser}
-                  onUpdateMember={(member) =>
-                    setTeamMembers((items) =>
-                      items.map((item) => (item.id === member.id ? member : item)),
-                    )
-                  }
+                  onUpdateMember={updateTeamMember}
                 />
               )}
               {page === 'settings' && role === 'Admin' && <SettingsPage userEmail={sessionEmail} />}

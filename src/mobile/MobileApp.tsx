@@ -7,6 +7,7 @@ import {
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import { Icon } from '../components/Icon'
+import { sendPasswordReset } from '@/lib/firebase-client'
 import { countryByIso, countryByName } from '../data/countries'
 import { CountryPicker } from '../components/CountryPicker'
 import { useCountryPair } from '@/lib/use-country-pair'
@@ -56,7 +57,7 @@ type MobileAppProps = {
   userEmail: string
   teamMembers: TeamMember[]
   tasks: TaskItem[]
-  onAddUser: (name: string, email: string, role: Role) => void
+  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
   onUpdateTeamMember: (member: TeamMember) => void
   onPersistLead: (lead: Lead, successMessage: string) => Promise<boolean>
   onLogout: () => void
@@ -1120,7 +1121,7 @@ function MobileTeam({
 }: {
   role: Role
   members: TeamMember[]
-  onAddUser: (name: string, email: string, role: Role) => void
+  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
   notify: (message: string) => void
 }) {
@@ -1199,11 +1200,15 @@ function MobileTeam({
         <BottomSheet title="Add user" onClose={() => setAdding(false)} full>
           <form
             className="m-simple-form"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault()
               if (!name.trim() || !email.includes('@')) return
-              onAddUser(name.trim(), email.trim(), newRole)
-              notify(`User created · Temporary password: ${name.trim().split(' ')[0]}@2026`)
+              const error = await onAddUser(name.trim(), email.trim(), newRole)
+              if (error) {
+                notify(error)
+                return
+              }
+              notify(`${name.trim()} added · they can sign in with ${email.trim()}`)
               setName('')
               setEmail('')
               setAdding(false)
@@ -1496,15 +1501,22 @@ function MobileSettings({
           {passwordOpen && (
             <form
               className="m-password-form"
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault()
                 setPasswordOpen(false)
-                notify('Password changed successfully')
+                try {
+                  await sendPasswordReset(userEmail)
+                  notify(`Password reset link sent to ${userEmail}`)
+                } catch (error) {
+                  notify(error instanceof Error ? error.message : 'The reset email could not be sent.')
+                }
               }}
             >
-              <input type="password" placeholder="Current password" required />
-              <input type="password" placeholder="New password" minLength={8} required />
-              <button className="m-primary">Update password</button>
+              <p>
+                We’ll email a secure link to {userEmail} so you can choose a new password. If you
+                sign in with Google, manage your password in your Google account instead.
+              </p>
+              <button className="m-primary">Email me a reset link</button>
             </form>
           )}
           <button onClick={setupBiometrics}>

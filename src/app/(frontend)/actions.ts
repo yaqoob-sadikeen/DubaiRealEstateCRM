@@ -1,9 +1,28 @@
 'use server'
 
-import config from '@payload-config'
-import { getPayload } from 'payload'
+import { and, eq } from 'drizzle-orm'
+import { db } from '@/db'
+import {
+  ACTIVITY_TYPES,
+  crmTasks,
+  activities,
+  FINANCING,
+  LEAD_CURRENCIES,
+  LEAD_SOURCES,
+  LEAD_STAGES,
+  leads,
+  privateNotes,
+  protectedDocuments,
+  PURPOSES,
+  ROLES,
+  users,
+  type DbUser,
+} from '@/db/schema'
+import { isAdmin, leadScope, taskScope, userScope } from '@/lib/access'
 import { getCurrentAppUser } from '@/lib/app-auth'
-import type { Lead } from '@/data/mockData'
+import { toTeamMember } from '@/lib/crm-data'
+import { deleteStoredFile, saveFile } from '@/lib/storage'
+import type { Lead, Role, TeamMember } from '@/data/mockData'
 
 type ActionResult<T = undefined> =
   | { ok: true; data: T }
@@ -15,62 +34,60 @@ const fail = (error: string, fields?: Record<string, string>): ActionResult<neve
   fields,
 })
 
+const SESSION_EXPIRED = 'Your session has expired. Please sign in again.'
+
 const cleanText = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
 
-const idOf = (value: unknown): string | number | null => {
-  if (typeof value === 'string' || typeof value === 'number') return value
-  if (value && typeof value === 'object' && 'id' in value) {
-    const id = (value as { id?: unknown }).id
-    return typeof id === 'string' || typeof id === 'number' ? id : null
-  }
-  return null
-}
-
-const stageValues = [
-  'new',
-  'contacted',
-  'qualified',
-  'viewing',
-  'negotiation',
-  'won',
-  'lost',
-] as const
-const sources = [
-  'Bayut',
-  'Property Finder',
-  'Meta Ads',
-  'Social Media',
-  'Events',
-  'Referral',
-  'Roadshow',
-] as const
-const currencies = ['AED', 'INR', 'LKR', 'USD', 'GBP', 'EUR'] as const
-const purposes = ['end-use', 'investment', 'both'] as const
-const financingValues = ['cash', 'mortgage', 'unknown'] as const
-
 const lowerChoice = (value: unknown) => cleanText(value, 40).toLowerCase()
 
-async function resolveAgent(
-  user: NonNullable<Awaited<ReturnType<typeof getCurrentAppUser>>>,
-  agentName: string,
-) {
-  if (!agentName || agentName === 'Unassigned') return null
-  const payload = await getPayload({ config })
-  const result = await payload.find({
-    collection: 'users',
-    where: { and: [{ name: { equals: agentName } }, { role: { equals: 'agent' } }] },
-    depth: 0,
-    limit: 1,
-    overrideAccess: false,
-    user,
-  })
-  return result.docs[0] ?? null
+const oneOf = <T extends readonly string[]>(values: T, value: string): value is T[number] =>
+  values.includes(value)
+
+const optionalDate = (value: unknown): Date | null | 'invalid' => {
+  if (value === null || value === undefined || value === '') return null
+  const date = new Date(String(value))
+  return Number.isNaN(date.getTime()) ? 'invalid' : date
 }
+
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)
+
+/** A lead the current user may see, or undefined. */
+async function findLeadInScope(user: DbUser, leadId: unknown) {
+  if (!isUuid(leadId)) return undefined
+  const [lead] = await db
+    .select()
+    .from(leads)
+    .where(and(eq(leads.id, leadId), leadScope(user)))
+    .limit(1)
+  return lead
+}
+
+/** The active agent with this name that the current user is allowed to assign. */
+async function resolveAgent(user: DbUser, agentName: string) {
+  const [agent] = await db
+    .select()
+    .from(users)
+    .where(
+      and(
+        eq(users.name, agentName),
+        eq(users.role, 'agent'),
+        eq(users.active, true),
+        userScope(user),
+      ),
+    )
+    .limit(1)
+  return agent
+}
+
+// ---------------------------------------------------------------------------
+// Leads
+// ---------------------------------------------------------------------------
 
 export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead['id']>> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
 
   const name = cleanText(input.name, 120)
   const phone = cleanText(input.phone, 40)
@@ -79,22 +96,37 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead['id
   const currency = cleanText(input.currency, 8)
   const purpose = lowerChoice(input.purpose)
   const financing = lowerChoice(input.financing)
+  const nextFollowUp = optionalDate(input.nextFollowUpISO)
   if (!name || !phone) return fail('Name and phone are required.')
-  if (!sources.some((value) => value === source)) return fail('Choose a valid lead source.')
-  if (!stageValues.some((value) => value === stage)) return fail('Choose a valid pipeline stage.')
-  if (!currencies.some((value) => value === currency)) return fail('Choose a valid currency.')
-  if (!purposes.some((value) => value === purpose)) return fail('Choose a valid purpose.')
-  if (!financingValues.some((value) => value === financing)) {
-    return fail('Choose a valid financing option.')
-  }
+  if (!oneOf(LEAD_SOURCES, source)) return fail('Choose a valid lead source.')
+  if (!oneOf(LEAD_STAGES, stage)) return fail('Choose a valid pipeline stage.')
+  if (!oneOf(LEAD_CURRENCIES, currency)) return fail('Choose a valid currency.')
+  if (!oneOf(PURPOSES, purpose)) return fail('Choose a valid purpose.')
+  if (!oneOf(FINANCING, financing)) return fail('Choose a valid financing option.')
+  if (nextFollowUp === 'invalid') return fail('Choose a valid follow-up date.')
 
   try {
-    const payload = await getPayload({ config })
-    const assignedAgent = await resolveAgent(user, input.agent)
-    const userTeam = idOf(user.team)
-    const agentTeam = idOf(assignedAgent?.team)
-    const team = userTeam || agentTeam || input.teamId
+    const isNew = typeof input.id !== 'string' || input.id.startsWith('new-')
+    const existing = isNew ? undefined : await findLeadInScope(user, input.id)
+    if (!isNew && !existing) return fail('This lead no longer exists or you no longer have access to it.')
+
+    const agentName = cleanText(input.agent, 120)
+    let agent: DbUser | undefined
+    if (agentName && agentName !== 'Unassigned') {
+      agent = await resolveAgent(user, agentName)
+      if (!agent) return fail('Choose an active agent from your team.')
+    } else if (user.role === 'agent') {
+      // Agents only see leads assigned to them, so keep new leads with them.
+      agent = user
+    }
+
+    // Admins may file leads under any team (taken from the agent when there is one);
+    // everyone else works inside their own team.
+    const team = isAdmin(user)
+      ? (agent?.teamId ?? existing?.teamId ?? (isUuid(input.teamId) ? input.teamId : null) ?? user.teamId)
+      : user.teamId
     if (!team) return fail('A lead must belong to a team. Select an agent first.')
+    if (agent && agent.teamId !== team) return fail('That agent belongs to a different team.')
 
     const data = {
       name,
@@ -103,63 +135,55 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead['id
       nationality: cleanText(input.nationality, 80) || null,
       residence: cleanText(input.residence, 80) || null,
       language: cleanText(input.language, 50) || null,
-      source: source as (typeof sources)[number],
+      source,
       sourceDetail: cleanText(input.sourceDetail, 200) || null,
-      stage: stage as (typeof stageValues)[number],
-      budget: Number.isFinite(input.budget) ? input.budget : null,
-      currency: currency as (typeof currencies)[number],
-      purpose: purpose as (typeof purposes)[number],
+      stage,
+      budget: Number.isFinite(input.budget) && input.budget >= 0 ? input.budget : null,
+      currency,
+      purpose,
       area: cleanText(input.area, 120) || null,
       bedrooms: cleanText(input.bedrooms, 40) || null,
-      financing: financing as (typeof financingValues)[number],
+      financing,
       goldenVisa: Boolean(input.goldenVisa),
-      nextFollowUp: input.nextFollowUpISO || null,
-      assignedAgent: assignedAgent?.id ? String(assignedAgent.id) : null,
-      team: String(team),
+      nextFollowUp,
+      assignedAgentId: agent?.id ?? null,
+      teamId: team,
     }
 
-    const existing = typeof input.id === 'string' && !input.id.startsWith('new-')
-    const saved = existing
-      ? await payload.update({
-          collection: 'leads',
-          id: String(input.id),
-          data,
-          depth: 0,
-          overrideAccess: false,
-          user,
-        })
-      : await payload.create({
-          collection: 'leads',
-          data,
-          depth: 0,
-          overrideAccess: false,
-          user,
-        })
-    return { ok: true, data: 'id' in saved ? saved.id : String(input.id) }
+    if (existing) {
+      await db
+        .update(leads)
+        .set(data)
+        .where(and(eq(leads.id, existing.id), leadScope(user)))
+      return { ok: true, data: existing.id }
+    }
+    const id = crypto.randomUUID()
+    await db.insert(leads).values({ id, ...data })
+    return { ok: true, data: id }
   } catch {
     return fail('The lead could not be saved with your current permissions.')
   }
 }
+
+// ---------------------------------------------------------------------------
+// Notes, activities and tasks
+// ---------------------------------------------------------------------------
 
 export async function savePrivateNoteAction(
   leadId: Lead['id'],
   bodyValue: string,
 ): Promise<ActionResult<string | number>> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
   const body = cleanText(bodyValue, 5000)
   if (!body) return fail('Enter a private note before saving.')
 
   try {
-    const payload = await getPayload({ config })
-    const note = await payload.create({
-      collection: 'private-notes',
-      data: { title: 'Private lead note', body, lead: String(leadId), owner: user.id },
-      depth: 0,
-      overrideAccess: false,
-      user,
-    })
-    return { ok: true, data: note.id }
+    const lead = await findLeadInScope(user, leadId)
+    if (!lead) return fail('This lead is not available to you.')
+    const id = crypto.randomUUID()
+    await db.insert(privateNotes).values({ id, body, leadId: lead.id, ownerId: user.id })
+    return { ok: true, data: id }
   } catch {
     return fail('The private note could not be saved.')
   }
@@ -172,54 +196,34 @@ export async function saveActivityAction(
   nextFollowUp?: string | null,
 ): Promise<ActionResult<string | number>> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
   const type = lowerChoice(typeValue)
   const notes = cleanText(notesValue, 5000)
-  const allowedTypes = ['note', 'call', 'whatsapp', 'email', 'meeting', 'viewing'] as const
-  if (!allowedTypes.includes(type as (typeof allowedTypes)[number])) {
-    return fail('Choose a valid activity type.')
-  }
+  const followUp = optionalDate(nextFollowUp)
+  if (!oneOf(ACTIVITY_TYPES, type)) return fail('Choose a valid activity type.')
   if (!notes) return fail('Add notes before saving the activity.')
+  if (followUp === 'invalid') return fail('Choose a valid follow-up date.')
 
   try {
-    const payload = await getPayload({ config })
-    const lead = await payload.findByID({
-      collection: 'leads',
-      id: String(leadId),
-      depth: 0,
-      overrideAccess: false,
-      user,
-    })
-    const team = idOf(lead.team)
-    if (!team) return fail('This lead is not linked to a team.')
-
-    const activity = await payload.create({
-      collection: 'activities',
-      data: {
+    const lead = await findLeadInScope(user, leadId)
+    if (!lead) return fail('This lead is not available to you.')
+    const id = crypto.randomUUID()
+    await db.transaction(async (tx) => {
+      await tx.insert(activities).values({
+        id,
         summary: `${type.charAt(0).toUpperCase()}${type.slice(1)} logged`,
-        type: type as (typeof allowedTypes)[number],
+        type,
         notes,
-        occurredAt: new Date().toISOString(),
-        lead: lead.id,
-        author: user.id,
-        team: String(team),
-      },
-      depth: 0,
-      overrideAccess: false,
-      user,
-    })
-
-    if (nextFollowUp) {
-      await payload.update({
-        collection: 'leads',
-        id: lead.id,
-        data: { nextFollowUp },
-        depth: 0,
-        overrideAccess: false,
-        user,
+        occurredAt: new Date(),
+        leadId: lead.id,
+        authorId: user.id,
+        teamId: lead.teamId,
       })
-    }
-    return { ok: true, data: activity.id }
+      if (followUp) {
+        await tx.update(leads).set({ nextFollowUp: followUp }).where(eq(leads.id, lead.id))
+      }
+    })
+    return { ok: true, data: id }
   } catch {
     return fail('The activity could not be saved.')
   }
@@ -231,41 +235,33 @@ export async function saveTaskAction(
   dueAtValue: string,
 ): Promise<ActionResult<string | number>> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
   const title = cleanText(titleValue, 160)
   const dueAt = new Date(dueAtValue)
   if (!title) return fail('Enter a task title.')
   if (Number.isNaN(dueAt.getTime())) return fail('Choose a valid due date.')
 
   try {
-    const payload = await getPayload({ config })
-    let team = idOf(user.team)
+    let team = user.teamId
+    let linkedLead: string | null = null
     if (leadId) {
-      const lead = await payload.findByID({
-        collection: 'leads',
-        id: String(leadId),
-        depth: 0,
-        overrideAccess: false,
-        user,
-      })
-      team = idOf(lead.team)
+      const lead = await findLeadInScope(user, leadId)
+      if (!lead) return fail('This lead is not available to you.')
+      team = lead.teamId
+      linkedLead = lead.id
     }
     if (!team) return fail('A task must belong to a team.')
-    const task = await payload.create({
-      collection: 'crm-tasks',
-      data: {
-        title,
-        lead: leadId ? String(leadId) : null,
-        assignee: user.id,
-        team: String(team),
-        dueAt: dueAt.toISOString(),
-        status: 'open',
-      },
-      depth: 0,
-      overrideAccess: false,
-      user,
+    const id = crypto.randomUUID()
+    await db.insert(crmTasks).values({
+      id,
+      title,
+      leadId: linkedLead,
+      assigneeId: user.id,
+      teamId: team,
+      dueAt,
+      status: 'open',
     })
-    return { ok: true, data: task.id }
+    return { ok: true, data: id }
   } catch {
     return fail('The task could not be saved.')
   }
@@ -276,71 +272,201 @@ export async function setTaskStatusAction(
   completed: boolean,
 ): Promise<ActionResult> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
+  if (!isUuid(taskId)) return fail('This task could not be found.')
   try {
-    const payload = await getPayload({ config })
-    await payload.update({
-      collection: 'crm-tasks',
-      id: String(taskId),
-      data: { status: completed ? 'completed' : 'open' },
-      depth: 0,
-      overrideAccess: false,
-      user,
-    })
+    const [result] = await db
+      .update(crmTasks)
+      .set({ status: completed ? 'completed' : 'open' })
+      .where(and(eq(crmTasks.id, taskId), taskScope(user)))
+    if (result.affectedRows === 0) return fail('This task could not be found.')
     return { ok: true, data: undefined }
   } catch {
     return fail('The task could not be updated.')
   }
 }
 
+export async function updateTaskAction(
+  taskId: string | number,
+  leadId: Lead['id'] | null,
+  titleValue: string,
+  dueAtValue: string,
+  completed: boolean,
+): Promise<ActionResult> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  if (!isUuid(taskId)) return fail('This task could not be found.')
+  const title = cleanText(titleValue, 160)
+  const dueAt = new Date(dueAtValue)
+  if (!title) return fail('Enter a task title.')
+  if (Number.isNaN(dueAt.getTime())) return fail('Choose a valid due date.')
+
+  try {
+    const [task] = await db
+      .select()
+      .from(crmTasks)
+      .where(and(eq(crmTasks.id, taskId), taskScope(user)))
+      .limit(1)
+    if (!task) return fail('This task could not be found.')
+    let linkedLead: string | null = null
+    let team = task.teamId
+    if (leadId) {
+      const lead = await findLeadInScope(user, leadId)
+      if (!lead) return fail('This lead is not available to you.')
+      linkedLead = lead.id
+      team = lead.teamId
+    }
+    await db
+      .update(crmTasks)
+      .set({ title, leadId: linkedLead, teamId: team, dueAt, status: completed ? 'completed' : 'open' })
+      .where(and(eq(crmTasks.id, task.id), taskScope(user)))
+    return { ok: true, data: undefined }
+  } catch {
+    return fail('The task could not be updated.')
+  }
+}
+
+export async function deleteTaskAction(taskId: string | number): Promise<ActionResult> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  if (!isUuid(taskId)) return fail('This task could not be found.')
+  try {
+    const [result] = await db.delete(crmTasks).where(and(eq(crmTasks.id, taskId), taskScope(user)))
+    if (result.affectedRows === 0) return fail('This task could not be found.')
+    return { ok: true, data: undefined }
+  } catch {
+    return fail('The task could not be deleted.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Protected documents
+// ---------------------------------------------------------------------------
+
+const UPLOAD_TYPES = [
+  'passport',
+  'emirates-id',
+  'visa',
+  'proof-of-funds',
+  'reservation-form',
+  'spa',
+  'other',
+] as const
+const ALLOWED_MIME = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+])
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+
 export async function uploadProtectedDocumentAction(
   formData: FormData,
 ): Promise<ActionResult<string | number>> {
   const user = await getCurrentAppUser()
-  if (!user) return fail('Your session has expired. Please sign in again.')
+  if (!user) return fail(SESSION_EXPIRED)
   const file = formData.get('file')
-  const leadId = formData.get('leadId')
   const type = cleanText(formData.get('documentType'), 40)
-  const allowedTypes = [
-    'passport',
-    'emirates-id',
-    'visa',
-    'proof-of-funds',
-    'reservation-form',
-    'spa',
-    'other',
-  ] as const
   if (!(file instanceof File) || file.size === 0) return fail('Choose a file to upload.')
-  if (file.size > 15 * 1024 * 1024) return fail('Files must be 15 MB or smaller.')
-  if (!allowedTypes.some((value) => value === type)) return fail('Choose a valid document type.')
-  if (typeof leadId !== 'string' || !leadId) return fail('Choose a lead for this document.')
-  const team = idOf(user.team)
-  if (!team) return fail('Your account must belong to a team before uploading.')
+  if (file.size > MAX_UPLOAD_BYTES) return fail('Files must be 15 MB or smaller.')
+  const mimeType = file.type || 'application/octet-stream'
+  const isSafeImage = mimeType.startsWith('image/') && mimeType !== 'image/svg+xml'
+  if (!ALLOWED_MIME.has(mimeType) && !isSafeImage) {
+    return fail('Upload a PDF, Word document or image.')
+  }
+  if (!oneOf(UPLOAD_TYPES, type)) return fail('Choose a valid document type.')
+
+  const id = crypto.randomUUID()
+  const storageKey = `protected-documents/${id}`
+  try {
+    const lead = await findLeadInScope(user, formData.get('leadId'))
+    if (!lead) return fail('Choose a lead for this document.')
+    const fileName = cleanText(file.name, 255) || 'document'
+    await saveFile(storageKey, Buffer.from(await file.arrayBuffer()))
+    await db.insert(protectedDocuments).values({
+      id,
+      title: fileName.slice(0, 160),
+      documentType: type,
+      leadId: lead.id,
+      teamId: lead.teamId,
+      uploadedById: user.id,
+      fileName,
+      mimeType,
+      fileSize: file.size,
+      storageKey,
+    })
+    return { ok: true, data: id }
+  } catch {
+    await deleteStoredFile(storageKey)
+    return fail('The secure document could not be uploaded.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Team (admins only)
+// ---------------------------------------------------------------------------
+
+const roleFrom = (value: unknown) => {
+  const role = lowerChoice(value)
+  return oneOf(ROLES, role) ? role : null
+}
+
+/**
+ * Adds a staff member ahead of their first sign-in. They join the admin's team
+ * and can sign in with Google or create an account with this email.
+ */
+export async function addStaffAction(
+  nameValue: string,
+  emailValue: string,
+  roleValue: Role,
+): Promise<ActionResult<TeamMember>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  if (!isAdmin(user)) return fail('Only administrators can add staff.')
+  const name = cleanText(nameValue, 120)
+  const email = cleanText(emailValue, 254).toLowerCase()
+  const role = roleFrom(roleValue)
+  if (!name) return fail('Enter the staff member’s name.')
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Enter a valid email address.')
+  if (!role) return fail('Choose a valid role.')
 
   try {
-    const payload = await getPayload({ config })
-    const bytes = Buffer.from(await file.arrayBuffer())
-    const doc = await payload.create({
-      collection: 'protected-documents',
-      data: {
-        title: cleanText(file.name, 160),
-        documentType: type as (typeof allowedTypes)[number],
-        lead: leadId,
-        team: String(team),
-        uploadedBy: user.id,
-      },
-      file: {
-        data: bytes,
-        mimetype: file.type || 'application/octet-stream',
-        name: cleanText(file.name, 160),
-        size: file.size,
-      },
-      depth: 0,
-      overrideAccess: false,
-      user,
-    })
-    return { ok: true, data: doc.id }
+    const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
+    if (taken) return fail('A staff member with this email already exists.')
+    const id = crypto.randomUUID()
+    await db
+      .insert(users)
+      .values({ id, name, email, role, teamId: user.teamId, active: true, languages: ['English'] })
+    const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1)
+    return { ok: true, data: toTeamMember(created) }
   } catch {
-    return fail('The secure document could not be uploaded.')
+    return fail('The staff member could not be added.')
+  }
+}
+
+/** Changes a staff member's role or approves/deactivates their account. */
+export async function updateStaffAction(
+  memberId: string | number,
+  roleValue: Role,
+  active: boolean,
+): Promise<ActionResult<TeamMember>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  if (!isAdmin(user)) return fail('Only administrators can change staff access.')
+  const role = roleFrom(roleValue)
+  if (!role) return fail('Choose a valid role.')
+  if (!isUuid(memberId)) return fail('This staff member could not be found.')
+  if (memberId === user.id && (role !== 'admin' || !active)) {
+    return fail('You cannot remove your own administrator access.')
+  }
+
+  try {
+    const [member] = await db.select().from(users).where(eq(users.id, memberId)).limit(1)
+    if (!member) return fail('This staff member could not be found.')
+    // Approved sign-ups without a team join the approving admin's team.
+    const teamId = member.teamId ?? (active ? user.teamId : null)
+    await db.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
+    return { ok: true, data: toTeamMember({ ...member, role, active, teamId }) }
+  } catch {
+    return fail('The staff member could not be updated.')
   }
 }
