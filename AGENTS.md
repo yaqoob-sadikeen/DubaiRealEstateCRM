@@ -22,7 +22,6 @@ Figma Make; do not reintroduce either.
 - `src/lib/crm-data.ts` – loads the data the screens need.
 - `src/lib/storage.ts` – private file storage for client documents (local disk
   by default, `STORAGE_DIR`); downloads go through `/api/documents/[id]`.
-- `src/app/(frontend)/api/ask-svish` – AI assistant (OpenAI, `OPENAI_API_KEY`).
 - `src/components/CRMApp.tsx` (desktop) and `src/mobile/` (mobile) – the UI.
   `src/lib/crm-actions.ts` wraps the Server Actions so demo logins stay in the
   browser.
@@ -52,7 +51,7 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
 - Required settings: `DATABASE_URL`, `NEXT_PUBLIC_FIREBASE_API_KEY`,
   `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`,
   `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.
-  Optional: `OPENAI_API_KEY`, `OPENAI_MODEL`, `STORAGE_DIR`, `ENABLE_DEMO_LOGIN`.
+  Optional: `STORAGE_DIR`, `DATABASE_SSL_CA`, `DATABASE_SSL`, `ENABLE_DEMO_LOGIN`.
 - Use Tailwind utilities for new UI; `styles.css` holds the existing design
   tokens and component styles.
 - Run `npm run typecheck` and `npm run build` before finishing a change.

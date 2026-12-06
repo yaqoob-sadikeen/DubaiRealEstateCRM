@@ -307,23 +307,5 @@ export const protectedDocuments = mysqlTable(
   (t) => [index('protected_documents_lead_idx').on(t.leadId), index('protected_documents_team_idx').on(t.teamId)],
 )
 
-// ---------------------------------------------------------------------------
-// Ask Svish (AI assistant) chat history
-// ---------------------------------------------------------------------------
-
-export const assistantConversations = mysqlTable(
-  'assistant_conversations',
-  {
-    id: id(),
-    userId: ref()
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    messages: json().$type<{ role: 'user' | 'assistant'; content: string }[]>().notNull(),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [index('assistant_conversations_user_idx').on(t.userId)],
-)
-
 export type DbUser = typeof users.$inferSelect
 export type Role = (typeof ROLES)[number]

@@ -16,7 +16,6 @@ import {
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
-import { askSvish, type AskSvishMessage } from '@/lib/ask-svish-client'
 import { Icon } from './Icon'
 import {
   dateKey,
@@ -2630,15 +2629,6 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
   const [checkedIn, setCheckedIn] = useState(false)
   const [message, setMessage] = useState('')
   const [status, setStatus] = useState('')
-  const [assistantPending, setAssistantPending] = useState(false)
-  const [assistantConversationId, setAssistantConversationId] = useState('')
-  const [assistantMessages, setAssistantMessages] = useState<AskSvishMessage[]>([
-    {
-      role: 'assistant',
-      content:
-        'Ask me about any lead, activity, follow-up, task, assignment, private note, or pipeline priority you are permitted to view.',
-    },
-  ])
   const groups = [
     {
       title: 'Workspace',
@@ -2660,7 +2650,7 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
       title: 'Leads & content',
       items: ['Search & saved views', 'Documents', 'Developer Portfolio', 'Content dashboard'],
     },
-    { title: 'Help', items: ['Ask Svish', 'Support'] },
+    { title: 'Help', items: ['Support'] },
   ]
   const descriptions: Record<string, string> = {
     'Team chat': 'Send an internal message visible only to your team.',
@@ -2681,39 +2671,12 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
     Documents: 'Upload and review private client documents.',
     'Developer Portfolio': 'Open a folder for each developer and upload project details inside it.',
     'Content dashboard': 'Create and publish property content.',
-    'Ask Svish': 'Ask the CRM assistant about priorities and pipeline activity.',
     Support: 'Submit a request to the internal support team.',
   }
-  const act = async () => {
+  const act = () => {
     if (selected === 'Attendance') {
       setCheckedIn(!checkedIn)
       setStatus(checkedIn ? 'Checked out successfully.' : 'Checked in successfully.')
-    } else if (selected === 'Ask Svish') {
-      const question = message.trim()
-      if (!question || assistantPending) return
-      const nextMessages: AskSvishMessage[] = [
-        ...assistantMessages,
-        { role: 'user', content: question },
-      ]
-      setAssistantMessages(nextMessages)
-      setMessage('')
-      setAssistantPending(true)
-      setStatus('')
-      try {
-        const result = await askSvish(question, assistantMessages, assistantConversationId)
-        setAssistantConversationId(result.conversationId)
-        setAssistantMessages([...nextMessages, { role: 'assistant', content: result.answer }])
-      } catch (error) {
-        setAssistantMessages([
-          ...nextMessages,
-          {
-            role: 'assistant',
-            content: error instanceof Error ? error.message : 'Ask Svish is unavailable right now.',
-          },
-        ])
-      } finally {
-        setAssistantPending(false)
-      }
     } else if (
       selected === 'Support' ||
       selected === 'Team chat' ||
@@ -2789,27 +2752,13 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
             </div>
             <div className="desktop-feature-body">
               <p>{descriptions[selected]}</p>
-              {selected === 'Ask Svish' && (
-                <div className="desktop-assistant-chat" aria-live="polite">
-                  {assistantMessages.map((entry, index) => (
-                    <div className={entry.role === 'user' ? 'mine' : ''} key={index}>
-                      {entry.content}
-                    </div>
-                  ))}
-                  {assistantPending && <div>Reviewing your CRM records…</div>}
-                </div>
-              )}
-              {['Support', 'Ask Svish', 'Team chat', 'Company announcements'].includes(selected) &&
+              {['Support', 'Team chat', 'Company announcements'].includes(selected) &&
                 (selected !== 'Company announcements' || role !== 'Agent') && (
                   <textarea
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
                     placeholder={
-                      selected === 'Support'
-                        ? 'Describe how we can help…'
-                        : selected === 'Ask Svish'
-                          ? 'Ask about a lead, activity, task, or priority…'
-                          : 'Write a message…'
+                      selected === 'Support' ? 'Describe how we can help…' : 'Write a message…'
                     }
                   />
                 )}
@@ -2880,20 +2829,8 @@ function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
               <button className="outline-btn" onClick={() => setSelected(null)}>
                 Close
               </button>
-              <button
-                className="primary-btn"
-                onClick={() => void act()}
-                disabled={selected === 'Ask Svish' && assistantPending}
-              >
-                {selected === 'Attendance'
-                  ? checkedIn
-                    ? 'Check out'
-                    : 'Check in'
-                  : selected === 'Ask Svish'
-                    ? assistantPending
-                      ? 'Thinking…'
-                      : 'Ask'
-                    : 'Save'}
+              <button className="primary-btn" onClick={act}>
+                {selected === 'Attendance' ? (checkedIn ? 'Check out' : 'Check in') : 'Save'}
               </button>
             </div>
           </section>

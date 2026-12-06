@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { Lead, Role, Stage, stageColors, team } from '../data/mockData'
-import { askSvish, type AskSvishMessage } from '../lib/ask-svish-client'
 
 export type FeatureKey =
   | 'chat'
@@ -22,7 +21,6 @@ export type FeatureKey =
   | 'portfolio'
   | 'content'
   | 'support'
-  | 'assistant'
 
 const featureTitles: Record<FeatureKey, string> = {
   chat: 'Team chat',
@@ -43,7 +41,6 @@ const featureTitles: Record<FeatureKey, string> = {
   portfolio: 'Developer Portfolio',
   content: 'Content dashboard',
   support: 'Support',
-  assistant: 'Ask Svish',
 }
 
 export function MobileMore({
@@ -111,7 +108,6 @@ export function MobileMore({
     {
       title: 'HELP',
       items: [
-        ['assistant', 'Ask Svish', 'message'],
         ['support', 'Support', 'edit'],
       ],
     },
@@ -210,7 +206,6 @@ export function FeaturePage({
         {feature === 'portfolio' && <Portfolio notify={notify} />}
         {feature === 'content' && <ContentDashboard notify={notify} />}
         {feature === 'support' && <Support notify={notify} />}
-        {feature === 'assistant' && <Assistant />}
       </main>
     </div>
   )
@@ -1048,70 +1043,6 @@ function Support({ notify }: { notify: (message: string) => void }) {
       </label>
       <button className="m-primary">Submit request</button>
     </form>
-  )
-}
-
-function Assistant() {
-  const [messages, setMessages] = useState<AskSvishMessage[]>([
-    {
-      role: 'assistant',
-      content:
-        'Ask me about any lead, activity, follow-up, task, assignment, private note, or pipeline priority you are permitted to view.',
-    },
-  ])
-  const [text, setText] = useState('')
-  const [pending, setPending] = useState(false)
-  const [conversationId, setConversationId] = useState('')
-  return (
-    <section className="m-assistant">
-      <div>
-        {messages.map((message, index) => (
-          <p className={message.role === 'user' ? 'mine' : ''} key={index}>
-            {message.content}
-          </p>
-        ))}
-        {pending && <p>Reviewing your CRM records…</p>}
-      </div>
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault()
-          const question = text.trim()
-          if (!question || pending) return
-          const nextMessages: AskSvishMessage[] = [
-            ...messages,
-            { role: 'user', content: question },
-          ]
-          setMessages(nextMessages)
-          setText('')
-          setPending(true)
-          try {
-            const result = await askSvish(question, messages, conversationId)
-            setConversationId(result.conversationId)
-            setMessages([...nextMessages, { role: 'assistant', content: result.answer }])
-          } catch (error) {
-            setMessages([
-              ...nextMessages,
-              {
-                role: 'assistant',
-                content:
-                  error instanceof Error ? error.message : 'Ask Svish is unavailable right now.',
-              },
-            ])
-          } finally {
-            setPending(false)
-          }
-        }}
-      >
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="Ask about your day…"
-        />
-        <button disabled={pending} aria-label="Ask Svish">
-          <Icon name="arrow" />
-        </button>
-      </form>
-    </section>
   )
 }
 
