@@ -45,6 +45,8 @@ export type Lead = {
   lastContacted: string
   lastContactedISO?: string | null
   createdAtISO?: string | null
+  /** First call, WhatsApp, email, meeting or viewing logged on the lead (for response-time reports). */
+  firstContactISO?: string | null
   /** WhatsApp number when different from the phone. */
   whatsapp?: string
   lostReason?: string | null
@@ -558,6 +560,8 @@ export function demoLeads(now: Date = new Date()): Lead[] {
       lastContacted: formatRelative(contacted),
       lastContactedISO: contacted.toISOString(),
       createdAtISO: new Date(now.getTime() - (index % 20) * day).toISOString(),
+      firstContactISO:
+        l[5] === 'New' ? null : new Date(now.getTime() - (index % 20) * day + ((index % 7) * 25 + 5) * 60 * 1000).toISOString(),
       residence:
         index % 3 === 0
           ? 'UAE'
@@ -697,6 +701,7 @@ export function demoProperties(): import('@/lib/crm-types').PropertyItem[] {
     createdBy: 'Demo admin',
     developer: '',
     project: '',
+    photos: [],
   }
   return [
     { ...base, id: 'p1', title: 'Marina Vista · Tower 2', developer: 'Emaar', project: 'Marina Vista', area: 'Dubai Marina', propertyType: 'apartment', bedrooms: 2, sizeSqft: 1148, priceAED: 2480000, market: 'off-plan', status: 'available', handover: 'Q4 2027', paymentPlan: '80/20' },
@@ -738,5 +743,63 @@ export function demoViewings(
       status,
       outcome: status === 'completed' ? 'Liked the layout; wants a higher floor.' : '',
     }
+  })
+}
+
+/** Sample deals for the demo logins: one in progress, one completed with commission received. */
+export function demoDeals(
+  leads: Lead[],
+  properties: import('@/lib/crm-types').PropertyItem[],
+  now: Date = new Date(),
+): import('@/lib/crm-types').DealItem[] {
+  const day = 24 * 60 * 60 * 1000
+  const plan: Array<[number, number, import('@/lib/crm-types').DealType, import('@/lib/crm-types').DealStage, number, number]> = [
+    // Leads already in Negotiation, and the one Won lead, so stages and deals agree.
+    [4, 0, 'off-plan', 'contract', 5, -12],
+    [12, 5, 'secondary', 'completed', 2, -40],
+    [10, 7, 'secondary', 'reserved', 2, -3],
+  ]
+  return plan.flatMap(([leadIndex, propertyIndex, dealType, stage, pct, created], index) => {
+    const lead = leads[leadIndex]
+    const property = properties[propertyIndex]
+    if (!lead || !property) return []
+    const commission = Math.round(property.priceAED * pct) / 100
+    const createdAt = new Date(now.getTime() + created * day)
+    return [
+      {
+        id: `d${index + 1}`,
+        leadId: String(lead.id),
+        leadName: lead.name,
+        propertyId: property.id,
+        propertyTitle: property.title,
+        title: property.title,
+        dealType,
+        stage,
+        priceAED: property.priceAED,
+        commissionPct: pct,
+        commissionAED: commission,
+        agentSharePct: 50,
+        commissionReceivedAED: stage === 'completed' ? commission : 0,
+        paymentMethod: index === 0 ? 'bank-transfer' : 'mortgage',
+        cashAmountAED: null,
+        amlReportRef: '',
+        agentId: String(lead.agentId ?? ''),
+        agentName: lead.agent,
+        teamId: '',
+        expectedCloseAt: stage === 'completed' ? null : new Date(now.getTime() + 30 * day).toISOString(),
+        closedAt: stage === 'completed' ? new Date(now.getTime() - 5 * day).toISOString() : null,
+        cancelReason: '',
+        notes: '',
+        createdAt: createdAt.toISOString(),
+        payments:
+          index === 0
+            ? [
+                { id: 'dp1', label: 'Booking deposit 10%', amountAED: property.priceAED / 10, dueAt: createdAt.toISOString(), status: 'received' as const, receivedAt: createdAt.toISOString(), reference: 'RCPT-1042' },
+                { id: 'dp2', label: 'Instalment 10%', amountAED: property.priceAED / 10, dueAt: new Date(now.getTime() + 20 * day).toISOString(), status: 'pending' as const, receivedAt: null, reference: '' },
+              ]
+            : [],
+        kycComplete: stage === 'completed',
+      },
+    ]
   })
 }

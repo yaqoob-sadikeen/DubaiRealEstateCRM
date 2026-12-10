@@ -1,8 +1,10 @@
 # Svish Realty CRM
 
 A mobile-first CRM for a Dubai real estate brokerage: leads, follow-ups, tasks,
-pipeline, property inventory, viewings, WhatsApp templates, automatic lead
-capture, team and client documents. Built with Next.js 16, React 19,
+pipeline, property inventory, viewings, deals and commission, reports, KYC
+records, WhatsApp templates, automatic lead capture, team and client documents.
+Works offline on the phone for the everyday things (logging calls and notes,
+ticking tasks). Built with Next.js 16, React 19,
 Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 
 ## Run it on your computer
@@ -55,11 +57,37 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
   lead instead of creating a duplicate. Only a hash of each key is stored; keys
   can be revoked. Portals can reach this only once the CRM is hosted.
 
+- **Deals** (sidebar / More → Deals, and on each lead): reservation → contract
+  → transfer → completed, with the company commission, the agent's share,
+  commission received and the client's payment schedule (overdue payments show
+  in the bell). Creating a deal moves the lead to Negotiation and reserves the
+  property; completing it marks the lead Won and the property sold. Agents get
+  the standard commission (off-plan 5%, secondary 2%, rental 5%, agent share
+  50%); managers and admins set the terms. "Commission by agent" is the
+  statement for paying agents.
+- **Compliance**: each lead has a KYC checklist (ID, proof of address, source of
+  funds, PEP and sanctions screening, risk level) recording who ticked what and
+  when. Deals paid with AED 55,000 or more in cash, or with virtual assets, are
+  flagged for a goAML Real Estate Activity Report and keep its reference. The CRM
+  keeps the records; your compliance officer decides the policy.
+- **Reports** (sidebar / More → Reports): funnel, lead sources (leads, viewings,
+  won, commission), speed to lead, agent performance and lost reasons, by month,
+  quarter, year or all time.
+- **Property photos**: JPEG, PNG or WebP, up to 15 per property, stored privately
+  (`STORAGE_DIR`) and shown only to signed-in staff.
+- **Add to calendar**: each scheduled viewing has a Google Calendar link and an
+  `.ics` file for Outlook or Apple Calendar.
+- **Offline**: without a connection, logged calls/notes and task ticks are kept
+  on the device and sent automatically when the connection returns. The
+  installed app (production build) opens offline with the last data it had;
+  signing out removes that copy from the device.
+
 ## Tests
 
 - **Unit tests** (`tests/unit`) cover Dubai-time handling, money, CSV import,
   dashboard numbers, reminders, rate limiting, phone matching, property
-  matching and WhatsApp templates.
+  matching, WhatsApp templates, commission and AML rules, KYC, reports and
+  calendar files.
 - **Integration tests** (`tests/integration`) call the real save actions against
   a real MySQL database and check permissions, validation and the audit log.
   They need `TEST_DATABASE_URL` in `.env.local`, pointing at a separate database

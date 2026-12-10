@@ -1,5 +1,6 @@
 'use client'
 
+import { downloadIcs, googleCalendarUrl } from '@/lib/calendar'
 import { useState } from 'react'
 import { DueDateTimePicker, dueToISO, type DueValue } from '@/components/DueDateTimePicker'
 import type { Lead } from '@/data/mockData'
@@ -100,6 +101,16 @@ export function MatchingProperties({
     </div>
   )
 }
+
+/** A viewing as a calendar event (client first name only, to keep details private). */
+const calendarEvent = (viewing: ViewingItem, lead: Lead) => ({
+  uid: viewing.id,
+  title: `Viewing: ${viewing.propertyTitle || viewing.location} (${lead.name.split(' ')[0]})`,
+  start: new Date(viewing.scheduledAt),
+  durationMinutes: 60,
+  location: viewing.location,
+  details: 'Property viewing from Svish Realty CRM.',
+})
 
 const STATUS_TONE: Record<ViewingStatus, 'blue' | 'green' | 'neutral' | 'red'> = {
   scheduled: 'blue',
@@ -254,6 +265,17 @@ export function ViewingsPanel({
               <div className="flex flex-wrap gap-1.5">
                 <button className={btn.small} onClick={() => setConfirming(viewing)}>
                   Confirm on WhatsApp
+                </button>
+                <a
+                  className={btn.small}
+                  href={googleCalendarUrl(calendarEvent(viewing, lead))}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Google Calendar
+                </a>
+                <button className={btn.small} onClick={() => downloadIcs(calendarEvent(viewing, lead), 'viewing.ics')}>
+                  Outlook / Apple (.ics)
                 </button>
                 <button
                   className={btn.small}

@@ -43,6 +43,13 @@
       "when": 1796899310439,
       "tag": "0005_activity_author_optional",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1796909119652,
+      "tag": "0006_phase3_deals_compliance_photos",
+      "breakpoints": true
     }
   ]
 }

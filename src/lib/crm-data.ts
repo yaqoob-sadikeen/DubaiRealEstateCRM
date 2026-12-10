@@ -1,16 +1,20 @@
 import 'server-only'
 
-import { and, asc, desc, eq, gte, inArray, isNull, max, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, max, min, ne, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '@/db'
 import {
   activities,
+  bookingPayments,
   crmTasks,
+  deals,
+  kycRecords,
   leadProperties,
   leads,
   messageTemplates,
   privateNotes,
   properties,
+  propertyPhotos,
   protectedDocuments,
   teams,
   users,
@@ -19,6 +23,7 @@ import {
 } from '@/db/schema'
 import {
   activityScope,
+  dealScope,
   documentScope,
   leadScope,
   privateNoteScope,
@@ -26,7 +31,18 @@ import {
   userScope,
   viewingScope,
 } from '@/lib/access'
-import type { DailyCount, LeadDetailData, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
+import type {
+  DailyCount,
+  DealItem,
+  KycCheckKey,
+  KycRecord,
+  LeadDetailData,
+  PropertyItem,
+  TeamItem,
+  TemplateItem,
+  ViewingItem,
+} from '@/lib/crm-types'
+import { emptyKyc, kycComplete } from '@/lib/compliance'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai-time'
 import { nationalityFlag } from '@/data/countries'
@@ -61,6 +77,8 @@ export type CRMInitialData = {
   templates: TemplateItem[]
   /** Teams this person manages (admins: all; managers: their own). */
   teams: TeamItem[]
+  /** Deals this person may see, with payment schedules. */
+  deals: DealItem[]
 }
 
 export type AppSession = {
@@ -99,7 +117,12 @@ export function toTeamMember(member: DbUser, openLeads = 0): TeamMember {
 type LeadRow = typeof leads.$inferSelect
 
 /** A database lead as the screens use it. */
-export function toLead(lead: LeadRow, agentName: string | null, lastActivity: Date | null): Lead {
+export function toLead(
+  lead: LeadRow,
+  agentName: string | null,
+  lastActivity: Date | null,
+  firstContact: Date | null = null,
+): Lead {
   const followUp = lead.nextFollowUp ? lead.nextFollowUp.toISOString() : null
   return {
     id: lead.id,
@@ -123,6 +146,7 @@ export function toLead(lead: LeadRow, agentName: string | null, lastActivity: Da
     lastContacted: formatRelative(lastActivity),
     lastContactedISO: lastActivity ? lastActivity.toISOString() : null,
     createdAtISO: lead.createdAt.toISOString(),
+    firstContactISO: firstContact ? firstContact.toISOString() : null,
     residence: lead.residence || 'UAE',
     language: lead.language || 'English',
     area: lead.area || 'Not specified',
@@ -144,25 +168,34 @@ const lastActivityByLead = db
   .groupBy(activities.leadId)
   .as('last_activity')
 
+/** The first real contact (not a note) per lead, for response-time reports. */
+const firstContactByLead = db
+  .select({ leadId: activities.leadId, first: min(activities.occurredAt).as('first') })
+  .from(activities)
+  .where(ne(activities.type, 'note'))
+  .groupBy(activities.leadId)
+  .as('first_contact')
+
+const asDate = (value: unknown) => (value ? new Date(value as string | Date) : null)
+
 /** Leads this person may see (archived ones excluded), with agent name and last contact. */
 export async function scopedLeads(user: DbUser, extra?: SQL) {
   const rows = await db
-    .select({ lead: leads, agentName: agentUser.name, last: lastActivityByLead.last })
+    .select({ lead: leads, agentName: agentUser.name, last: lastActivityByLead.last, first: firstContactByLead.first })
     .from(leads)
     .leftJoin(agentUser, eq(leads.assignedAgentId, agentUser.id))
     .leftJoin(lastActivityByLead, eq(lastActivityByLead.leadId, leads.id))
+    .leftJoin(firstContactByLead, eq(firstContactByLead.leadId, leads.id))
     .where(and(isNull(leads.archivedAt), leadScope(user), extra))
     .orderBy(desc(leads.createdAt))
     .limit(5000)
-  return rows.map(({ lead, agentName, last }) =>
-    toLead(lead, agentName, last ? new Date(last as unknown as string | Date) : null),
-  )
+  return rows.map(({ lead, agentName, last, first }) => toLead(lead, agentName, asDate(last), asDate(first)))
 }
 
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList] = await Promise.all([
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList] = await Promise.all([
     db.select().from(users).where(userScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user),
     db
@@ -187,6 +220,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     loadViewings(user),
     loadTemplates(),
     loadTeams(user),
+    loadDeals(user),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -227,6 +261,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     viewings: viewingList,
     templates,
     teams: teamList,
+    deals: dealList,
   }
 }
 
@@ -242,7 +277,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
   if (!lead) return null
 
   const canViewDocuments = user.role === 'admin' || user.role === 'manager'
-  const [activityRows, noteRows, documentRows, propertyRows] = await Promise.all([
+  const [activityRows, noteRows, documentRows, propertyRows, kyc] = await Promise.all([
     db
       .select({
         id: activities.id,
@@ -288,6 +323,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       .from(leadProperties)
       .where(eq(leadProperties.leadId, lead.id))
       .orderBy(asc(leadProperties.createdAt)),
+    loadKyc(lead.id),
   ])
 
   return {
@@ -316,6 +352,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       price: row.price || '',
     })),
     canViewDocuments,
+    kyc,
   }
 }
 
@@ -335,7 +372,7 @@ const creatorUser = alias(users, 'creator_user')
 
 type PropertyRow = typeof properties.$inferSelect
 
-export const toProperty = (row: PropertyRow, createdBy: string | null): PropertyItem => ({
+export const toProperty = (row: PropertyRow, createdBy: string | null, photoIds: string[] = []): PropertyItem => ({
   id: row.id,
   title: row.title,
   developer: row.developer ?? '',
@@ -354,6 +391,7 @@ export const toProperty = (row: PropertyRow, createdBy: string | null): Property
   description: row.description ?? '',
   createdById: row.createdById,
   createdBy: createdBy ?? '',
+  photos: photoIds.map((id) => ({ id, url: `/api/property-photos/${id}` })),
 })
 
 /** The whole property inventory (shared with all staff), newest first. */
@@ -364,7 +402,15 @@ export async function loadProperties(): Promise<PropertyItem[]> {
     .leftJoin(creatorUser, eq(properties.createdById, creatorUser.id))
     .orderBy(desc(properties.createdAt))
     .limit(2000)
-  return rows.map(({ property, createdBy }) => toProperty(property, createdBy))
+  const photoRows = rows.length
+    ? await db
+        .select({ id: propertyPhotos.id, propertyId: propertyPhotos.propertyId })
+        .from(propertyPhotos)
+        .orderBy(asc(propertyPhotos.sortOrder), asc(propertyPhotos.createdAt))
+    : []
+  const photos = new Map<string, string[]>()
+  for (const photo of photoRows) photos.set(photo.propertyId, [...(photos.get(photo.propertyId) ?? []), photo.id])
+  return rows.map(({ property, createdBy }) => toProperty(property, createdBy, photos.get(property.id)))
 }
 
 const viewingAgent = alias(users, 'viewing_agent')
@@ -417,3 +463,98 @@ export async function loadTeams(user: DbUser): Promise<TeamItem[]> {
     .orderBy(asc(teams.name))
   return rows.map((row) => ({ id: row.id, name: row.name, assignmentMode: row.assignmentMode }))
 }
+
+// --- Phase 3 loaders ----------------------------------------------------------
+
+const dealAgent = alias(users, 'deal_agent')
+const kycEditor = alias(users, 'kyc_editor')
+
+type KycRow = typeof kycRecords.$inferSelect
+
+const toKyc = (row: KycRow, updatedBy: string | null): KycRecord => ({
+  checks: row.checks as KycRecord['checks'],
+  riskLevel: row.riskLevel,
+  sourceOfFunds: row.sourceOfFunds ?? '',
+  pepMatch: row.pepMatch,
+  sanctionsMatch: row.sanctionsMatch,
+  updatedAt: row.updatedAt.toISOString(),
+  updatedBy: updatedBy ?? '',
+})
+
+/** The KYC record of a lead (callers check the lead is in scope), or an empty one. */
+export async function loadKyc(leadId: string): Promise<KycRecord> {
+  const [row] = await db
+    .select({ kyc: kycRecords, updatedBy: kycEditor.name })
+    .from(kycRecords)
+    .leftJoin(kycEditor, eq(kycRecords.updatedById, kycEditor.id))
+    .where(eq(kycRecords.leadId, leadId))
+    .limit(1)
+  return row ? toKyc(row.kyc, row.updatedBy) : emptyKyc()
+}
+
+/** Deals this person may see, newest first, with payment schedules and KYC status. */
+export async function loadDeals(user: DbUser, extra?: SQL): Promise<DealItem[]> {
+  const rows = await db
+    .select({
+      deal: deals,
+      leadName: leads.name,
+      propertyTitle: properties.title,
+      agentName: dealAgent.name,
+      kyc: kycRecords,
+    })
+    .from(deals)
+    .innerJoin(leads, eq(deals.leadId, leads.id))
+    .leftJoin(properties, eq(deals.propertyId, properties.id))
+    .leftJoin(dealAgent, eq(deals.agentId, dealAgent.id))
+    .leftJoin(kycRecords, eq(kycRecords.leadId, deals.leadId))
+    .where(and(dealScope(user), extra))
+    .orderBy(desc(deals.createdAt))
+    .limit(2000)
+  const ids = rows.map((row) => row.deal.id)
+  const paymentRows = ids.length
+    ? await db
+        .select()
+        .from(bookingPayments)
+        .where(inArray(bookingPayments.dealId, ids))
+        .orderBy(asc(bookingPayments.dueAt), asc(bookingPayments.createdAt))
+    : []
+  return rows.map(({ deal, leadName, propertyTitle, agentName, kyc }) => ({
+    id: deal.id,
+    leadId: deal.leadId,
+    leadName,
+    propertyId: deal.propertyId,
+    propertyTitle: propertyTitle ?? '',
+    title: deal.title,
+    dealType: deal.dealType,
+    stage: deal.stage,
+    priceAED: deal.priceAED,
+    commissionPct: deal.commissionPct,
+    commissionAED: deal.commissionAED,
+    agentSharePct: deal.agentSharePct,
+    commissionReceivedAED: deal.commissionReceivedAED,
+    paymentMethod: deal.paymentMethod,
+    cashAmountAED: deal.cashAmountAED,
+    amlReportRef: deal.amlReportRef ?? '',
+    agentId: deal.agentId,
+    agentName: agentName ?? '',
+    teamId: deal.teamId,
+    expectedCloseAt: deal.expectedCloseAt ? deal.expectedCloseAt.toISOString() : null,
+    closedAt: deal.closedAt ? deal.closedAt.toISOString() : null,
+    cancelReason: deal.cancelReason ?? '',
+    notes: deal.notes ?? '',
+    createdAt: deal.createdAt.toISOString(),
+    payments: paymentRows
+      .filter((payment) => payment.dealId === deal.id)
+      .map((payment) => ({
+        id: payment.id,
+        label: payment.deal,
+        amountAED: payment.amount,
+        dueAt: payment.dueAt ? payment.dueAt.toISOString() : null,
+        status: payment.status,
+        receivedAt: payment.receivedAt ? payment.receivedAt.toISOString() : null,
+        reference: payment.reference,
+      })),
+    kycComplete: kycComplete(kyc ? toKyc(kyc, null) : null),
+  }))
+}
+

@@ -125,6 +125,18 @@ export function Icon({ name, size = 18, className = '' }: IconProps) {
         <path d="M14 2v6h6M8 13h8M8 17h8" />
       </>
     ),
+    deal: (
+      <>
+        <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+        <circle cx="7.5" cy="7.5" r="1.5" />
+      </>
+    ),
+    chart: (
+      <>
+        <path d="M3 3v18h18" />
+        <path d="M7 16v-4M12 16V8M17 16v-7" />
+      </>
+    ),
   }
   return (
     <svg

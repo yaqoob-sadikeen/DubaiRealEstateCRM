@@ -11,7 +11,8 @@ import {
   weekStartKey,
 } from '@/lib/dubai-time'
 import { toAED } from '@/lib/money'
-import type { ViewingItem } from '@/lib/crm-types'
+import type { DealItem, ViewingItem } from '@/lib/crm-types'
+import { amlReportMissing, overduePayments } from '@/lib/deals'
 
 const OPEN_STAGES: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation']
 
@@ -143,6 +144,8 @@ export type Alert = {
     | 'task-today'
     | 'viewing-today'
     | 'viewing-result'
+    | 'payment-overdue'
+    | 'aml-report'
     | 'unassigned'
   title: string
   detail: string
@@ -157,6 +160,7 @@ export function buildAlerts(
   options: { canAssign: boolean },
   now = new Date(),
   viewings: ViewingItem[] = [],
+  deals: DealItem[] = [],
 ): Alert[] {
   const today = dubaiDayKey(now)
   const alerts: Alert[] = []
@@ -227,6 +231,28 @@ export function buildAlerts(
       })
     }
   }
+  for (const deal of deals) {
+    for (const payment of overduePayments(deal, now)) {
+      alerts.push({
+        id: `payment-overdue:${payment.id}:${payment.dueAt}`,
+        kind: 'payment-overdue',
+        title: 'Client payment overdue',
+        detail: `${payment.label} · ${deal.leadName} (${deal.title})`,
+        when: formatDateTime(payment.dueAt),
+        leadId: deal.leadId,
+      })
+    }
+    if (amlReportMissing(deal)) {
+      alerts.push({
+        id: `aml-report:${deal.id}`,
+        kind: 'aml-report',
+        title: 'goAML report to record',
+        detail: `${deal.title} · ${deal.leadName}: cash or virtual-asset payment`,
+        when: 'Compliance',
+        leadId: deal.leadId,
+      })
+    }
+  }
   if (options.canAssign) {
     const unassigned = leads.filter((lead) => isOpenLead(lead) && isUnassigned(lead))
     if (unassigned.length > 0) {
@@ -243,6 +269,8 @@ export function buildAlerts(
     'overdue-followup',
     'overdue-task',
     'viewing-result',
+    'payment-overdue',
+    'aml-report',
     'viewing-today',
     'followup-today',
     'task-today',

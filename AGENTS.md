@@ -11,14 +11,18 @@ Figma Make; do not reintroduce either.
 - `src/db/index.ts` – the shared connection pool (`db`). Server-only.
 - `drizzle/` – generated SQL migrations. Never edit an applied migration.
 - `src/lib/access.ts` – who-can-see-what scopes. **Every** query for CRM data
-  must include the matching scope (`leadScope`, `taskScope`, `documentScope`,
+  must include the matching scope (`leadScope`, `taskScope`, `dealScope`, `documentScope`,
   `userScope`, `privateNoteScope`, ...).
 - `src/lib/app-auth.ts` – `getCurrentAppUser()`; staff records live in MySQL
   and are linked to Firebase by `firebase_uid` (or verified email on first sign-in).
 - `src/app/(frontend)/api/app-auth/session` – exchanges a Firebase ID token
   (Google or verified email/password) for an httpOnly session cookie.
-- `src/app/(frontend)/actions.ts` – Server Actions for all writes; validate and
-  allowlist every field and return `{ ok, data } | { ok: false, error }`.
+- `src/app/(frontend)/actions.ts` – Server Actions for leads, tasks, staff,
+  properties, viewings and settings; `deal-actions.ts` (deals, payment
+  schedules), `compliance-actions.ts` (KYC) and `property-actions.ts` (photos)
+  hold the newer ones. Validate and allowlist every field and return
+  `{ ok, data } | { ok: false, error }`. Shared helpers (`fail`, `throttle`,
+  `findLeadInScope`) are in `src/lib/action-helpers.ts`.
 - `src/lib/crm-data.ts` – loads the data the screens need.
 - `src/lib/storage.ts` – private file storage for client documents (local disk
   by default, `STORAGE_DIR`); downloads go through `/api/documents/[id]`.
@@ -36,8 +40,16 @@ Figma Make; do not reintroduce either.
   `src/lib/assignment.ts` (round-robin / least-busy routing).
 - `src/app/(frontend)/api/leads/inbound` – inbound-lead API for portals/Zapier,
   authenticated by `integration_keys` (only SHA-256 hashes are stored).
-- `src/components/realestate/` – Properties, viewings, WhatsApp composer,
-  duplicate warning and admin settings, shared by desktop and mobile. Wrap new
+- `src/lib/deals.ts` (commission, AML flag), `src/lib/compliance.ts` (KYC
+  checklist), `src/lib/reports.ts`, `src/lib/calendar.ts` – pure logic shared by
+  server and screens, unit-tested.
+- `src/lib/offline-queue.ts` + `public/sw.js` – offline mode: calls/notes and
+  task ticks queue on the device (see `syncOfflineQueue` in crm-actions); the
+  service worker (production only) caches app code and the last page, never
+  `/api/*`; sign-out deletes the cached page.
+- `src/components/realestate/` – Properties (with photos), viewings, deals,
+  KYC, reports, WhatsApp composer, duplicate warning and admin settings, shared
+  by desktop and mobile. Charts use one hue (`--ui-chart`) with values labelled. Wrap new
   shared UI in `ui-scope` and use the `--ui-*` colour tokens so it follows the theme.
 - `src/components/CRMApp.tsx` (desktop) and `src/mobile/` (mobile) – the UI.
   `src/lib/crm-actions.ts` wraps the Server Actions so demo logins stay in the
@@ -50,6 +62,11 @@ users. Agent: only leads and tasks assigned to them; no admin changes. New
 sign-ups are inactive Agents until an admin activates them on the Team page.
 
 ## Database changes
+
+All times are stored in UTC: the app sets `time_zone = '+00:00'` on every
+connection (`src/db/index.ts`), so `CURRENT_TIMESTAMP` defaults are UTC even when
+the MySQL server runs in local time. Any new script that writes to MySQL must do
+the same.
 
 1. Edit `src/db/schema.ts`.
 2. `npm run db:generate` – writes a new migration to `drizzle/`.

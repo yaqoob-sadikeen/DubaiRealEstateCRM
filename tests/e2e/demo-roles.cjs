@@ -4,9 +4,9 @@ const fs = require('fs')
 
 const OUT = OUTPUT_DIR
 const expectations = {
-  Admin: { name: 'Vishwa', nav: ['Dashboard', 'Leads', 'Pipeline', 'Properties', 'Tasks', 'Team', 'Settings'], addUser: true, roleEditable: true },
-  Manager: { name: 'Suhail Sadikeen', nav: ['Dashboard', 'Leads', 'Pipeline', 'Properties', 'Tasks', 'Team', 'Settings'], addUser: false, roleEditable: false },
-  Agent: { name: 'Kavindi Perera', nav: ['Dashboard', 'Leads', 'Pipeline', 'Properties', 'Tasks', 'Settings'], addUser: false, roleEditable: false },
+  Admin: { name: 'Vishwa', nav: ['Dashboard', 'Leads', 'Pipeline', 'Deals', 'Properties', 'Tasks', 'Reports', 'Team', 'Settings'], addUser: true, roleEditable: true },
+  Manager: { name: 'Suhail Sadikeen', nav: ['Dashboard', 'Leads', 'Pipeline', 'Deals', 'Properties', 'Tasks', 'Reports', 'Team', 'Settings'], addUser: false, roleEditable: false },
+  Agent: { name: 'Kavindi Perera', nav: ['Dashboard', 'Leads', 'Pipeline', 'Deals', 'Properties', 'Tasks', 'Reports', 'Settings'], addUser: false, roleEditable: false },
 }
 const uploadFile = path.join(OUT, 'passport.txt')
 fs.writeFileSync(uploadFile, 'test passport scan')

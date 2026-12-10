@@ -68,6 +68,9 @@ import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
 import { addDaysToKey, defaultTaskDue, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
 import { formatBudget, formatMoney, toAED } from '@/lib/money'
+import { kycComplete } from '@/lib/compliance'
+import { LeadDeals, type DealsShared } from '../components/realestate/DealsView'
+import { KycPanel } from '../components/realestate/KycPanel'
 import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
@@ -102,6 +105,10 @@ type MobileAppProps = {
   setTemplates: (templates: TemplateItem[]) => void
   teams: TeamItem[]
   setTeams: (teams: TeamItem[]) => void
+  /** Deals and their shared screen props (from the desktop shell). */
+  dealProps: DealsShared
+  /** Changes made offline that haven't been sent yet. */
+  pendingChanges: number
 }
 
 const titles: Record<MobilePage, string> = {
@@ -250,12 +257,14 @@ function BottomSheet({
   )
 }
 
-function OfflineBanner({ onRetry }: { onRetry: () => void }) {
+function OfflineBanner({ online, pending, onRetry }: { online: boolean; pending: number; onRetry: () => void }) {
   return (
     <div className="m-offline" role="status">
       <Icon name="lock" size={16} />
       <span>
-        <strong>You’re offline.</strong> Changes can’t be saved until you reconnect.
+        {!online && <strong>You’re offline. </strong>}
+        {!online ? 'Calls, notes and task ticks are kept on this phone' : ''}
+        {pending > 0 ? `${online ? '' : '; '}${pending} waiting to sync.` : !online ? '; other changes need a connection.' : ''}
       </span>
       <button onClick={onRetry}>Retry</button>
     </div>
@@ -746,9 +755,11 @@ function MobileLeadDetail({
   setViewings,
   templates,
   userName,
+  dealProps,
 }: {
   lead: Lead
   leads: Lead[]
+  dealProps: DealsShared
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -988,6 +999,36 @@ function MobileLeadDetail({
                     setDetail((current) => (current ? { ...current, properties: [...current.properties, item] } : current))
                   }
                 />
+              </div>
+            </section>
+            <section className="m-card m-info">
+              <header>
+                <h2>Deals</h2>
+              </header>
+              <div>
+                <LeadDeals {...dealProps} lead={lead} />
+              </div>
+            </section>
+            <section className="m-card m-info">
+              <header>
+                <h2>Compliance (KYC)</h2>
+              </header>
+              <div className="pb-3">
+                {detail ? (
+                  <KycPanel
+                    lead={lead}
+                    record={detail.kyc}
+                    notify={notify}
+                    onSaved={(record) => {
+                      setDetail((current) => (current ? { ...current, kyc: record } : current))
+                      dealProps.setDeals((items) =>
+                        items.map((deal) => (sameId(deal.leadId, lead.id) ? { ...deal, kycComplete: kycComplete(record) } : deal)),
+                      )
+                    }}
+                  />
+                ) : (
+                  <p className="m-info-empty">Loading…</p>
+                )}
               </div>
             </section>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -2279,6 +2320,8 @@ export default function MobileApp({
   setTemplates,
   teams,
   setTeams,
+  dealProps: sharedDealProps,
+  pendingChanges,
 }: MobileAppProps) {
   const [page, setPage] = useState<MobilePage>('home')
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -2360,7 +2403,11 @@ export default function MobileApp({
     setSheet(null)
     window.scrollTo({ top: 0 })
   }
-  const offline = !online && <OfflineBanner onRetry={() => void onRefresh()} />
+  const offline = (!online || pendingChanges > 0) && (
+    <OfflineBanner online={online} pending={pendingChanges} onRetry={() => void onRefresh()} />
+  )
+  // Deal screens on the phone use the phone's toast and lead navigation.
+  const dealProps: DealsShared = { ...sharedDealProps, notify, onOpenLead: (id) => openLeadById(id) }
 
   if (feature) {
     return (
@@ -2389,6 +2436,7 @@ export default function MobileApp({
             userId,
             userName,
             notify,
+            deals: dealProps,
           }}
         />
         {toast && (
@@ -2430,6 +2478,7 @@ export default function MobileApp({
           setViewings={setViewings}
           templates={templates}
           userName={userName}
+          dealProps={{ ...dealProps, onOpenLead: () => undefined }}
         />
         {toast && (
           <div className="m-toast" role="status">

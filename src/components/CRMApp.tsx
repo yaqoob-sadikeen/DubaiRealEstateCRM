@@ -14,7 +14,9 @@ import {
   saveLeadPropertyAction,
   savePrivateNoteAction,
   saveTaskAction,
+  seedDemoDeals,
   setDemoMode,
+  syncOfflineQueue,
   setTaskStatusAction,
   updateStaffAction,
   updateTaskAction,
@@ -51,6 +53,7 @@ import MobileApp from '../mobile/MobileApp'
 import {
   areas,
   demoLeads,
+  demoDeals,
   demoProperties,
   demoTasks,
   demoViewings,
@@ -92,6 +95,7 @@ import {
   ACTIVITY_LABELS,
   DOCUMENT_TYPE_LABELS,
   type ActivityKind,
+  type DealItem,
   type LeadProperty,
   type PropertyItem,
   type TeamItem,
@@ -104,10 +108,16 @@ import { useLeadDetail } from '@/lib/use-lead-detail'
 import { LeadCaptureSettings, TemplatesEditor } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
+import { DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
+import { KycPanel } from './realestate/KycPanel'
 import { PropertiesView } from './realestate/PropertiesView'
+import { ReportsView } from './realestate/ReportsView'
+import { kycComplete } from '@/lib/compliance'
+import { clearQueue, QUEUE_EVENT, readQueue, setQueueOwner } from '@/lib/offline-queue'
+import { clearOfflineCopies, registerServiceWorker } from '@/lib/service-worker'
 import { WhatsAppComposer } from './realestate/WhatsAppComposer'
 
-type Page = 'dashboard' | 'leads' | 'pipeline' | 'properties' | 'tasks' | 'team' | 'settings'
+type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks' | 'reports' | 'team' | 'settings'
 
 /** Response from the sign-in API route. */
 type SignInResult =
@@ -532,8 +542,10 @@ function Sidebar({
     ['dashboard', 'Dashboard', 'grid'],
     ['leads', 'Leads', 'users'],
     ['pipeline', 'Pipeline', 'pipeline'],
+    ['deals', 'Deals', 'deal'],
     ['properties', 'Properties', 'building'],
     ['tasks', 'Tasks', 'check'],
+    ['reports', 'Reports', 'chart'],
     ...(role !== 'Agent' ? [['team', 'Team', 'briefcase'] as [Page, string, string]] : []),
     ['settings', 'Settings', 'settings'],
   ]
@@ -1886,11 +1898,13 @@ function LeadDetail({
   setViewings,
   templates,
   userName,
+  dealProps,
 }: {
   lead: Lead
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
+  dealProps: DealsShared
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -2131,6 +2145,30 @@ function LeadDetail({
                   )
                 }
               />
+            </div>
+          </InfoCard>
+          <InfoCard title="Deals">
+            <div className="col-span-full">
+              <LeadDeals {...dealProps} lead={lead} />
+            </div>
+          </InfoCard>
+          <InfoCard title="Compliance (KYC)">
+            <div className="col-span-full">
+              {detail ? (
+                <KycPanel
+                  lead={lead}
+                  record={detail.kyc}
+                  notify={notify}
+                  onSaved={(record) => {
+                    setDetail((current) => (current ? { ...current, kyc: record } : current))
+                    dealProps.setDeals((items) =>
+                      items.map((deal) => (sameId(deal.leadId, lead.id) ? { ...deal, kycComplete: kycComplete(record) } : deal)),
+                    )
+                  }}
+                />
+              ) : (
+                <p className="text-xs">Loading…</p>
+              )}
             </div>
           </InfoCard>
           <div className="danger-zone">
@@ -3476,6 +3514,7 @@ export default function App({
   const [viewings, setViewings] = useState<ViewingItem[]>(initialData?.viewings ?? [])
   const [templates, setTemplates] = useState<TemplateItem[]>(initialData?.templates ?? [])
   const [teams, setTeams] = useState<TeamItem[]>(initialData?.teams ?? [])
+  const [deals, setDeals] = useState<DealItem[]>(initialData?.deals ?? [])
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3487,6 +3526,8 @@ export default function App({
   const [isMobile, setIsMobile] = useState(false)
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
   const [clock, setClock] = useState(0)
+  const [pendingChanges, setPendingChanges] = useState(0)
+  const [online, setOnline] = useState(true)
   const noticeTimer = useRef<number | undefined>(undefined)
 
   const role: Role = session?.role ?? 'Agent'
@@ -3516,8 +3557,9 @@ export default function App({
   /** Reloads everything from the server (not for demo sessions). */
   const refresh = useCallback(async () => {
     if (!session || session.demo) return false
-    const result = await refreshCRMDataAction()
-    if (!result.ok) return false
+    // Offline (or the server restarting): keep showing what we have.
+    const result = await refreshCRMDataAction().catch(() => null)
+    if (!result?.ok) return false
     setLeads(result.data.leads)
     setTasks(regroupTasks(result.data.tasks))
     setTeamMembers(result.data.teamMembers)
@@ -3526,7 +3568,44 @@ export default function App({
     setViewings(result.data.viewings)
     setTemplates(result.data.templates)
     setTeams(result.data.teams)
+    setDeals(result.data.deals)
     return true
+  }, [session])
+
+  // Changes made offline wait on this device and are sent when the connection is back.
+  useEffect(() => {
+    setQueueOwner(session && !session.demo ? String(session.id) : '')
+    setPendingChanges(readQueue().length)
+    if (!session || session.demo) return
+    let syncing = false
+    const sync = async () => {
+      setOnline(navigator.onLine)
+      if (syncing || !navigator.onLine || readQueue().length === 0) return
+      syncing = true
+      const result = await syncOfflineQueue()
+      syncing = false
+      if (result.synced) {
+        showNotice(`${result.synced} change${result.synced === 1 ? '' : 's'} made offline ${result.synced === 1 ? 'was' : 'were'} saved`)
+        void refresh()
+      }
+      if (result.failed.length) showNotice(`Not saved: ${result.failed.join('; ')}`)
+    }
+    const update = () => setPendingChanges(readQueue().length)
+    const offline = () => setOnline(false)
+    window.addEventListener(QUEUE_EVENT, update)
+    window.addEventListener('online', sync)
+    window.addEventListener('offline', offline)
+    void sync()
+    return () => {
+      window.removeEventListener(QUEUE_EVENT, update)
+      window.removeEventListener('online', sync)
+      window.removeEventListener('offline', offline)
+    }
+  }, [session, refresh, showNotice])
+
+  // The installed app opens without a connection (production builds only).
+  useEffect(() => {
+    if (session && !session.demo) registerServiceWorker()
   }, [session])
 
   // Keep data fresh: when the app comes back into view, and every minute while open.
@@ -3575,15 +3654,24 @@ export default function App({
         : viewings,
     [viewings, visibleLeads, role, session],
   )
+  // Demo agents only see deals on their own leads (real data is filtered by the server).
+  const visibleDeals = useMemo(
+    () =>
+      session?.demo && role === 'Agent'
+        ? deals.filter((deal) => visibleLeads.some((lead) => sameId(lead.id, deal.leadId)))
+        : deals,
+    [deals, visibleLeads, role, session],
+  )
   const selected = selectedId != null ? (visibleLeads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
   const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
   const alerts = useMemo(
-    () => buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings),
+    () =>
+      buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings, visibleDeals),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLeads, visibleTasks, visibleViewings, role, clock],
+    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock],
   )
   const markRead = (ids: string[]) => {
     setReadIds((current) => {
@@ -3614,6 +3702,36 @@ export default function App({
   /** Updates a lead on screen after the server already changed it (e.g. an activity moved its follow-up). */
   const updateLeadLocally = (next: Lead) =>
     setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? next : item)))
+
+  /** Shared props for the deal screens (desktop pages and lead cards). */
+  const dealProps: DealsShared = {
+    deals: visibleDeals,
+    setDeals,
+    leads: visibleLeads,
+    properties,
+    members: teamMembers,
+    role,
+    onDealSaved: ({ deal, lead, property }) => {
+      if (lead) updateLeadLocally(lead)
+      else if (session?.demo) {
+        // Demo data has no server: mirror its stage rules here.
+        setLeads((items) =>
+          items.map((item) =>
+            !sameId(item.id, deal.leadId)
+              ? item
+              : deal.stage === 'completed'
+                ? { ...item, stage: 'Won' }
+                : deal.stage !== 'cancelled' && ['New', 'Contacted', 'Qualified', 'Viewing'].includes(item.stage)
+                  ? { ...item, stage: 'Negotiation' }
+                  : item,
+          ),
+        )
+      }
+      if (property) setProperties((items) => items.map((item) => (item.id === property.id ? { ...item, status: property.status } : item)))
+    },
+    onOpenLead: (id) => setSelectedId(id),
+    notify: showNotice,
+  }
 
   const persistBulk = async (
     ids: Array<string | number>,
@@ -3685,6 +3803,7 @@ export default function App({
     setViewings(data.viewings)
     setTemplates(data.templates)
     setTeams(data.teams)
+    setDeals(data.deals)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3702,12 +3821,28 @@ export default function App({
     const sampleProperties = demoProperties()
     setProperties(sampleProperties)
     setViewings(demoViewings(sampleLeads, sampleProperties))
+    const sampleDeals = demoDeals(sampleLeads, sampleProperties)
+    seedDemoDeals(sampleDeals)
+    setDeals(sampleDeals)
     setTemplates(DEFAULT_TEMPLATES)
     setTeams([{ id: 'demo-team', name: 'Demo team', assignmentMode: 'off' }])
     setPage('dashboard')
     setSelectedId(null)
   }
   const logout = async () => {
+    const waiting = readQueue().length
+    if (
+      waiting &&
+      !window.confirm(
+        `${waiting} change${waiting === 1 ? '' : 's'} made offline ${waiting === 1 ? 'has' : 'have'} not been saved yet. Sign out and discard ${waiting === 1 ? 'it' : 'them'}?`,
+      )
+    ) {
+      return
+    }
+    clearQueue()
+    setQueueOwner('')
+    // Don't leave this person's client list on the device.
+    void clearOfflineCopies()
     if (session?.demo) setDemoMode(false)
     else await fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
     setSession(null)
@@ -3716,6 +3851,7 @@ export default function App({
     setTeamMembers([])
     setProperties([])
     setViewings([])
+    setDeals([])
     setSelectedId(null)
     setPage('dashboard')
   }
@@ -3837,6 +3973,8 @@ export default function App({
         setTemplates={setTemplates}
         teams={teams}
         setTeams={setTeams}
+        dealProps={dealProps}
+        pendingChanges={pendingChanges}
       />
     )
   }
@@ -3867,6 +4005,14 @@ export default function App({
             if (alert.leadId != null) setSelectedId(alert.leadId)
           }}
         />
+        {(!online || pendingChanges > 0) && !session.demo && (
+          <p role="status" className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            {!online ? 'You’re offline. Calls, notes and task ticks are kept on this device. ' : ''}
+            {pendingChanges > 0
+              ? `${pendingChanges} change${pendingChanges === 1 ? '' : 's'} waiting to sync.`
+              : 'Other changes need a connection.'}
+          </p>
+        )}
         {session.demo && (
           <p className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
             Demo mode · sample data only, nothing is saved. Sign in with your account for real data.
@@ -3896,6 +4042,7 @@ export default function App({
               setViewings={setViewings}
               templates={templates}
               userName={session.name}
+              dealProps={dealProps}
             />
           ) : (
             <>
@@ -3959,6 +4106,24 @@ export default function App({
                     templates={templates}
                     onOpenLead={(id) => setSelectedId(id)}
                     notify={showNotice}
+                  />
+                </>
+              )}
+              {page === 'deals' && (
+                <>
+                  <PageHeader title="Deals" description="Reservations to completion, with commission and client payments." />
+                  <DealsView {...dealProps} />
+                </>
+              )}
+              {page === 'reports' && (
+                <>
+                  <PageHeader title="Reports" description="Where business comes from, and how fast the team responds." />
+                  <ReportsView
+                    leads={visibleLeads}
+                    viewings={visibleViewings}
+                    deals={visibleDeals}
+                    activityDaily={activityDaily}
+                    role={role}
                   />
                 </>
               )}

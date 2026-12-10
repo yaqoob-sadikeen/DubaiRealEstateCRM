@@ -31,6 +31,8 @@ const ssl =
       ? { rejectUnauthorized: false }
       : { rejectUnauthorized: true }
 const connection = await mysql.createConnection({ uri: process.env.DATABASE_URL, ssl, timezone: 'Z' })
+// created_at defaults must be UTC whatever time zone the server runs in.
+await connection.query("SET time_zone = '+00:00'")
 try {
   await connection.beginTransaction()
 

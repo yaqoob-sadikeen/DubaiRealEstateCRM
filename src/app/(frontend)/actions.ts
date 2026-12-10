@@ -1,7 +1,7 @@
 'use server'
 
 import { randomBytes } from 'crypto'
-import { and, desc, eq, inArray, isNull, like, lt, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, like, lt, ne, or } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   ACTIVITY_TYPES,
@@ -16,6 +16,7 @@ import {
   messageTemplates,
   privateNotes,
   properties,
+  propertyPhotos,
   PROPERTY_MARKETS,
   PROPERTY_STATUSES,
   PROPERTY_TYPES,
@@ -37,6 +38,14 @@ import {
   userScope,
   viewingScope,
 } from '@/lib/access'
+import {
+  fail,
+  findLeadInScope,
+  NOT_AVAILABLE,
+  SESSION_EXPIRED,
+  throttle,
+  type ActionResult,
+} from '@/lib/action-helpers'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import {
   existingPhoneKeys,
@@ -72,34 +81,10 @@ import {
   type LeadInput,
 } from '@/lib/lead-validation'
 import { hashKey } from '@/lib/integration-keys'
-import { logError, logWarn } from '@/lib/log'
+import { logError } from '@/lib/log'
 import { phoneKey } from '@/lib/phone'
-import { LIMITS, rateLimit } from '@/lib/rate-limit'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
 import type { Lead, Role, TeamMember } from '@/data/mockData'
-
-type ActionResult<T = undefined> =
-  | { ok: true; data: T }
-  | { ok: false; error: string; fields?: Record<string, string> }
-
-const fail = (error: string, fields?: Record<string, string>): ActionResult<never> => ({
-  ok: false,
-  error,
-  fields,
-})
-
-const SESSION_EXPIRED = 'Your session has expired. Please sign in again.'
-const NOT_AVAILABLE = 'This lead is not available to you.'
-
-
-/** Refuses the request when this person is sending far too many (stops runaway scripts). */
-function throttle(user: DbUser) {
-  const { max, windowMs } = LIMITS.actionsPerUser
-  const { ok, retryAfterSec } = rateLimit(`actions:${user.id}`, max, windowMs)
-  if (ok) return null
-  logWarn('rateLimit', 'Too many actions', { userId: user.id })
-  return fail(`Too many requests. Please wait ${retryAfterSec} seconds and try again.`)
-}
 
 /** Lead fields whose changes are recorded in the audit log (never notes or contents). */
 const AUDITED_LEAD_FIELDS = [
@@ -117,17 +102,6 @@ const AUDITED_LEAD_FIELDS = [
   'lostReason',
   'teamId',
 ] as const satisfies readonly (keyof typeof leads.$inferSelect)[]
-
-/** A (non-archived) lead the current user may see, or undefined. */
-async function findLeadInScope(user: DbUser, leadId: unknown) {
-  if (!isUuid(leadId)) return undefined
-  const [lead] = await db
-    .select()
-    .from(leads)
-    .where(and(eq(leads.id, leadId), isNull(leads.archivedAt), leadScope(user)))
-    .limit(1)
-  return lead
-}
 
 /** The active agent with this id that the current user is allowed to assign. */
 async function resolveAgent(user: DbUser, agentId: unknown) {
@@ -891,7 +865,7 @@ export type AuditItem = {
   changes: Record<string, [unknown, unknown]> | null
 }
 
-const AUDIT_CATEGORIES = ['auth', 'lead', 'document', 'staff', 'task'] as const
+const AUDIT_CATEGORIES = ['auth', 'lead', 'deal', 'property', 'viewing', 'document', 'staff', 'task'] as const
 
 /** One page (newest first) of the audit log, optionally one category (e.g. "document"). */
 export async function loadAuditLogAction(input: {
@@ -1090,7 +1064,12 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
     const [creator] = row.createdById
       ? await db.select({ name: users.name }).from(users).where(eq(users.id, row.createdById)).limit(1)
       : []
-    return { ok: true, data: toProperty(row, creator?.name ?? null) }
+    const photos = await db
+      .select({ id: propertyPhotos.id })
+      .from(propertyPhotos)
+      .where(eq(propertyPhotos.propertyId, id))
+      .orderBy(asc(propertyPhotos.sortOrder), asc(propertyPhotos.createdAt))
+    return { ok: true, data: toProperty(row, creator?.name ?? null, photos.map((photo) => photo.id)) }
   } catch (error) {
     logError('savePropertyAction', error, { userId: user.id })
     return fail('The property could not be saved.')
@@ -1107,7 +1086,13 @@ export async function deletePropertyAction(propertyId: string): Promise<ActionRe
   try {
     const [row] = await db.select({ title: properties.title }).from(properties).where(eq(properties.id, propertyId)).limit(1)
     if (!row) return fail('This property could not be found.')
+    const photos = await db
+      .select({ storageKey: propertyPhotos.storageKey })
+      .from(propertyPhotos)
+      .where(eq(propertyPhotos.propertyId, propertyId))
     await db.delete(properties).where(eq(properties.id, propertyId))
+    // Photo rows go with the property; remove their files too.
+    await Promise.all(photos.map((photo) => deleteStoredFile(photo.storageKey)))
     await audit({
       actor: user,
       action: 'property.delete',

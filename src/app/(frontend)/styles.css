@@ -7598,6 +7598,37 @@
 .mobile-app {
   --ui-accent-text: var(--m-text);
 }
+/* Chart marks (one hue) and the empty part of a bar, readable in light and dark. */
+:root {
+  --ui-chart: #711323;
+  --ui-chart-track: #f1e6e8;
+}
+:root[data-desktop-theme='dark'] {
+  --ui-chart: #e0788a;
+  --ui-chart-track: #2b2326;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-desktop-theme='system'] {
+    --ui-chart: #e0788a;
+    --ui-chart-track: #2b2326;
+  }
+}
+.mobile-app {
+  --ui-chart: var(--m-chart, #711323);
+  --ui-chart-track: var(--m-chart-track, #f1e6e8);
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) {
+    --m-chart: #e0788a;
+    --m-chart-track: #2b2326;
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] {
+    --m-chart: #e0788a;
+    --m-chart-track: #2b2326;
+  }
+}
 /* New shared screens: theme-aware text by default (Tailwind utilities still win). */
 @layer base {
   .ui-scope,

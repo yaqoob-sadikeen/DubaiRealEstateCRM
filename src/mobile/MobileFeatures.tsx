@@ -3,28 +3,28 @@
 import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
 import { LeadCaptureSettings, TemplatesEditor } from '../components/realestate/AdminSettings'
+import { DealsView, type DealsShared } from '../components/realestate/DealsView'
 import { PropertiesView } from '../components/realestate/PropertiesView'
+import { ReportsView } from '../components/realestate/ReportsView'
 import { Icon } from '../components/Icon'
-import { Lead, Role, Stage, stageColors, sources, TaskItem } from '../data/mockData'
+import { Lead, Role, Stage, stageColors, TaskItem } from '../data/mockData'
 import {
   calendarItems,
   followUpsDue,
-  isOpenLead,
-  lastDays,
   monthGrid,
   monthLabel,
   shiftMonth,
   type Alert,
 } from '@/lib/crm-insights'
 import type { DailyCount, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
-import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime, weekStartKey } from '@/lib/dubai-time'
-import { formatMoney, toAED } from '@/lib/money'
+import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime } from '@/lib/dubai-time'
 
 export type FeatureKey =
   | 'work'
   | 'calendar'
   | 'notifications'
   | 'reports'
+  | 'deals'
   | 'properties'
   | 'audit'
   | 'templates'
@@ -35,6 +35,7 @@ const featureTitles: Record<FeatureKey, string> = {
   calendar: 'Calendar',
   notifications: 'Notifications',
   reports: 'Reports',
+  deals: 'Deals',
   properties: 'Properties',
   audit: 'Audit log',
   templates: 'WhatsApp templates',
@@ -70,7 +71,13 @@ export function MobileMore({
         ['properties', 'Properties', 'building'],
       ],
     },
-    { title: 'PERFORMANCE', items: [['reports', 'Reports', 'pipeline']] },
+    {
+      title: 'PERFORMANCE',
+      items: [
+        ['deals', 'Deals', 'deal'],
+        ['reports', 'Reports', 'chart'],
+      ],
+    },
     ...(role === 'Admin'
       ? [
           {
@@ -144,6 +151,7 @@ export type FeatureContext = {
   userId: string | number
   userName: string
   notify: (message: string) => void
+  deals: DealsShared
 }
 
 export function FeaturePage({
@@ -198,7 +206,16 @@ export function FeaturePage({
         {feature === 'calendar' && (
           <CalendarView leads={leads} tasks={tasks} viewings={context.viewings} openLead={openLead} />
         )}
-        {feature === 'reports' && <Reports leads={leads} activityDaily={activityDaily} role={role} />}
+        {feature === 'reports' && (
+          <ReportsView
+            leads={leads}
+            viewings={context.viewings}
+            deals={context.deals.deals}
+            activityDaily={activityDaily}
+            role={role}
+          />
+        )}
+        {feature === 'deals' && <DealsView {...context.deals} />}
         {feature === 'properties' && (
           <PropertiesView
             properties={context.properties}
@@ -472,98 +489,6 @@ export function CalendarView({
             {item.leadId != null && <Icon name="chevron" />}
           </button>
         ))}
-      </section>
-    </>
-  )
-}
-
-const PERIODS = { 'This week': 7, 'This month': 30, '90 days': 90 } as const
-type Period = keyof typeof PERIODS
-
-function Reports({ leads, activityDaily, role }: { leads: Lead[]; activityDaily: DailyCount[]; role: Role }) {
-  const [period, setPeriod] = useState<Period>('This month')
-  const today = dubaiDayKey()
-  const since =
-    period === 'This week'
-      ? weekStartKey(today)
-      : period === 'This month'
-        ? `${today.slice(0, 7)}-01`
-        : addDaysToKey(today, -89)
-  const inPeriod = (iso?: string | null) => Boolean(iso && dubaiDayKey(new Date(iso)) >= since)
-  const newLeads = leads.filter((lead) => inPeriod(lead.createdAtISO))
-  const won = leads.filter((lead) => lead.stage === 'Won')
-  const lost = leads.filter((lead) => lead.stage === 'Lost')
-  const open = leads.filter(isOpenLead)
-  const conversion = won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : null
-  const activities = activityDaily.filter((day) => day.date >= since).reduce((sum, day) => sum + day.count, 0)
-  const week = lastDays(7).map((key) => ({ key, count: activityDaily.find((d) => d.date === key)?.count ?? 0 }))
-  const maxWeek = Math.max(1, ...week.map((d) => d.count))
-  const sourceRows = sources
-    .map((source) => ({ source, count: newLeads.filter((lead) => lead.source === source).length }))
-    .filter((row) => row.count > 0)
-    .sort((a, b) => b.count - a.count)
-  return (
-    <>
-      <div className="m-report-period">
-        {(Object.keys(PERIODS) as Period[]).map((item) => (
-          <button className={period === item ? 'active' : ''} onClick={() => setPeriod(item)} key={item}>
-            {item}
-          </button>
-        ))}
-      </div>
-      <div className="m-report-stats">
-        <article className="m-card">
-          <span>New leads</span>
-          <strong>{newLeads.length}</strong>
-          <small>{period.toLowerCase()}</small>
-        </article>
-        <article className="m-card">
-          <span>Activities logged</span>
-          <strong>{activities}</strong>
-          <small>Calls, messages & meetings</small>
-        </article>
-        <article className="m-card">
-          <span>Won deals</span>
-          <strong>{won.length}</strong>
-          <small>≈ {formatMoney(won.reduce((sum, lead) => sum + toAED(lead.budget, lead.currency), 0))} budget</small>
-        </article>
-        <article className="m-card">
-          <span>Win rate</span>
-          <strong>{conversion === null ? '—' : `${conversion}%`}</strong>
-          <small>Won ÷ (won + lost)</small>
-        </article>
-      </div>
-      <section className="m-card m-report-chart">
-        <h2>Activity · last 7 days</h2>
-        <div>
-          {week.map((day) => (
-            <i
-              style={{ height: `${Math.max(4, (day.count / maxWeek) * 100)}%` }}
-              title={`${day.count} on ${dayLabel(day.key)}`}
-              key={day.key}
-            />
-          ))}
-        </div>
-        <footer>
-          {week.map((day) => (
-            <span key={day.key}>{dayLabel(day.key).slice(0, 3)}</span>
-          ))}
-        </footer>
-      </section>
-      <section className="m-card mt-3 p-4">
-        <h2 className="mb-2 text-sm font-semibold">New leads by source · {period.toLowerCase()}</h2>
-        {sourceRows.length === 0 && <p className="text-xs text-[var(--m-muted)]">No new leads in this period.</p>}
-        {sourceRows.map((row) => (
-          <p className="flex justify-between py-1 text-sm" key={row.source}>
-            <span>{row.source}</span>
-            <strong>{row.count}</strong>
-          </p>
-        ))}
-        <p className="mt-2 text-xs text-[var(--m-muted)]">
-          {open.length} open lead{open.length === 1 ? '' : 's'}
-          {role === 'Agent' ? ' assigned to you' : ''} · ≈{' '}
-          {formatMoney(open.reduce((sum, lead) => sum + toAED(lead.budget, lead.currency), 0))} in budgets
-        </p>
       </section>
     </>
   )

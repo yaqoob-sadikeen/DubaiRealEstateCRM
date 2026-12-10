@@ -61,6 +61,11 @@ export const PROPERTY_TYPES = ['apartment', 'villa', 'townhouse', 'penthouse', '
 export const PROPERTY_STATUSES = ['available', 'reserved', 'sold', 'off-market'] as const
 export const PROPERTY_MARKETS = ['off-plan', 'ready', 'resale'] as const
 export const VIEWING_STATUSES = ['scheduled', 'completed', 'cancelled', 'no-show'] as const
+export const DEAL_TYPES = ['off-plan', 'secondary', 'rental'] as const
+/** Reserved (EOI / booking) → contract (SPA / MOU / tenancy) → transfer or handover → completed. */
+export const DEAL_STAGES = ['reserved', 'contract', 'transfer', 'completed', 'cancelled'] as const
+export const PAYMENT_METHODS = ['bank-transfer', 'mortgage', 'cheque', 'cash', 'virtual-assets', 'mixed'] as const
+export const RISK_LEVELS = ['low', 'medium', 'high'] as const
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -263,15 +268,20 @@ export const bookingPayments = mysqlTable(
     teamId: ref()
       .notNull()
       .references(() => teams.id, { onDelete: 'restrict' }),
+    /** What the payment is for, e.g. "Booking deposit 10%". */
     deal: varchar({ length: 200 }).notNull(),
+    /** The deal this payment belongs to (Phase 3 payment schedules). */
+    dealId: ref().references((): AnyMySqlColumn => deals.id, { onDelete: 'cascade' }),
     amount: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
     currency: mysqlEnum(PAYMENT_CURRENCIES).notNull().default('AED'),
     status: mysqlEnum(PAYMENT_STATUSES).notNull().default('pending'),
     dueAt: datetime({ mode: 'date', fsp: 3 }),
+    receivedAt: datetime({ mode: 'date', fsp: 3 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('booking_payments_deal_idx').on(t.dealId),
     index('booking_payments_reference_idx').on(t.reference),
     index('booking_payments_lead_idx').on(t.leadId),
     index('booking_payments_team_idx').on(t.teamId),
@@ -448,6 +458,96 @@ export const integrationKeys = mysqlTable('integration_keys', {
   createdById: ref().references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 })
+
+// ---------------------------------------------------------------------------
+// Deals, commissions, compliance and property photos (Phase 3)
+// ---------------------------------------------------------------------------
+
+/** A sale or rental in progress or closed, with the brokerage's commission. */
+export const deals = mysqlTable(
+  'deals',
+  {
+    id: id(),
+    leadId: ref()
+      .notNull()
+      .references(() => leads.id, { onDelete: 'restrict' }),
+    propertyId: ref().references(() => properties.id, { onDelete: 'set null' }),
+    /** e.g. "Marina Vista T2 · Unit 1204". */
+    title: varchar({ length: 200 }).notNull(),
+    dealType: mysqlEnum(DEAL_TYPES).notNull().default('secondary'),
+    stage: mysqlEnum(DEAL_STAGES).notNull().default('reserved'),
+    /** Sale price, or annual rent for rentals. */
+    priceAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
+    commissionPct: decimal({ precision: 5, scale: 2, mode: 'number' }).notNull(),
+    /** Company commission = price × commissionPct (kept in step on every save). */
+    commissionAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
+    /** The agent's share of the commission, in percent. */
+    agentSharePct: decimal({ precision: 5, scale: 2, mode: 'number' }).notNull().default(50),
+    commissionReceivedAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull().default(0),
+    paymentMethod: mysqlEnum(PAYMENT_METHODS),
+    /** Cash part of the price, for anti-money-laundering reporting. */
+    cashAmountAED: decimal({ precision: 15, scale: 2, mode: 'number' }),
+    /** goAML report reference once a Real Estate Activity Report has been filed. */
+    amlReportRef: varchar({ length: 60 }),
+    agentId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    teamId: ref()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'restrict' }),
+    expectedCloseAt: datetime({ mode: 'date', fsp: 3 }),
+    closedAt: datetime({ mode: 'date', fsp: 3 }),
+    cancelReason: varchar({ length: 200 }),
+    notes: text(),
+    createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('deals_lead_idx').on(t.leadId),
+    index('deals_team_idx').on(t.teamId),
+    index('deals_agent_idx').on(t.agentId),
+    index('deals_stage_idx').on(t.stage),
+  ],
+)
+
+/** Know-your-customer checks for a lead (one record per lead). */
+export const kycRecords = mysqlTable('kyc_records', {
+  id: id(),
+  leadId: ref()
+    .notNull()
+    .unique()
+    .references(() => leads.id, { onDelete: 'cascade' }),
+  /** Ticked checklist items: { "id-document": { at, by }, ... } (see src/lib/compliance.ts). */
+  checks: json().$type<Record<string, { at: string; by: string }>>().notNull(),
+  riskLevel: mysqlEnum(RISK_LEVELS),
+  /** e.g. "Salary and savings, bank statements seen". */
+  sourceOfFunds: varchar({ length: 300 }),
+  /** Politically exposed person, or a sanctions-list hit: needs a manager's review. */
+  pepMatch: boolean().notNull().default(false),
+  sanctionsMatch: boolean().notNull().default(false),
+  updatedById: ref().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+})
+
+/** Photos of inventory properties (files live in private storage). */
+export const propertyPhotos = mysqlTable(
+  'property_photos',
+  {
+    id: id(),
+    propertyId: ref()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    storageKey: varchar({ length: 255 }).notNull(),
+    mimeType: varchar({ length: 100 }).notNull(),
+    fileSize: int().notNull(),
+    sortOrder: int().notNull().default(0),
+    uploadedById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('property_photos_property_idx').on(t.propertyId)],
+)
 
 // ---------------------------------------------------------------------------
 // Audit log: who did what, when (append-only; never stores note or file contents)

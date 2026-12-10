@@ -60,6 +60,9 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
     await db.execute('SET FOREIGN_KEY_CHECKS = 0')
     for (const table of [
       'audit_log',
+      'deals',
+      'kyc_records',
+      'property_photos',
       'viewings',
       'properties',
       'message_templates',

@@ -33,6 +33,8 @@ export type LeadDetailData = {
   properties: LeadProperty[]
   /** Whether this person may open documents (admins and managers). */
   canViewDocuments: boolean
+  /** Know-your-customer checks for this client. */
+  kyc: KycRecord
 }
 
 export const ACTIVITY_LABELS: Record<ActivityKind, string> = {
@@ -84,6 +86,7 @@ export type PropertyItem = {
   description: string
   createdById: string | null
   createdBy: string
+  photos: PropertyPhoto[]
 }
 
 export type ViewingStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show'
@@ -145,3 +148,88 @@ export const VIEWING_STATUS_LABELS: Record<ViewingStatus, string> = {
   cancelled: 'Cancelled',
   'no-show': 'No-show',
 }
+
+// --- Phase 3: deals, commissions, compliance, photos -------------------------
+
+export type DealType = 'off-plan' | 'secondary' | 'rental'
+export type DealStage = 'reserved' | 'contract' | 'transfer' | 'completed' | 'cancelled'
+export type PaymentMethod = 'bank-transfer' | 'mortgage' | 'cheque' | 'cash' | 'virtual-assets' | 'mixed'
+
+/** A client payment in a deal's schedule (booking deposit, instalment, ...). */
+export type DealPayment = {
+  id: string
+  label: string
+  amountAED: number
+  dueAt: string | null
+  status: 'pending' | 'received'
+  receivedAt: string | null
+  reference: string
+}
+
+export type DealItem = {
+  id: string
+  leadId: string
+  leadName: string
+  propertyId: string | null
+  propertyTitle: string
+  title: string
+  dealType: DealType
+  stage: DealStage
+  /** Sale price, or annual rent for rentals. */
+  priceAED: number
+  commissionPct: number
+  commissionAED: number
+  agentSharePct: number
+  commissionReceivedAED: number
+  paymentMethod: PaymentMethod | null
+  cashAmountAED: number | null
+  amlReportRef: string
+  agentId: string
+  agentName: string
+  teamId: string
+  expectedCloseAt: string | null
+  closedAt: string | null
+  cancelReason: string
+  notes: string
+  createdAt: string
+  payments: DealPayment[]
+  /** Whether the client's KYC checklist is complete. */
+  kycComplete: boolean
+}
+
+export type KycCheckKey = 'id-document' | 'proof-of-address' | 'source-of-funds' | 'pep-screening' | 'sanctions-screening'
+export type RiskLevel = 'low' | 'medium' | 'high'
+
+export type KycRecord = {
+  checks: Partial<Record<KycCheckKey, { at: string; by: string }>>
+  riskLevel: RiskLevel | null
+  sourceOfFunds: string
+  pepMatch: boolean
+  sanctionsMatch: boolean
+  updatedAt: string | null
+  updatedBy: string
+}
+
+export type PropertyPhoto = { id: string; url: string }
+
+export const DEAL_TYPE_LABELS: Record<DealType, string> = {
+  'off-plan': 'Off-plan sale',
+  secondary: 'Secondary sale',
+  rental: 'Rental',
+}
+export const DEAL_STAGE_LABELS: Record<DealStage, string> = {
+  reserved: 'Reserved',
+  contract: 'Contract signed',
+  transfer: 'Transfer / handover',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+}
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  'bank-transfer': 'Bank transfer',
+  mortgage: 'Mortgage',
+  cheque: 'Cheque',
+  cash: 'Cash',
+  'virtual-assets': 'Virtual assets (crypto)',
+  mixed: 'Mixed (part cash)',
+}
+export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = { low: 'Low', medium: 'Medium', high: 'High' }

@@ -2,6 +2,7 @@
 // Run from the project folder with: node --env-file=.env.local <this file> setup
 const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
 assertLocalDatabase()
+const fs = require('fs')
 const path = require('path')
 const { randomUUID } = require('crypto')
 const mysql = require('mysql2/promise')
@@ -44,7 +45,9 @@ async function teardown() {
   const [users] = await db.query('SELECT id FROM users WHERE email LIKE ?', [`%@${DOMAIN}`])
   const userIds = users.map((u) => u.id)
   if (teamIds.length) {
-    for (const table of ['viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
+    // Deals first (they reference leads); their payments and KYC records go with them.
+    await db.query('DELETE FROM kyc_records WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
+    for (const table of ['deals', 'viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
       await db.query(`DELETE FROM ${table} WHERE team_id IN (?)`, [teamIds])
     }
     await db.query('DELETE FROM private_notes WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
@@ -54,6 +57,12 @@ async function teardown() {
     await db.query('DELETE FROM crm_tasks WHERE assignee_id IN (?)', [userIds])
     await db.query('DELETE FROM users WHERE id IN (?)', [userIds])
   }
+  // Test property photos: remove the files, then the rows go with their property.
+  const [photoRows] = await db.query(
+    "SELECT pp.storage_key FROM property_photos pp JOIN properties p ON p.id = pp.property_id WHERE p.title LIKE 'E2E Property %'",
+  )
+  const storageRoot = path.resolve(process.env.STORAGE_DIR || path.join(process.cwd(), 'storage'))
+  for (const { storage_key } of photoRows) fs.rmSync(path.join(storageRoot, storage_key), { force: true })
   await db.query("DELETE FROM properties WHERE title LIKE 'E2E Property %'")
   if (teamIds.length) await db.query('DELETE FROM teams WHERE id IN (?)', [teamIds])
   await db.end()

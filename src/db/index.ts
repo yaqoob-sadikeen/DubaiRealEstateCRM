@@ -9,12 +9,18 @@ import * as schema from './schema'
 const globalForDb = globalThis as unknown as { svishPool?: mysql.Pool }
 
 function createPool() {
-  return mysql.createPool({
+  const created = mysql.createPool({
     ...mysqlConnectionConfig(),
     connectionLimit: 10,
     // Store and read DATETIME values as UTC.
     timezone: 'Z',
   })
+  // The database's own defaults (CURRENT_TIMESTAMP for created_at / updated_at)
+  // must be UTC too, whatever time zone the MySQL server runs in.
+  created.pool.on('connection', (connection) => {
+    connection.query("SET time_zone = '+00:00'")
+  })
+  return created
 }
 
 const pool = globalForDb.svishPool ?? createPool()

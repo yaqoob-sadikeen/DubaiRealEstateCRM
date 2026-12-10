@@ -5,6 +5,7 @@ import {
   activities,
   bookingPayments,
   crmTasks,
+  deals,
   leads,
   privateNotes,
   properties,
@@ -21,6 +22,8 @@ import {
 //   Admin    | all                 | all                | all       | all
 //   Manager  | own team            | own team           | own team  | own team
 //   Agent    | assigned to them    | assigned to them   | none      | only self
+//
+// Deals and viewings follow tasks: managers their team's, agents the ones they run.
 //
 // `undefined` means "no extra filter" (admins); NONE matches nothing.
 
@@ -95,4 +98,12 @@ export function viewingScope(user: DbUser): SQL | undefined {
 export function propertyEditScope(user: DbUser): SQL | undefined {
   if (isAdminOrManager(user)) return undefined
   return eq(properties.createdById, user.id)
+}
+
+/** Deals: admins all; managers their team; agents the deals they run. */
+export function dealScope(user: DbUser): SQL | undefined {
+  if (isAdmin(user)) return undefined
+  if (!user.teamId) return NONE
+  if (user.role === 'manager') return eq(deals.teamId, user.teamId)
+  return and(eq(deals.teamId, user.teamId), eq(deals.agentId, user.id))
 }

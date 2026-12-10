@@ -54,6 +54,7 @@ const property = (over: Partial<PropertyItem> = {}): PropertyItem => ({
   description: '',
   createdById: null,
   createdBy: '',
+  photos: [],
   ...over,
 })
 

@@ -2,12 +2,19 @@
 
 import { useMemo, useState } from 'react'
 import { areas, type Lead, type Role } from '@/data/mockData'
-import { deletePropertyAction, savePropertyAction } from '@/lib/crm-actions'
+import {
+  deletePropertyAction,
+  deletePropertyPhotoAction,
+  savePropertyAction,
+  setCoverPhotoAction,
+  uploadPropertyPhotoAction,
+} from '@/lib/crm-actions'
 import {
   PROPERTY_MARKET_LABELS,
   PROPERTY_STATUS_LABELS,
   PROPERTY_TYPE_LABELS,
   type PropertyItem,
+  type PropertyPhoto,
   type PropertyMarket,
   type PropertyStatus,
   type PropertyType,
@@ -143,8 +150,17 @@ export function PropertiesView({
             <button
               key={property.id}
               onClick={() => setViewing(property)}
-              className="flex flex-col gap-1.5 rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-4 text-left shadow-sm"
+              className="flex flex-col gap-1.5 overflow-hidden rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-4 text-left shadow-sm"
             >
+              {property.photos[0] && (
+                // eslint-disable-next-line @next/next/no-img-element -- private, permission-checked image
+                <img
+                  src={property.photos[0].url}
+                  alt=""
+                  loading="lazy"
+                  className="-mx-4 -mt-4 mb-1 aspect-[16/9] w-[calc(100%+2rem)] max-w-none object-cover"
+                />
+              )}
               <div className="flex items-start justify-between gap-2">
                 <strong className="text-sm !text-[var(--ui-accent-text)]">{property.title}</strong>
                 <Pill tone={STATUS_TONE[property.status]}>{PROPERTY_STATUS_LABELS[property.status]}</Pill>
@@ -178,6 +194,11 @@ export function PropertiesView({
             onOpenLead(id)
           }}
           onClose={() => setViewing(null)}
+          onPhotosChanged={(photos) => {
+            setProperties((items) => items.map((item) => (item.id === viewing.id ? { ...item, photos } : item)))
+            setViewing((current) => (current ? { ...current, photos } : current))
+          }}
+          notify={notify}
         />
       )}
       {editing && (
@@ -224,6 +245,8 @@ function PropertyDetail({
   onEdit,
   onOpenLead,
   onClose,
+  onPhotosChanged,
+  notify,
 }: {
   property: PropertyItem
   leads: Lead[]
@@ -233,6 +256,8 @@ function PropertyDetail({
   onEdit: () => void
   onOpenLead: (leadId: string | number) => void
   onClose: () => void
+  onPhotosChanged: (photos: PropertyPhoto[]) => void
+  notify: (message: string) => void
 }) {
   const matches = matchLeadsForProperty(property, leads)
   const [whatsappLead, setWhatsappLead] = useState<Lead | null>(null)
@@ -256,6 +281,7 @@ function PropertyDetail({
         }
       >
         <div className="flex flex-col gap-4">
+          <PhotoGallery property={property} editable={editable} onChanged={onPhotosChanged} notify={notify} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xl font-bold">{formatMoney(property.priceAED)}</span>
             <Pill tone={STATUS_TONE[property.status]}>{PROPERTY_STATUS_LABELS[property.status]}</Pill>
@@ -498,5 +524,120 @@ export function PropertyForm({
         </div>
       </div>
     </Dialog>
+  )
+}
+
+/** Photos of a property: a large view, thumbnails, and (for editors) add, cover and remove. */
+function PhotoGallery({
+  property,
+  editable,
+  onChanged,
+  notify,
+}: {
+  property: PropertyItem
+  editable: boolean
+  onChanged: (photos: PropertyPhoto[]) => void
+  notify: (message: string) => void
+}) {
+  const [selected, setSelected] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const photos = property.photos
+  const current = photos[Math.min(selected, photos.length - 1)]
+  if (!photos.length && !editable) return null
+
+  const upload = async (files: FileList | null) => {
+    if (!files?.length) return
+    setBusy(true)
+    setError('')
+    let latest: PropertyPhoto[] | null = null
+    for (const file of Array.from(files)) {
+      const form = new FormData()
+      form.set('propertyId', property.id)
+      form.set('file', file)
+      const result = await uploadPropertyPhotoAction(form)
+      if (!result.ok) {
+        setError(`${file.name}: ${result.error}`)
+        break
+      }
+      latest = result.data
+    }
+    setBusy(false)
+    if (latest) {
+      onChanged(latest)
+      notify('Photos added')
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-2" aria-label="Photos">
+      {current && (
+        // eslint-disable-next-line @next/next/no-img-element -- private, permission-checked image
+        <img src={current.url} alt={`${property.title}, photo ${selected + 1}`} className="aspect-[16/9] w-full rounded-xl object-cover" />
+      )}
+      {photos.length > 1 && (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {photos.map((photo, index) => (
+            <button
+              key={photo.id}
+              onClick={() => setSelected(index)}
+              aria-label={`Photo ${index + 1}`}
+              aria-pressed={index === selected}
+              className={`shrink-0 overflow-hidden rounded-lg border-2 ${index === selected ? 'border-[var(--ui-accent)]' : 'border-transparent'}`}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- private, permission-checked image */}
+              <img src={photo.url} alt="" loading="lazy" className="h-14 w-20 object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+      {editable && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className={`${btn.small} cursor-pointer`}>
+            {busy ? 'Uploading…' : photos.length ? '+ Add photos' : '+ Add photos (JPEG, PNG or WebP)'}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="sr-only"
+              disabled={busy}
+              aria-label="Add photos"
+              onChange={(event) => {
+                void upload(event.target.files)
+                event.target.value = ''
+              }}
+            />
+          </label>
+          {current && selected > 0 && (
+            <button
+              className={btn.small}
+              onClick={async () => {
+                const result = await setCoverPhotoAction(current.id)
+                if (!result.ok) return setError(result.error)
+                onChanged(result.data)
+                setSelected(0)
+              }}
+            >
+              Make cover
+            </button>
+          )}
+          {current && (
+            <button
+              className={btn.small}
+              onClick={async () => {
+                if (!window.confirm('Remove this photo?')) return
+                const result = await deletePropertyPhotoAction(current.id)
+                if (!result.ok) return setError(result.error)
+                onChanged(result.data)
+                setSelected(0)
+              }}
+            >
+              Remove photo
+            </button>
+          )}
+        </div>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+    </section>
   )
 }

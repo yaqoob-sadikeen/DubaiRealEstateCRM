@@ -8,8 +8,14 @@
 // sign-out.
 
 import * as server from '@/app/(frontend)/actions'
+import * as complianceServer from '@/app/(frontend)/compliance-actions'
+import * as dealServer from '@/app/(frontend)/deal-actions'
+import * as propertyServer from '@/app/(frontend)/property-actions'
 import type { TeamMember } from '@/data/mockData'
-import type { LeadDetailData, ViewingItem } from '@/lib/crm-types'
+import { emptyKyc, KYC_KEYS } from '@/lib/compliance'
+import type { DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
+import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT } from '@/lib/deals'
+import { enqueue, isNetworkError, isOffline, queueOwner, readQueue, removeFromQueue } from '@/lib/offline-queue'
 
 let demoMode = false
 let demoUserName = 'You'
@@ -49,6 +55,7 @@ const demoDetail = (leadId: string | number): LeadDetailData => {
       documents: [],
       properties: [],
       canViewDocuments: true,
+      kyc: emptyKyc(),
     }
     demoDetails.set(key, detail)
   }
@@ -122,7 +129,39 @@ export const saveActivityAction: typeof server.saveActivityAction = async (
   nextFollowUp,
   occurredAt,
 ) => {
-  if (!demoMode) return server.saveActivityAction(leadId, type, notes, nextFollowUp, occurredAt)
+  if (!demoMode) {
+    // No connection: keep it on this device and send it when the connection is back.
+    const queue = () => {
+      if (!notes.trim()) return { ok: false as const, error: 'Add notes before saving the activity.' }
+      const when = occurredAt || new Date().toISOString()
+      const item = enqueue({
+        kind: 'activity',
+        label: `${type} note`,
+        leadId,
+        type,
+        notes,
+        nextFollowUp: nextFollowUp ?? null,
+        occurredAt: when,
+      })
+      return {
+        ok: true as const,
+        data: {
+          id: item.id,
+          type: type.toLowerCase() as LeadDetailData['activities'][number]['type'],
+          notes: notes.trim(),
+          occurredAt: when,
+          author: 'Waiting to sync',
+        },
+      }
+    }
+    if (queueOwner() && isOffline()) return queue()
+    try {
+      return await server.saveActivityAction(leadId, type, notes, nextFollowUp, occurredAt)
+    } catch (error) {
+      if (queueOwner() && isNetworkError(error)) return queue()
+      throw error
+    }
+  }
   if (!notes.trim()) return { ok: false, error: 'Add notes before saving the activity.' }
   const activity = {
     id: localId(),
@@ -138,8 +177,45 @@ export const saveActivityAction: typeof server.saveActivityAction = async (
 export const saveTaskAction: typeof server.saveTaskAction = async (...args) =>
   demoMode ? { ok: true, data: localId() } : server.saveTaskAction(...args)
 
-export const setTaskStatusAction: typeof server.setTaskStatusAction = async (...args) =>
-  demoMode ? { ok: true, data: undefined } : server.setTaskStatusAction(...args)
+export const setTaskStatusAction: typeof server.setTaskStatusAction = async (taskId, done) => {
+  if (demoMode) return { ok: true, data: undefined }
+  const queue = () => {
+    enqueue({ kind: 'task-status', label: done ? 'Task completed' : 'Task reopened', taskId, done })
+    return { ok: true as const, data: undefined }
+  }
+  if (queueOwner() && isOffline()) return queue()
+  try {
+    return await server.setTaskStatusAction(taskId, done)
+  } catch (error) {
+    if (queueOwner() && isNetworkError(error)) return queue()
+    throw error
+  }
+}
+
+/**
+ * Sends changes made offline, oldest first. Stops at the first connection
+ * failure; a change the server refuses is dropped and reported.
+ */
+export async function syncOfflineQueue(): Promise<{ synced: number; failed: string[]; remaining: number }> {
+  let synced = 0
+  const failed: string[] = []
+  for (const item of readQueue()) {
+    try {
+      const result =
+        item.kind === 'activity'
+          ? await server.saveActivityAction(item.leadId, item.type, item.notes, item.nextFollowUp, item.occurredAt)
+          : await server.setTaskStatusAction(item.taskId, item.done)
+      removeFromQueue(item.id)
+      if (result.ok) synced++
+      else failed.push(`${item.label}: ${result.error}`)
+    } catch (error) {
+      if (isNetworkError(error)) break
+      removeFromQueue(item.id)
+      failed.push(`${item.label}: could not be saved`)
+    }
+  }
+  return { synced, failed, remaining: readQueue().length }
+}
 
 export const updateTaskAction: typeof server.updateTaskAction = async (...args) =>
   demoMode ? { ok: true, data: undefined } : server.updateTaskAction(...args)
@@ -218,6 +294,7 @@ export const savePropertyAction: typeof server.savePropertyAction = async (input
           paymentPlan: '',
           permitNumber: '',
           description: '',
+          photos: [],
           ...input,
           id: input.id ?? localId(),
           createdById: null,
@@ -276,3 +353,122 @@ export const createIntegrationKeyAction: typeof server.createIntegrationKeyActio
 
 export const revokeIntegrationKeyAction: typeof server.revokeIntegrationKeyAction = async (id) =>
   demoMode ? needsAccount : server.revokeIntegrationKeyAction(id)
+
+// --- Phase 3 -------------------------------------------------------------------
+
+// Demo deals live in this browser tab (seeded by the screen at demo sign-in).
+const demoDealStore = new Map<string, DealItem>()
+export const seedDemoDeals = (deals: DealItem[]) => {
+  demoDealStore.clear()
+  for (const deal of deals) demoDealStore.set(deal.id, structuredClone(deal))
+}
+
+export const saveDealAction: typeof dealServer.saveDealAction = async (input) => {
+  if (!demoMode) return dealServer.saveDealAction(input)
+  if (!input.title.trim()) return { ok: false, error: 'Enter a title for the deal, e.g. the unit.' }
+  if (!(input.priceAED > 0)) return { ok: false, error: 'Enter the price in AED.' }
+  const dealType = input.dealType as DealItem['dealType']
+  const stage = (input.stage || 'reserved') as DealItem['stage']
+  if (stage === 'cancelled' && !input.cancelReason?.trim()) return { ok: false, error: 'Say why the deal was cancelled.' }
+  const before = input.id ? demoDealStore.get(input.id) : undefined
+  const commissionPct = input.commissionPct ?? before?.commissionPct ?? DEFAULT_COMMISSION_PCT[dealType]
+  const closing = stage === 'completed' || stage === 'cancelled'
+  const deal: DealItem = {
+    id: before?.id ?? localId(),
+    leadId: String(input.leadId),
+    leadName: before?.leadName ?? '',
+    propertyId: input.propertyId ?? null,
+    propertyTitle: before?.propertyId === input.propertyId ? (before?.propertyTitle ?? '') : '',
+    title: input.title.trim(),
+    dealType,
+    stage,
+    priceAED: input.priceAED,
+    commissionPct,
+    commissionAED: commissionFor(input.priceAED, commissionPct),
+    agentSharePct: input.agentSharePct ?? before?.agentSharePct ?? DEFAULT_AGENT_SHARE_PCT,
+    commissionReceivedAED: input.commissionReceivedAED ?? before?.commissionReceivedAED ?? 0,
+    paymentMethod: (input.paymentMethod || null) as DealItem['paymentMethod'],
+    cashAmountAED: input.cashAmountAED ?? null,
+    amlReportRef: input.amlReportRef?.trim() ?? '',
+    agentId: input.agentId ?? before?.agentId ?? '',
+    agentName: before?.agentName ?? demoUserName,
+    teamId: '',
+    expectedCloseAt: input.expectedCloseAt ?? null,
+    closedAt: closing ? (before?.stage === stage ? before.closedAt : new Date().toISOString()) : null,
+    cancelReason: stage === 'cancelled' ? (input.cancelReason?.trim() ?? '') : '',
+    notes: input.notes?.trim() ?? '',
+    createdAt: before?.createdAt ?? new Date().toISOString(),
+    payments: before?.payments ?? [],
+    kycComplete: before?.kycComplete ?? false,
+  }
+  demoDealStore.set(deal.id, deal)
+  return { ok: true, data: { deal: structuredClone(deal), lead: null, property: null } }
+}
+
+export const deleteDealAction: typeof dealServer.deleteDealAction = async (id) => {
+  if (!demoMode) return dealServer.deleteDealAction(id)
+  demoDealStore.delete(id)
+  return { ok: true, data: undefined }
+}
+
+export const saveDealPaymentAction: typeof dealServer.saveDealPaymentAction = async (dealId, input) => {
+  if (!demoMode) return dealServer.saveDealPaymentAction(dealId, input)
+  const deal = demoDealStore.get(dealId)
+  if (!deal) return { ok: false, error: 'This deal could not be found.' }
+  if (!input.label.trim()) return { ok: false, error: 'Say what the payment is for, e.g. "Booking deposit 10%".' }
+  if (!(input.amountAED > 0)) return { ok: false, error: 'Enter the amount in AED.' }
+  const status = input.status === 'received' ? 'received' : 'pending'
+  const previous = deal.payments.find((payment) => payment.id === input.id)
+  const payment = {
+    id: input.id ?? localId(),
+    label: input.label.trim(),
+    amountAED: input.amountAED,
+    dueAt: input.dueAt ?? null,
+    status,
+    receivedAt: status === 'received' ? (previous?.receivedAt ?? new Date().toISOString()) : null,
+    reference: input.reference?.trim() ?? '',
+  } as const
+  deal.payments = previous
+    ? deal.payments.map((item) => (item.id === payment.id ? payment : item))
+    : [...deal.payments, payment]
+  return { ok: true, data: structuredClone(deal) }
+}
+
+export const deleteDealPaymentAction: typeof dealServer.deleteDealPaymentAction = async (dealId, paymentId) => {
+  if (!demoMode) return dealServer.deleteDealPaymentAction(dealId, paymentId)
+  const deal = demoDealStore.get(dealId)
+  if (!deal) return { ok: false, error: 'This deal could not be found.' }
+  deal.payments = deal.payments.filter((payment) => payment.id !== paymentId)
+  return { ok: true, data: structuredClone(deal) }
+}
+
+export const saveKycAction: typeof complianceServer.saveKycAction = async (leadId, input) => {
+  if (!demoMode) return complianceServer.saveKycAction(leadId, input)
+  const detail = demoDetail(leadId)
+  const now = new Date().toISOString()
+  const checks: KycRecord['checks'] = {}
+  for (const key of KYC_KEYS) {
+    if (input.checks.includes(key)) checks[key] = detail.kyc.checks[key] ?? { at: now, by: demoUserName }
+  }
+  detail.kyc = {
+    checks,
+    riskLevel: (input.riskLevel || null) as KycRecord['riskLevel'],
+    sourceOfFunds: input.sourceOfFunds.trim(),
+    pepMatch: input.pepMatch,
+    sanctionsMatch: input.sanctionsMatch,
+    updatedAt: now,
+    updatedBy: demoUserName,
+  }
+  return { ok: true, data: structuredClone(detail.kyc) }
+}
+
+const photosNeedAccount = { ok: false as const, error: 'Photos need a real account; demo data stays in this browser.' }
+
+export const uploadPropertyPhotoAction: typeof propertyServer.uploadPropertyPhotoAction = async (formData) =>
+  demoMode ? photosNeedAccount : propertyServer.uploadPropertyPhotoAction(formData)
+
+export const deletePropertyPhotoAction: typeof propertyServer.deletePropertyPhotoAction = async (id) =>
+  demoMode ? photosNeedAccount : propertyServer.deletePropertyPhotoAction(id)
+
+export const setCoverPhotoAction: typeof propertyServer.setCoverPhotoAction = async (id) =>
+  demoMode ? photosNeedAccount : propertyServer.setCoverPhotoAction(id)
