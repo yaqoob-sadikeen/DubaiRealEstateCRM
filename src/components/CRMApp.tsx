@@ -1,12 +1,17 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addStaffAction,
+  archiveLeadAction,
+  deleteLeadPropertyAction,
   deleteTaskAction,
+  importLeadsAction,
+  refreshCRMDataAction,
   saveActivityAction,
   saveLeadAction,
+  saveLeadPropertyAction,
   savePrivateNoteAction,
   saveTaskAction,
   setDemoMode,
@@ -18,7 +23,6 @@ import {
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
 import { Icon } from './Icon'
 import {
-  dateKey,
   DueDateTimePicker,
   dueFromISO,
   dueToISO,
@@ -33,7 +37,7 @@ import {
   signInWithGoogle,
   signUpWithEmail,
 } from '@/lib/firebase-client'
-import { countryByIso, countryByName } from '../data/countries'
+import { countryByIso, countryByName, countryForNationality, nationalityFlag } from '../data/countries'
 import { CountryPicker } from './CountryPicker'
 import { useCountryPair } from '@/lib/use-country-pair'
 import {
@@ -45,8 +49,9 @@ import {
 import MobileApp from '../mobile/MobileApp'
 import {
   areas,
-  initialLeads,
-  initialTasks,
+  demoLeads,
+  demoTasks,
+  languages,
   Lead,
   Role,
   sources,
@@ -56,8 +61,39 @@ import {
   team,
   type TeamMember,
 } from '../data/mockData'
+import {
+  agentLoads,
+  buildAlerts,
+  dashboardStats,
+  followUpsDue,
+  isUnassigned,
+  openTasksByAssignee,
+  readAlertIds,
+  regroupTasks,
+  saveReadAlertIds,
+  sourceCounts,
+  stageCounts,
+  type Alert,
+} from '@/lib/crm-insights'
+import {
+  dubaiDayKey,
+  dubaiHour,
+  formatDateTime,
+  formatRelative,
+  longDayLabel,
+  weekRangeLabel,
+} from '@/lib/dubai-time'
+import { formatBudget, formatMoney, toAED } from '@/lib/money'
+import {
+  ACTIVITY_LABELS,
+  DOCUMENT_TYPE_LABELS,
+  type ActivityKind,
+  type LeadProperty,
+} from '@/lib/crm-types'
+import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
+import { useLeadDetail } from '@/lib/use-lead-detail'
 
-type Page = 'dashboard' | 'leads' | 'pipeline' | 'tasks' | 'team' | 'settings' | 'more'
+type Page = 'dashboard' | 'leads' | 'pipeline' | 'tasks' | 'team' | 'settings'
 
 /** Response from the sign-in API route. */
 type SignInResult =
@@ -65,75 +101,87 @@ type SignInResult =
   | { ok: true; data: CRMInitialData & { session: AppSession } }
 /** What a login-screen handler reports back: an error, a notice, or nothing (success/cancel). */
 type LoginFeedback = { error?: string; info?: string } | null
-type InterestedProperty = {
-  id: number
-  name: string
-  detail: string
-  price: string
-}
 
-/** Sample property shown on a lead until properties are added for it. */
-const defaultInterestedProperties: InterestedProperty[] = [
-  {
-    id: 1,
-    name: 'Marina Vista · Tower 2',
-    detail: '2 BR · 1,148 sq ft · Emaar',
-    price: 'AED 2,480,000',
-  },
+const ALL_STAGES = Object.keys(stageColors) as Stage[]
+const OPEN_BOARD_STAGES = ALL_STAGES.filter((stage) => stage !== 'Lost')
+const LOST_REASONS = [
+  'Budget mismatch',
+  'Purchased elsewhere',
+  'Unable to contact',
+  'Timeline changed',
+  'Not interested',
+  'Duplicate enquiry',
 ]
 
-const money = (value: number, currency = 'AED') =>
-  new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value) +
-  ` ${currency}`
+const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
 
-const toAED = (value: number, currency: Lead['currency']) =>
-  currency === 'AED' ? value : Math.round(value / (currency === 'INR' ? 22.6 : 89.4))
+const activeAgents = (members: TeamMember[]) =>
+  members
+    .filter((member) => member.role === 'Agent' && member.active)
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+/** Agent dropdown option text: adds the email when two agents share a name. */
+const agentLabel = (member: TeamMember, members: TeamMember[]) =>
+  members.filter((item) => item.name === member.name).length > 1
+    ? `${member.name} (${member.email})`
+    : member.name
+
+/** Copies a team member's identity onto a lead (or clears it). */
+const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+  ...lead,
+  agent: member?.name ?? 'Unassigned',
+  agentId: member?.id ?? null,
+})
+
+const fileSize = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 function BudgetValue({ lead, compact = false }: { lead: Lead; compact?: boolean }) {
   return (
     <span className={`budget-value ${compact ? 'compact' : ''}`}>
-      <strong>{money(lead.budget, lead.currency)}</strong>
-      {lead.currency !== 'AED' && (
-        <small>≈ {money(toAED(lead.budget, lead.currency), 'AED')}</small>
+      <strong>{lead.budget ? formatMoney(lead.budget, lead.currency) : '—'}</strong>
+      {lead.budget > 0 && lead.currency !== 'AED' && (
+        <small>≈ {formatMoney(toAED(lead.budget, lead.currency))}</small>
       )}
     </span>
   )
 }
 
+/** Picks the assigned agent by id. */
 function AgentPicker({
   value,
   agents,
   onChange,
-  id,
+  label = 'Assigned agent',
 }: {
-  value: string
-  agents: typeof team
-  onChange: (agent: string) => void
-  id: string
+  value: string | number | null | undefined
+  agents: TeamMember[]
+  onChange: (agent: TeamMember | null) => void
+  label?: string
 }) {
-  const sortedAgents = agents
-    .filter((member) => member.role === 'Agent' && member.active)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const options = activeAgents(agents)
+  const current = value != null ? String(value) : ''
   return (
     <div className="agent-picker">
-      <Icon name="search" size={15} />
-      <input
-        list={id}
-        value={value === 'Unassigned' ? '' : value}
-        onChange={(event) => onChange(event.target.value || 'Unassigned')}
-        placeholder="Search agents by name"
-        aria-label="Search and reassign agent"
-      />
-      <datalist id={id}>
-        {sortedAgents.map((member) => (
-          <option value={member.name} key={member.id} />
+      <Icon name="users" size={15} />
+      <select
+        aria-label={label}
+        value={current}
+        onChange={(event) =>
+          onChange(options.find((member) => String(member.id) === event.target.value) ?? null)
+        }
+        className="min-w-0 flex-1 bg-transparent outline-none"
+      >
+        <option value="">Unassigned</option>
+        {current && !options.some((member) => String(member.id) === current) && (
+          <option value={current}>Current agent (inactive)</option>
+        )}
+        {options.map((member) => (
+          <option value={String(member.id)} key={member.id}>
+            {agentLabel(member, options)}
+          </option>
         ))}
-      </datalist>
-      {value !== 'Unassigned' && (
-        <button type="button" onClick={() => onChange('Unassigned')}>
-          Revoke
-        </button>
-      )}
+      </select>
     </div>
   )
 }
@@ -472,8 +520,7 @@ function Sidebar({
     ['pipeline', 'Pipeline', 'pipeline'],
     ['tasks', 'Tasks', 'check'],
     ...(role !== 'Agent' ? [['team', 'Team', 'briefcase'] as [Page, string, string]] : []),
-    ...(role === 'Admin' ? [['settings', 'Settings', 'settings'] as [Page, string, string]] : []),
-    ['more', 'More', 'more'],
+    ['settings', 'Settings', 'settings'],
   ]
   return (
     <>
@@ -485,7 +532,11 @@ function Sidebar({
       >
         <div className="sidebar-head">
           <Brand compact={collapsed} />
-          <button className="collapse-btn" onClick={() => setCollapsed(!collapsed)}>
+          <button
+            className="collapse-btn"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
+          >
             <Icon name="chevron" size={16} />
           </button>
         </div>
@@ -502,17 +553,10 @@ function Sidebar({
             >
               <Icon name={icon} />
               <span>{label}</span>
-              {id === 'tasks' && <em>{taskCount}</em>}
+              {id === 'tasks' && taskCount > 0 && <em>{taskCount}</em>}
             </button>
           ))}
         </nav>
-        <div className="sidebar-help">
-          <div className="help-icon">?</div>
-          <div>
-            <strong>Need help?</strong>
-            <span>View the team guide</span>
-          </div>
-        </div>
         <div className="sidebar-user">
           <Avatar name={userName} />
           <div>
@@ -551,94 +595,77 @@ function Topbar({
   role,
   userName,
   setMobileOpen,
+  alerts,
+  readIds,
+  onRead,
+  onOpenAlert,
 }: {
   role: Role
   userName: string
   setMobileOpen: (v: boolean) => void
+  alerts: Alert[]
+  readIds: Set<string>
+  onRead: (ids: string[]) => void
+  onOpenAlert: (alert: Alert) => void
 }) {
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      title: 'Follow-up due',
-      detail: 'Call Aarav Malhotra before 2:30 PM',
-      time: '12 min ago',
-      read: false,
-    },
-    {
-      id: 2,
-      title: 'Viewing confirmed',
-      detail: 'Marina Gate viewing confirmed for 4:00 PM',
-      time: '1 hr ago',
-      read: false,
-    },
-    {
-      id: 3,
-      title: 'Lead assigned',
-      detail: 'Ishaan Patel was assigned to your team',
-      time: 'Yesterday',
-      read: false,
-    },
-    {
-      id: 4,
-      title: 'Task completed',
-      detail: 'Payment plan comparison was completed',
-      time: 'Yesterday',
-      read: true,
-    },
-  ])
+  const [open, setOpen] = useState(false)
+  const unread = alerts.filter((item) => !readIds.has(item.id))
   return (
     <header className="topbar">
-      <button className="mobile-menu" onClick={() => setMobileOpen(true)}>
+      <button className="mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu">
         <Icon name="menu" />
       </button>
       <div className="topbar-actions">
         <ThemeSwitch />
         <button
           className="icon-btn notification"
-          onClick={() => setNotificationsOpen(!notificationsOpen)}
-          aria-expanded={notificationsOpen}
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ''}`}
         >
           <Icon name="bell" />
-          {notifications.some((item) => !item.read) && <i />}
+          {unread.length > 0 && <i />}
         </button>
-        {notificationsOpen && (
+        {open && (
           <section className="desktop-notifications">
             <header>
               <div>
                 <h2>Notifications</h2>
-                <span>{notifications.filter((item) => !item.read).length} unread</span>
+                <span>{unread.length} unread</span>
               </div>
-              <button
-                onClick={() =>
-                  setNotifications(notifications.map((item) => ({ ...item, read: true })))
-                }
-              >
-                Mark all read
-              </button>
+              {unread.length > 0 && (
+                <button onClick={() => onRead(unread.map((item) => item.id))}>Mark all read</button>
+              )}
             </header>
-            {notifications.slice(0, 4).map((item) => (
-              <button
-                className={item.read ? '' : 'unread'}
-                onClick={() =>
-                  setNotifications(
-                    notifications.map((entry) =>
-                      entry.id === item.id ? { ...entry, read: true } : entry,
-                    ),
-                  )
-                }
-                key={item.id}
-              >
-                <span>
-                  <Icon name="bell" />
-                </span>
-                <div>
-                  <strong>{item.title}</strong>
-                  <p>{item.detail}</p>
-                  <small>{item.time}</small>
-                </div>
-              </button>
-            ))}
+            {alerts.length === 0 && (
+              <p className="px-4 py-6 text-center text-xs text-[var(--muted)]">
+                You’re all caught up. Reminders for follow-ups and tasks appear here.
+              </p>
+            )}
+            <div className="max-h-[60vh] overflow-y-auto">
+              {alerts.slice(0, 30).map((item) => (
+                <button
+                  className={readIds.has(item.id) ? '' : 'unread'}
+                  onClick={() => {
+                    onRead([item.id])
+                    if (item.leadId != null) {
+                      setOpen(false)
+                      onOpenAlert(item)
+                    }
+                  }}
+                  key={item.id}
+                >
+                  <span>
+                    <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
+                  </span>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p>{item.detail}</p>
+                    <small>{item.when}</small>
+                  </div>
+                </button>
+              ))}
+            </div>
           </section>
         )}
         <div className="top-avatar">
@@ -670,6 +697,31 @@ function PageHeader({
   )
 }
 
+/** Friendly empty state used inside panels and lists. */
+function EmptyState({ title, text, action }: { title: string; text?: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
+      <strong className="text-[13px]">{title}</strong>
+      {text && <p className="max-w-xs text-xs text-[var(--muted)]">{text}</p>}
+      {action}
+    </div>
+  )
+}
+
+function useGreeting() {
+  const [greeting, setGreeting] = useState('Hello')
+  useEffect(() => {
+    const update = () => {
+      const hour = dubaiHour()
+      setGreeting(hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening')
+    }
+    update()
+    const timer = window.setInterval(update, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return greeting
+}
+
 function Dashboard({
   role,
   userName,
@@ -677,53 +729,79 @@ function Dashboard({
   agents,
   onOpenLead,
   onAssign,
+  onNavigate,
+  onAddLead,
 }: {
   role: Role
   userName: string
   leads: Lead[]
-  agents: typeof team
+  agents: TeamMember[]
   onOpenLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: string) => void
+  onAssign: (lead: Lead, agent: TeamMember | null) => void
+  onNavigate: (page: Page, leadsTab?: string) => void
+  onAddLead: () => void
 }) {
-  const [greeting, setGreeting] = useState('Hello')
-  useEffect(() => {
-    const updateGreeting = () => {
-      const hour = new Date().getHours()
-      setGreeting(hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening')
-    }
-    updateGreeting()
-    const timer = window.setInterval(updateGreeting, 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const followups = leads.filter((l) => l.nextFollowUp.startsWith('Today')).slice(0, 4)
-  const sourceCounts = sources.map((source) => ({
-    source,
-    count: leads.filter((l) => l.source === source).length,
-  }))
-  const maxSource = Math.max(...sourceCounts.map((s) => s.count))
-  const agentCounts = agents
-    .filter((m) => m.role === 'Agent')
-    .map((m) => ({ ...m, count: leads.filter((l) => l.agent === m.name).length }))
-  const stageCounts = (Object.keys(stageColors) as Stage[])
-    .filter((s) => s !== 'Lost')
-    .map((stage) => ({ stage, count: leads.filter((l) => l.stage === stage).length }))
+  const greeting = useGreeting()
+  const stats = dashboardStats(leads)
+  const followups = followUpsDue(leads).slice(0, 6)
+  const bySource = sourceCounts(leads, sources)
+  const maxSource = Math.max(1, ...bySource.bySource.map((item) => item.count))
+  const loads = agentLoads(leads, agents)
+  const maxLoad = Math.max(1, ...loads.map((agent) => agent.count))
+  const stages = stageCounts(leads, OPEN_BOARD_STAGES)
+  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Lost' && lead.stage !== 'Won')
+  const assignable = activeAgents(agents)
+  const statCards: Array<[string, string, string, string, string]> = [
+    [
+      'New leads this week',
+      String(stats.newThisWeek),
+      stats.newWeekChange === null
+        ? 'Since Monday'
+        : `${stats.newWeekChange >= 0 ? '+' : ''}${stats.newWeekChange}% vs last week`,
+      'users',
+      'navy',
+    ],
+    [
+      'Follow-ups due today',
+      String(stats.dueToday),
+      stats.overdue ? `${stats.overdue} overdue` : 'None overdue',
+      'phone',
+      stats.overdue ? 'red' : 'navy',
+    ],
+    ['In viewing stage', String(stats.viewingStage), 'Leads viewing properties', 'calendar', 'gold'],
+    [
+      'In negotiation',
+      String(stats.negotiating),
+      stats.negotiatingValueAED ? `≈ ${formatMoney(stats.negotiatingValueAED)}` : 'No open offers',
+      'briefcase',
+      'green',
+    ],
+  ]
   return (
     <>
       <PageHeader
         title={`${greeting}, ${userName.split(' ')[0]}`}
         description="Here’s what needs your attention today."
       >
-        <button className="date-btn">
-          <Icon name="calendar" /> May 20 – May 26
-        </button>
+        <span className="date-btn" aria-label="This week">
+          <Icon name="calendar" /> {weekRangeLabel()}
+        </span>
       </PageHeader>
+      {leads.length === 0 && (
+        <section className="panel mb-4">
+          <EmptyState
+            title="Welcome to your CRM"
+            text="Add your first lead, or import a spreadsheet from the Leads page."
+            action={
+              <button className="primary-btn mt-2" onClick={onAddLead}>
+                <Icon name="plus" /> Add lead
+              </button>
+            }
+          />
+        </section>
+      )}
       <div className="stat-grid">
-        {[
-          ['New leads this week', '18', '+12%', 'users', 'navy'],
-          ['Follow-ups due today', '7', '2 overdue', 'phone', 'red'],
-          ['Viewings this week', '9', '3 today', 'calendar', 'gold'],
-          ['Deals in progress', '6', 'AED 18.4M', 'briefcase', 'green'],
-        ].map(([label, value, note, icon, color]) => (
+        {statCards.map(([label, value, note, icon, color]) => (
           <div className="stat-card" key={label}>
             <div className={`stat-icon ${color}`}>
               <Icon name={icon} />
@@ -739,39 +817,45 @@ function Dashboard({
           <div className="panel-head">
             <div>
               <h2>Follow-ups due today</h2>
-              <p>Stay on top of your client conversations.</p>
+              <p>Including anything overdue.</p>
             </div>
-            <button className="text-btn">
+            <button className="text-btn" onClick={() => onNavigate('leads', 'Follow-up due')}>
               View all <Icon name="arrow" size={15} />
             </button>
           </div>
           <div className="followup-list">
+            {followups.length === 0 && (
+              <EmptyState title="Nothing due today" text="Follow-ups you schedule on leads show up here." />
+            )}
             {followups.map((lead) => (
-              <button className="followup-row" key={lead.id} onClick={() => onOpenLead(lead)}>
-                <Avatar name={lead.name} />
-                <div className="followup-person">
-                  <strong>{lead.name}</strong>
-                  <span>{lead.phone}</span>
-                </div>
-                <Badge stage={lead.stage} />
-                <div className="followup-time">
-                  <span>{lead.nextFollowUp.replace('Today, ', '')}</span>
-                  {lead.overdue && <em>OVERDUE</em>}
-                </div>
+              <div className="followup-row" key={lead.id}>
+                <button className="contents text-left" onClick={() => onOpenLead(lead)}>
+                  <Avatar name={lead.name} />
+                  <div className="followup-person">
+                    <strong>{lead.name}</strong>
+                    <span>{lead.phone}</span>
+                  </div>
+                  <Badge stage={lead.stage} />
+                  <div className="followup-time">
+                    <span>{formatDateTime(lead.nextFollowUpISO)}</span>
+                    {lead.overdue && <em>OVERDUE</em>}
+                  </div>
+                </button>
                 <div className="quick-actions">
-                  <a href={`tel:${lead.phone}`} onClick={(e) => e.stopPropagation()}>
+                  <a href={`tel:${lead.phone.replace(/\s/g, '')}`} aria-label={`Call ${lead.name}`}>
                     <Icon name="phone" size={16} />
                   </a>
                   <a
                     className="whatsapp"
-                    href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
+                    href={whatsappLink(lead)}
                     target="_blank"
-                    onClick={(e) => e.stopPropagation()}
+                    rel="noopener noreferrer"
+                    aria-label={`WhatsApp ${lead.name}`}
                   >
                     <Icon name="message" size={16} />
                   </a>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </section>
@@ -779,14 +863,11 @@ function Dashboard({
           <div className="panel-head">
             <div>
               <h2>Leads by source</h2>
-              <p>Last 30 days</p>
+              <p>Added in the last 30 days</p>
             </div>
-            <button className="icon-btn">
-              <Icon name="more" />
-            </button>
           </div>
           <div className="source-chart">
-            {sourceCounts.map((item, i) => (
+            {bySource.bySource.map((item, i) => (
               <div className="source-bar" key={item.source}>
                 <div>
                   <span>{item.source}</span>
@@ -804,28 +885,27 @@ function Dashboard({
             ))}
           </div>
           <div className="chart-total">
-            <strong>{leads.length}</strong>
-            <span>Total leads</span>
-            <em>+8.2%</em>
+            <strong>{bySource.total}</strong>
+            <span>New leads in 30 days</span>
           </div>
         </section>
         <section className="panel pipeline-snapshot">
           <div className="panel-head">
             <div>
               <h2>Pipeline snapshot</h2>
-              <p>Live overview across all active leads.</p>
+              <p>Every open lead by stage.</p>
             </div>
-            <button className="text-btn">
+            <button className="text-btn" onClick={() => onNavigate('pipeline')}>
               Open pipeline <Icon name="arrow" size={15} />
             </button>
           </div>
           <div className="pipeline-bar">
-            {stageCounts.map((s) => (
-              <i key={s.stage} style={{ flex: s.count || 1, background: stageColors[s.stage] }} />
+            {stages.map((s) => (
+              <i key={s.stage} style={{ flex: s.count || 0.15, background: stageColors[s.stage] }} />
             ))}
           </div>
           <div className="pipeline-legend">
-            {stageCounts.map((s) => (
+            {stages.map((s) => (
               <div key={s.stage}>
                 <i style={{ background: stageColors[s.stage] }} />
                 <span>{s.stage}</span>
@@ -839,19 +919,22 @@ function Dashboard({
             <div className="panel-head">
               <div>
                 <h2>Leads by agent</h2>
-                <p>Open lead distribution</p>
+                <p>Open leads per agent</p>
               </div>
-              <button className="text-btn">View team</button>
+              <button className="text-btn" onClick={() => onNavigate('team')}>
+                View team
+              </button>
             </div>
-            {agentCounts.map((agent) => (
+            {loads.length === 0 && <EmptyState title="No active agents yet" text="Add agents on the Team page." />}
+            {loads.map((agent) => (
               <div className="agent-row" key={agent.id}>
                 <Avatar name={agent.name} />
                 <div>
                   <strong>{agent.name}</strong>
-                  <span>{agent.languages.slice(0, 2).join(' · ')}</span>
+                  <span>{agent.languages.slice(0, 2).join(' · ') || agent.email}</span>
                 </div>
                 <div className="agent-meter">
-                  <i style={{ width: `${agent.count * 11}%` }} />
+                  <i style={{ width: `${(agent.count / maxLoad) * 100}%` }} />
                 </div>
                 <b>{agent.count}</b>
               </div>
@@ -865,35 +948,43 @@ function Dashboard({
                 <h2>Unassigned leads</h2>
                 <p>Waiting for an owner</p>
               </div>
-              <span className="count-pill">
-                {leads.filter((l) => l.agent === 'Unassigned').length}
-              </span>
+              <span className="count-pill">{unassigned.length}</span>
             </div>
-            {leads
-              .filter((l) => l.agent === 'Unassigned')
-              .map((lead) => (
-                <div className="unassigned-row" key={lead.id}>
-                  <span className="flag">{lead.flag}</span>
-                  <div>
-                    <strong>{lead.name}</strong>
-                    <span>
-                      {lead.source} · {money(lead.budget, lead.currency)}
-                    </span>
-                  </div>
-                  <select
-                    className="inline-agent-select"
-                    value={lead.agent}
-                    onChange={(event) => onAssign(lead, event.target.value)}
-                  >
-                    <option>Unassigned</option>
-                    {agents
-                      .filter((member) => member.role === 'Agent' && member.active)
-                      .map((member) => (
-                        <option key={member.id}>{member.name}</option>
-                      ))}
-                  </select>
-                </div>
-              ))}
+            {unassigned.length === 0 && <EmptyState title="Every open lead has an agent" />}
+            {unassigned.slice(0, 8).map((lead) => (
+              <div className="unassigned-row" key={lead.id}>
+                <span className="flag">{lead.flag}</span>
+                <button className="min-w-0 flex-1 text-left" onClick={() => onOpenLead(lead)}>
+                  <strong>{lead.name}</strong>
+                  <span>
+                    {lead.source} · {lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}
+                  </span>
+                </button>
+                <select
+                  className="inline-agent-select"
+                  aria-label={`Assign ${lead.name}`}
+                  value=""
+                  onChange={(event) =>
+                    onAssign(
+                      lead,
+                      assignable.find((member) => String(member.id) === event.target.value) ?? null,
+                    )
+                  }
+                >
+                  <option value="">Assign…</option>
+                  {assignable.map((member) => (
+                    <option value={String(member.id)} key={member.id}>
+                      {agentLabel(member, assignable)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            {unassigned.length > 8 && (
+              <button className="text-btn mt-2" onClick={() => onNavigate('leads', 'Unassigned')}>
+                See all {unassigned.length} <Icon name="arrow" size={15} />
+              </button>
+            )}
           </section>
         )}
       </div>
@@ -901,44 +992,94 @@ function Dashboard({
   )
 }
 
+/** wa.me link using the lead's WhatsApp number (or phone). */
+const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
+
+const PAGE_SIZE = 25
+const LEAD_TABS = ['All', 'My leads', 'Unassigned', 'Follow-up due', 'Overdue follow-up'] as const
+
 function LeadsPage({
   leads,
   role,
-  currentUserName,
+  currentUserId,
   agents,
+  initialTab = 'All',
   onOpen,
   onAdd,
+  onBulk,
+  onImported,
 }: {
   leads: Lead[]
   role: Role
-  currentUserName: string
-  agents: typeof team
+  currentUserId: string | number
+  agents: TeamMember[]
+  initialTab?: string
   onOpen: (l: Lead) => void
   onAdd: () => void
+  onBulk: (ids: Array<string | number>, change: { agent?: TeamMember | null; stage?: Stage }) => Promise<void>
+  onImported: (message: string) => void
 }) {
-  const [tab, setTab] = useState('All')
+  const [tab, setTab] = useState<string>(initialTab)
   const [query, setQuery] = useState('')
   const [stage, setStage] = useState('All stages')
-  const activeAgents = agents.filter((member) => member.role === 'Agent' && member.active)
-  const shown = leads.filter((l) => {
-    const matchesTab =
-      tab === 'All' ||
-      (tab === 'My leads' && l.agent === currentUserName) ||
-      (tab === 'Unassigned' && l.agent === 'Unassigned') ||
-      (tab === 'Overdue follow-up' && l.overdue)
-    return (
-      matchesTab &&
-      (l.name.toLowerCase().includes(query.toLowerCase()) || l.phone.includes(query)) &&
-      (stage === 'All stages' || l.stage === stage)
-    )
-  })
+  const [source, setSource] = useState('All sources')
+  const [page, setPage] = useState(1)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [bulkAgent, setBulkAgent] = useState('')
+  const [bulkStage, setBulkStage] = useState<Stage>('Contacted')
+  const [busy, setBusy] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  useEffect(() => setTab(initialTab), [initialTab])
+  // Back to the first page whenever the filters change.
+  useEffect(() => setPage(1), [tab, query, stage, source])
+
+  const tabs = LEAD_TABS.filter((item) => item !== 'Unassigned' || role !== 'Agent')
+  const assignable = activeAgents(agents)
+  const matchesTab = (lead: Lead, name: string) =>
+    name === 'All' ||
+    (name === 'My leads' && sameId(lead.agentId, currentUserId)) ||
+    (name === 'Unassigned' && isUnassigned(lead)) ||
+    (name === 'Follow-up due' && followUpsDue([lead]).length > 0) ||
+    (name === 'Overdue follow-up' && lead.overdue)
+  const text = query.trim().toLowerCase()
+  const digits = query.replace(/\D/g, '')
+  const shown = leads.filter(
+    (lead) =>
+      matchesTab(lead, tab) &&
+      (!text ||
+        lead.name.toLowerCase().includes(text) ||
+        lead.email.toLowerCase().includes(text) ||
+        (digits.length >= 3 && lead.phone.replace(/\D/g, '').includes(digits))) &&
+      (stage === 'All stages' || lead.stage === stage) &&
+      (source === 'All sources' || lead.source === source),
+  )
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
+  const current = Math.min(page, pages)
+  const pageLeads = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const pageIds = pageLeads.map((lead) => String(lead.id))
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
+  const toggle = (id: string) =>
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const runBulk = async (change: { agent?: TeamMember | null; stage?: Stage }) => {
+    setBusy(true)
+    await onBulk([...selectedIds], change)
+    setBusy(false)
+    setSelectedIds(new Set())
+  }
+  const canBulk = role !== 'Agent'
+
   return (
     <>
       <PageHeader
         title="Leads"
         description={`${leads.length} leads · ${leads.filter((l) => l.overdue).length} need attention`}
       >
-        <button className="outline-btn">
+        <button className="outline-btn" onClick={() => setImportOpen(true)}>
           <Icon name="upload" /> Import CSV
         </button>
         <button className="primary-btn" onClick={onAdd}>
@@ -947,23 +1088,10 @@ function LeadsPage({
       </PageHeader>
       <section className="panel leads-panel">
         <div className="saved-tabs">
-          {[
-            'All',
-            'My leads',
-            ...(role !== 'Agent' ? ['Unassigned'] : []),
-            'Overdue follow-up',
-          ].map((t) => (
+          {tabs.map((t) => (
             <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
               {t}
-              <span>
-                {t === 'All'
-                  ? leads.length
-                  : t === 'My leads'
-                    ? leads.filter((l) => l.agent === currentUserName).length
-                    : t === 'Unassigned'
-                      ? leads.filter((l) => l.agent === 'Unassigned').length
-                      : leads.filter((l) => l.overdue).length}
-              </span>
+              <span>{leads.filter((lead) => matchesTab(lead, t)).length}</span>
             </button>
           ))}
         </div>
@@ -971,171 +1099,354 @@ function LeadsPage({
           <div className="search-box">
             <Icon name="search" />
             <input
-              placeholder="Search by name or phone..."
+              placeholder="Search by name, email or phone..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search leads"
             />
           </div>
-          <select value={stage} onChange={(e) => setStage(e.target.value)}>
+          <select value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Filter by stage">
             <option>All stages</option>
-            {Object.keys(stageColors).map((s) => (
+            {ALL_STAGES.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
-          <select>
+          <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
             <option>All sources</option>
             {sources.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
         </div>
-        {role !== 'Agent' && (
+        {canBulk && selectedIds.size > 0 && (
           <div className="bulkbar">
-            <span>Select leads to bulk assign or change stage</span>
+            <span>
+              {selectedIds.size} selected ·{' '}
+              <button className="link-btn" onClick={() => setSelectedIds(new Set())}>
+                Clear
+              </button>
+            </span>
             <select
-              className="bulk-agent-select"
-              defaultValue={activeAgents[0]?.name ?? 'Unassigned'}
+              value={bulkAgent}
+              onChange={(event) => setBulkAgent(event.target.value)}
+              aria-label="Agent for selected leads"
             >
-              <option>Unassigned</option>
-              {activeAgents.map((member) => (
-                <option key={member.id}>{member.name}</option>
+              <option value="">Unassigned</option>
+              {assignable.map((member) => (
+                <option value={String(member.id)} key={member.id}>
+                  {agentLabel(member, assignable)}
+                </option>
               ))}
             </select>
-            <button>Assign</button>
-            <button>Change stage</button>
+            <button
+              disabled={busy}
+              onClick={() =>
+                void runBulk({
+                  agent: assignable.find((member) => String(member.id) === bulkAgent) ?? null,
+                })
+              }
+            >
+              Assign
+            </button>
+            <select
+              value={bulkStage}
+              onChange={(event) => setBulkStage(event.target.value as Stage)}
+              aria-label="Stage for selected leads"
+            >
+              {ALL_STAGES.filter((item) => item !== 'Lost').map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+            <button disabled={busy} onClick={() => void runBulk({ stage: bulkStage })}>
+              Change stage
+            </button>
           </div>
         )}
-        <div className="table-wrap">
-          <table className="leads-table">
-            <thead>
-              <tr>
-                {role !== 'Agent' && (
-                  <th>
-                    <input type="checkbox" />
-                  </th>
-                )}
-                <th>NAME</th>
-                <th>PHONE</th>
-                <th>SOURCE</th>
-                <th>STAGE</th>
-                <th>BUDGET</th>
-                <th>PURPOSE</th>
-                <th>ASSIGNED AGENT</th>
-                <th>NEXT FOLLOW-UP</th>
-                <th>LAST CONTACTED</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.slice(0, 10).map((lead) => (
-                <tr key={lead.id} onClick={() => onOpen(lead)}>
-                  {role !== 'Agent' && (
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" />
-                    </td>
-                  )}
-                  <td>
+        {shown.length === 0 ? (
+          <EmptyState
+            title={leads.length === 0 ? 'No leads yet' : 'No leads match these filters'}
+            text={
+              leads.length === 0
+                ? 'Add a lead or import a spreadsheet to get started.'
+                : 'Try another tab, stage or search.'
+            }
+          />
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="leads-table">
+                <thead>
+                  <tr>
+                    {canBulk && (
+                      <th>
+                        <input
+                          type="checkbox"
+                          aria-label="Select all leads on this page"
+                          checked={allOnPageSelected}
+                          onChange={() =>
+                            setSelectedIds((current) => {
+                              const next = new Set(current)
+                              for (const id of pageIds) {
+                                if (allOnPageSelected) next.delete(id)
+                                else next.add(id)
+                              }
+                              return next
+                            })
+                          }
+                        />
+                      </th>
+                    )}
+                    <th>NAME</th>
+                    <th>PHONE</th>
+                    <th>SOURCE</th>
+                    <th>STAGE</th>
+                    <th>BUDGET</th>
+                    <th>PURPOSE</th>
+                    <th>ASSIGNED AGENT</th>
+                    <th>NEXT FOLLOW-UP</th>
+                    <th>LAST CONTACTED</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageLeads.map((lead) => (
+                    <tr key={lead.id} onClick={() => onOpen(lead)}>
+                      {canBulk && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${lead.name}`}
+                            checked={selectedIds.has(String(lead.id))}
+                            onChange={() => toggle(String(lead.id))}
+                          />
+                        </td>
+                      )}
+                      <td>
+                        <div className="name-cell">
+                          <span className="flag">{lead.flag}</span>
+                          <div>
+                            <strong>{lead.name}</strong>
+                            <small>{lead.nationality}</small>
+                          </div>
+                        </div>
+                      </td>
+                      <td>{lead.phone}</td>
+                      <td>
+                        <span className="source-tag">{lead.source}</span>
+                      </td>
+                      <td>
+                        <Badge stage={lead.stage} />
+                      </td>
+                      <td>
+                        <BudgetValue lead={lead} compact />
+                      </td>
+                      <td>
+                        <span className="purpose-tag">{lead.purpose}</span>
+                      </td>
+                      <td>
+                        <div className="agent-cell">
+                          {lead.agentId && <Avatar name={lead.agent} size="sm" />}
+                          <span>{lead.agent}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={lead.overdue ? 'due overdue' : 'due'}>
+                          {lead.overdue && <i />}
+                          {formatDateTime(lead.nextFollowUpISO)}
+                        </span>
+                      </td>
+                      <td className="muted">{formatRelative(lead.lastContactedISO)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mobile-lead-list">
+              {pageLeads.map((lead) => (
+                <button className="mobile-lead-card" key={lead.id} onClick={() => onOpen(lead)}>
+                  <div className="mobile-card-head">
                     <div className="name-cell">
                       <span className="flag">{lead.flag}</span>
                       <div>
                         <strong>{lead.name}</strong>
-                        <small>{lead.nationality}</small>
+                        <small>{lead.phone}</small>
                       </div>
                     </div>
-                  </td>
-                  <td>{lead.phone}</td>
-                  <td>
-                    <span className="source-tag">{lead.source}</span>
-                  </td>
-                  <td>
                     <Badge stage={lead.stage} />
-                  </td>
-                  <td>
-                    <BudgetValue lead={lead} compact />
-                  </td>
-                  <td>
-                    <span className="purpose-tag">{lead.purpose}</span>
-                  </td>
-                  <td>
-                    <div className="agent-cell">
-                      {lead.agent !== 'Unassigned' && <Avatar name={lead.agent} size="sm" />}
-                      <span>{lead.agent}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <span className={lead.overdue ? 'due overdue' : 'due'}>
-                      {lead.overdue && <i />}
-                      {lead.nextFollowUp}
-                    </span>
-                  </td>
-                  <td className="muted">{lead.lastContacted}</td>
-                  <td>
-                    <Icon name="more" />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="mobile-lead-list">
-          {shown.slice(0, 10).map((lead) => (
-            <button className="mobile-lead-card" key={lead.id} onClick={() => onOpen(lead)}>
-              <div className="mobile-card-head">
-                <div className="name-cell">
-                  <span className="flag">{lead.flag}</span>
-                  <div>
-                    <strong>{lead.name}</strong>
-                    <small>{lead.phone}</small>
                   </div>
-                </div>
-                <Badge stage={lead.stage} />
+                  <div className="mobile-card-data">
+                    <span>
+                      Budget
+                      <BudgetValue lead={lead} compact />
+                    </span>
+                    <span>
+                      Agent<strong>{lead.agent}</strong>
+                    </span>
+                  </div>
+                  <div className={lead.overdue ? 'mobile-due overdue' : 'mobile-due'}>
+                    <Icon name="calendar" size={14} /> {formatDateTime(lead.nextFollowUpISO)}
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="pagination">
+              <span>
+                Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, shown.length)} of{' '}
+                {shown.length} leads
+              </span>
+              <div>
+                <button disabled={current === 1} onClick={() => setPage(current - 1)}>
+                  Previous
+                </button>
+                <button className="active" aria-current="page">
+                  {current} / {pages}
+                </button>
+                <button disabled={current === pages} onClick={() => setPage(current + 1)}>
+                  Next
+                </button>
               </div>
-              <div className="mobile-card-data">
-                <span>
-                  Budget
-                  <BudgetValue lead={lead} compact />
-                </span>
-                <span>
-                  Agent<strong>{lead.agent}</strong>
-                </span>
-              </div>
-              <div className={lead.overdue ? 'mobile-due overdue' : 'mobile-due'}>
-                <Icon name="calendar" size={14} /> {lead.nextFollowUp}
-              </div>
-            </button>
-          ))}
-        </div>
-        <div className="pagination">
-          <span>
-            Showing 1–{Math.min(10, shown.length)} of {shown.length} leads
-          </span>
+            </div>
+          </>
+        )}
+      </section>
+      {importOpen && (
+        <ImportLeadsDialog
+          onClose={() => setImportOpen(false)}
+          onImported={(message, close) => {
+            if (close) setImportOpen(false)
+            onImported(message)
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+/** Upload a CSV, preview what will happen, then import. */
+function ImportLeadsDialog({
+  onClose,
+  onImported,
+}: {
+  onClose: () => void
+  /** Reports the result; `close` is false when there are skipped rows to review. */
+  onImported: (message: string, close: boolean) => void
+}) {
+  const [rows, setRows] = useState<ReturnType<typeof parseLeadsCsv>['rows']>([])
+  const [fileName, setFileName] = useState('')
+  const [error, setError] = useState('')
+  const [report, setReport] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const readFile = async (file?: File) => {
+    setError('')
+    setReport([])
+    setRows([])
+    if (!file) return
+    if (file.size > 2 * 1024 * 1024) return setError('The file is larger than 2 MB. Split it into smaller files.')
+    const parsed = parseLeadsCsv(await file.text())
+    setFileName(file.name)
+    if (parsed.missingColumns.length) {
+      return setError(
+        `The file needs these columns: ${parsed.missingColumns.join(', ')}. Download the template to see the format.`,
+      )
+    }
+    if (parsed.rows.length === 0) return setError('The file has no lead rows.')
+    setRows(parsed.rows)
+  }
+  const templateHref = `data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`
+  return (
+    <>
+      <button className="modal-scrim" onClick={onClose} aria-label="Close import" />
+      <section className="desktop-modal" role="dialog" aria-modal="true" aria-label="Import leads">
+        <div className="desktop-modal-head">
           <div>
-            <button disabled>Previous</button>
-            <button className="active">1</button>
-            <button>2</button>
-            <button>3</button>
-            <button>Next</button>
+            <span>IMPORT</span>
+            <h2>Import leads from a spreadsheet</h2>
           </div>
+          <button onClick={onClose} aria-label="Close">
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="desktop-modal-body">
+          <p className="text-xs text-[var(--muted)]">
+            Save your sheet as CSV. Required columns: <b>Name</b> and <b>Phone</b>. Optional: Email,
+            Source, Budget, Currency, Nationality, Area. Leads whose phone already exists are skipped.{' '}
+            <a className="link-btn" href={templateHref} download="svish-leads-template.csv">
+              Download template
+            </a>
+          </p>
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            aria-label="Choose CSV file"
+            onChange={(event) => void readFile(event.target.files?.[0])}
+          />
+          {rows.length > 0 && (
+            <p className="text-xs">
+              <b>{rows.length}</b> rows found in {fileName}.
+            </p>
+          )}
+          {error && <p className="login-error">{error}</p>}
+          {report.length > 0 && (
+            <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-xs text-[var(--muted)]">
+              {report.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="desktop-modal-footer">
+          <button className="outline-btn" onClick={onClose}>
+            {report.length ? 'Close' : 'Cancel'}
+          </button>
+          <button
+            className="primary-btn"
+            disabled={rows.length === 0 || busy}
+            onClick={async () => {
+              setBusy(true)
+              const result = await importLeadsAction(rows)
+              setBusy(false)
+              if (!result.ok) return setError(result.error)
+              const { created, duplicates, errors } = result.data
+              const summary = `${created} lead${created === 1 ? '' : 's'} imported${
+                duplicates.length ? ` · ${duplicates.length} duplicates skipped` : ''
+              }${errors.length ? ` · ${errors.length} rows with errors` : ''}`
+              if (duplicates.length || errors.length) {
+                setRows([])
+                setReport([
+                  summary,
+                  ...duplicates.map((item) => `Already exists: ${item}`),
+                  ...errors.map((item) => `Row ${item.row}: ${item.message}`),
+                ])
+                if (created > 0) onImported(summary, false)
+                return
+              }
+              onImported(summary, true)
+            }}
+          >
+            {busy ? 'Importing…' : `Import ${rows.length || ''} leads`}
+          </button>
         </div>
       </section>
     </>
   )
 }
 
+const BEDROOM_OPTIONS = ['Studio', '1 BR', '2 BR', '3 BR', '4 BR', '5+ BR', 'Villa / townhouse', 'Office / retail']
+
 function LeadDrawer({
   lead,
   role,
-  currentUserName,
+  currentUser,
   agents,
   onClose,
   onSave,
 }: {
   lead?: Lead
   role: Role
-  currentUserName: string
-  agents: typeof team
+  currentUser: { id: string | number; name: string }
+  agents: TeamMember[]
   onClose: () => void
-  onSave: (lead: Lead) => void
+  /** Resolves to an error message, or null when saved. */
+  onSave: (lead: Lead) => Promise<string | null>
 }) {
   const [name, setName] = useState(lead?.name ?? '')
   const {
@@ -1148,84 +1459,103 @@ function LeadDrawer({
     chooseResidence,
   } = useCountryPair({ phone: lead?.phone, residence: lead?.residence })
   const [phone, setPhone] = useState(localNumber)
+  const [whatsappSame, setWhatsappSame] = useState(!lead?.whatsapp)
+  const [whatsapp, setWhatsapp] = useState(lead?.whatsapp ?? '')
   const [email, setEmail] = useState(lead?.email ?? '')
-  const [nationality, setNationality] = useState(lead?.nationality ?? 'Indian')
+  const [nationalityIso, setNationalityIso] = useState(
+    countryForNationality(lead?.nationality)?.iso ?? '',
+  )
   const [language, setLanguage] = useState(lead?.language ?? 'English')
   const [purpose, setPurpose] = useState<Lead['purpose']>(lead?.purpose ?? 'Investment')
   const [financing, setFinancing] = useState(lead?.financing ?? 'Unknown')
   const [goldenVisa, setGoldenVisa] = useState(lead?.goldenVisa ?? false)
-  const [budget, setBudget] = useState(String(lead?.budget ?? ''))
+  const [budgetMin, setBudgetMin] = useState(lead?.budgetMin ? String(lead.budgetMin) : '')
+  const [budget, setBudget] = useState(lead?.budget ? String(lead.budget) : '')
   const [currency, setCurrency] = useState<Lead['currency']>(lead?.currency ?? 'AED')
-  const [bedrooms, setBedrooms] = useState(lead?.bedrooms ?? '1 BR')
-  const [selectedAreas, setSelectedAreas] = useState<string[]>(lead ? [lead.area] : [])
+  const [bedrooms, setBedrooms] = useState(lead?.bedrooms && lead.bedrooms !== 'Not specified' ? lead.bedrooms : '1 BR')
+  const [selectedAreas, setSelectedAreas] = useState<string[]>(
+    lead && lead.area !== 'Not specified' ? lead.area.split(',').map((a) => a.trim()).filter(Boolean) : [],
+  )
   const [source, setSource] = useState(lead?.source ?? 'Bayut')
   const [sourceDetail, setSourceDetail] = useState(lead?.sourceDetail ?? '')
-  const [agent, setAgent] = useState(
-    role === 'Agent' ? currentUserName : (lead?.agent ?? 'Unassigned'),
+  const [agentId, setAgentId] = useState<string | number | null>(
+    role === 'Agent' ? currentUser.id : (lead?.agentId ?? null),
   )
-  const save = () => {
-    if (!name.trim() || !phone.trim() || !budget) return
-    const seed = lead ?? initialLeads[0]
-    const flag =
-      nationality === 'Indian'
-        ? '🇮🇳'
-        : nationality === 'Sri Lankan'
-          ? '🇱🇰'
-          : nationality === 'British'
-            ? '🇬🇧'
-            : nationality === 'Russian'
-              ? '🇷🇺'
-              : '🇦🇪'
-    onSave({
-      ...seed,
-      // A new lead starts fresh rather than inheriting the template lead's status.
-      ...(lead
-        ? {}
-        : {
-            stage: 'New' as Stage,
-            nextFollowUp: 'Not scheduled',
-            nextFollowUpISO: null,
-            lastContacted: 'Just now',
-            overdue: false,
-          }),
-      id: lead?.id ?? Date.now(),
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const languageOptions = languages.includes(language) ? languages : [language, ...languages]
+  const areaOptions = [...new Set([...areas, ...selectedAreas])]
+
+  const save = async () => {
+    const min = budgetMin ? Number(budgetMin) : null
+    const max = budget ? Number(budget) : 0
+    if (!name.trim()) return setError('Enter the client’s name.')
+    if (phone.replace(/\D/g, '').length < 5) return setError('Enter a valid phone number.')
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError('Enter a valid email address.')
+    if (!whatsappSame && whatsapp.replace(/\D/g, '').length < 5) {
+      return setError('Enter the WhatsApp number, or tick “Same as phone number”.')
+    }
+    if ((min !== null && !(min >= 0)) || !(max >= 0)) return setError('Budgets must be positive numbers.')
+    if (min && max && min > max) return setError('The minimum budget is higher than the maximum.')
+    const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
+    const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+    const base: Lead =
+      lead ??
+      ({
+        id: `new-${crypto.randomUUID()}`,
+        stage: 'New',
+        nextFollowUp: 'Not scheduled',
+        nextFollowUpISO: null,
+        lastContacted: 'No activity yet',
+        overdue: false,
+      } as Lead)
+    setSaving(true)
+    setError('')
+    const result = await onSave({
+      ...base,
       name: name.trim(),
-      phone: `${countryCode} ${phone.trim()}`,
-      email,
+      phone: `${countryCode} ${phone.trim()}`.trim(),
+      whatsapp: whatsappSame ? '' : whatsapp.trim(),
+      email: email.trim(),
       nationality,
-      flag,
+      flag: nationalityFlag(nationality),
       residence,
       language,
       purpose,
       financing,
       goldenVisa,
-      budget: Number(budget),
+      budget: max,
+      budgetMin: min,
       currency,
       bedrooms,
-      area: selectedAreas[0] ?? lead?.area ?? 'Dubai Marina',
+      area: selectedAreas.join(', '),
       source,
       sourceDetail,
-      agent,
+      agent: agent?.name ?? (role === 'Agent' ? currentUser.name : 'Unassigned'),
+      agentId: agent?.id ?? (role === 'Agent' ? currentUser.id : null),
     })
+    setSaving(false)
+    if (result) setError(result)
   }
   return (
     <>
-      <button className="drawer-scrim" onClick={onClose} />
-      <aside className="drawer">
+      <button className="drawer-scrim" onClick={onClose} aria-label="Close" />
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={lead ? 'Edit lead' : 'Add lead'}>
         <div className="drawer-head">
           <div>
             <span>{lead ? 'EDIT CONTACT' : 'NEW CONTACT'}</span>
             <h2>{lead ? lead.name : 'Add a new lead'}</h2>
           </div>
-          <button onClick={onClose}>
+          <button onClick={onClose} aria-label="Close">
             <Icon name="x" />
           </button>
         </div>
         <div className="drawer-body">
           <FormSection title="Contact" note="How can we reach them?">
             <div className="field full">
-              <label>Full name</label>
+              <label htmlFor="lead-name">Full name</label>
               <input
+                id="lead-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Priya Sharma"
@@ -1243,21 +1573,38 @@ function LeadDrawer({
                 />
                 <input
                   placeholder="Phone number"
+                  type="tel"
+                  inputMode="tel"
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                 />
               </div>
             </div>
             <div className="field full">
-              <label>WhatsApp number</label>
-              <input placeholder={`${countryCode || '+971'} 00000 00000`} />
+              <label htmlFor="lead-whatsapp">WhatsApp number</label>
+              {!whatsappSame && (
+                <input
+                  id="lead-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  value={whatsapp}
+                  onChange={(event) => setWhatsapp(event.target.value)}
+                  placeholder={`${countryCode || '+971'} 50 000 0000`}
+                />
+              )}
               <label className="check-label">
-                <input type="checkbox" defaultChecked /> Same as phone number
+                <input
+                  type="checkbox"
+                  checked={whatsappSame}
+                  onChange={(event) => setWhatsappSame(event.target.checked)}
+                />{' '}
+                Same as phone number
               </label>
             </div>
             <div className="field full">
-              <label>Email address</label>
+              <label htmlFor="lead-email">Email address</label>
               <input
+                id="lead-email"
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
@@ -1268,13 +1615,13 @@ function LeadDrawer({
           <FormSection title="Profile" note="Client background and preferences.">
             <div className="field">
               <label>Nationality</label>
-              <select value={nationality} onChange={(event) => setNationality(event.target.value)}>
-                <option>Indian</option>
-                <option>Sri Lankan</option>
-                <option>British</option>
-                <option>Russian</option>
-                <option>Emirati</option>
-              </select>
+              <CountryPicker
+                label="Nationality"
+                display="name"
+                value={nationalityIso}
+                fallbackLabel={lead?.nationality && !nationalityIso ? lead.nationality : 'Select'}
+                onChange={setNationalityIso}
+              />
             </div>
             <div className="field">
               <label>Country of residence</label>
@@ -1287,21 +1634,11 @@ function LeadDrawer({
               />
             </div>
             <div className="field">
-              <label>Preferred language</label>
-              <select value={language} onChange={(event) => setLanguage(event.target.value)}>
-                <option>English</option>
-                <option>Hindi</option>
-                <option>Sinhala</option>
-                <option>Tamil</option>
-                <option>Russian</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Timezone</label>
-              <select>
-                <option>GST (Dubai)</option>
-                <option>IST (India)</option>
-                <option>SLST (Sri Lanka)</option>
+              <label htmlFor="lead-language">Preferred language</label>
+              <select id="lead-language" value={language} onChange={(event) => setLanguage(event.target.value)}>
+                {languageOptions.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
               </select>
             </div>
           </FormSection>
@@ -1311,6 +1648,7 @@ function LeadDrawer({
               <div className="segmented">
                 {(['Investment', 'End-use', 'Both'] as Lead['purpose'][]).map((option) => (
                   <button
+                    type="button"
                     className={purpose === option ? 'active' : ''}
                     onClick={() => setPurpose(option)}
                     key={option}
@@ -1321,8 +1659,8 @@ function LeadDrawer({
               </div>
             </div>
             <div className="field">
-              <label>Financing</label>
-              <select value={financing} onChange={(event) => setFinancing(event.target.value)}>
+              <label htmlFor="lead-financing">Financing</label>
+              <select id="lead-financing" value={financing} onChange={(event) => setFinancing(event.target.value)}>
                 <option>Cash</option>
                 <option>Mortgage</option>
                 <option>Unknown</option>
@@ -1331,6 +1669,10 @@ function LeadDrawer({
             <div className="field toggle-field">
               <label>Golden Visa interest</label>
               <button
+                type="button"
+                role="switch"
+                aria-checked={goldenVisa}
+                aria-label="Golden Visa interest"
                 className={`toggle ${goldenVisa ? 'active' : ''}`}
                 onClick={() => setGoldenVisa(!goldenVisa)}
               >
@@ -1338,52 +1680,62 @@ function LeadDrawer({
               </button>
             </div>
             <div className="field">
-              <label>Budget min</label>
-              <input placeholder="1,000,000" />
-            </div>
-            <div className="field">
-              <label>Budget max</label>
+              <label htmlFor="lead-budget-min">Budget min</label>
               <input
+                id="lead-budget-min"
                 type="number"
-                value={budget}
-                onChange={(event) => setBudget(event.target.value)}
+                min={0}
+                inputMode="numeric"
+                value={budgetMin}
+                onChange={(event) => setBudgetMin(event.target.value)}
+                placeholder="Optional"
               />
             </div>
             <div className="field">
-              <label>Currency</label>
+              <label htmlFor="lead-budget">Budget max</label>
+              <input
+                id="lead-budget"
+                type="number"
+                min={0}
+                inputMode="numeric"
+                value={budget}
+                onChange={(event) => setBudget(event.target.value)}
+                placeholder="e.g. 2500000"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="lead-currency">Currency</label>
               <select
+                id="lead-currency"
                 value={currency}
                 onChange={(event) => setCurrency(event.target.value as Lead['currency'])}
               >
-                <option>AED</option>
-                <option>USD</option>
-                <option>INR</option>
-                <option>LKR</option>
-                <option>GBP</option>
-                <option>EUR</option>
+                {['AED', 'USD', 'GBP', 'EUR', 'INR', 'LKR'].map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
               </select>
             </div>
             <div className="field">
-              <label>Bedrooms</label>
-              <select value={bedrooms} onChange={(event) => setBedrooms(event.target.value)}>
-                <option>Studio</option>
-                <option>1 BR</option>
-                <option>2 BR</option>
-                <option>3 BR</option>
-                <option>4 BR</option>
+              <label htmlFor="lead-bedrooms">Bedrooms</label>
+              <select id="lead-bedrooms" value={bedrooms} onChange={(event) => setBedrooms(event.target.value)}>
+                {(BEDROOM_OPTIONS.includes(bedrooms) ? BEDROOM_OPTIONS : [bedrooms, ...BEDROOM_OPTIONS]).map(
+                  (item) => (
+                    <option key={item}>{item}</option>
+                  ),
+                )}
               </select>
             </div>
             <div className="field full">
               <label>Preferred areas</label>
               <div className="tag-picker">
-                {areas.map((a) => (
+                {areaOptions.map((a) => (
                   <button
+                    type="button"
+                    aria-pressed={selectedAreas.includes(a)}
                     className={selectedAreas.includes(a) ? 'selected' : ''}
                     onClick={() =>
                       setSelectedAreas((current) =>
-                        current.includes(a)
-                          ? current.filter((item) => item !== a)
-                          : [...current, a],
+                        current.includes(a) ? current.filter((item) => item !== a) : [...current, a],
                       )
                     }
                     key={a}
@@ -1397,16 +1749,17 @@ function LeadDrawer({
           </FormSection>
           <FormSection title="Source & assignment" note="Where did this lead come from?">
             <div className="field">
-              <label>Lead source</label>
-              <select value={source} onChange={(event) => setSource(event.target.value)}>
+              <label htmlFor="lead-source">Lead source</label>
+              <select id="lead-source" value={source} onChange={(event) => setSource(event.target.value)}>
                 {sources.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label>Campaign or listing reference</label>
+              <label htmlFor="lead-source-detail">Campaign or listing reference</label>
               <input
+                id="lead-source-detail"
                 value={sourceDetail}
                 onChange={(event) => setSourceDetail(event.target.value)}
                 placeholder="Optional"
@@ -1415,22 +1768,22 @@ function LeadDrawer({
             {role !== 'Agent' && (
               <div className="field full">
                 <label>Assigned agent</label>
-                <AgentPicker
-                  id={`drawer-agent-${lead?.id ?? 'new'}`}
-                  value={agent}
-                  agents={agents}
-                  onChange={setAgent}
-                />
+                <AgentPicker value={agentId} agents={agents} onChange={(member) => setAgentId(member?.id ?? null)} />
               </div>
             )}
           </FormSection>
         </div>
         <div className="drawer-footer">
+          {error && (
+            <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+              {error}
+            </p>
+          )}
           <button className="outline-btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="primary-btn" onClick={save}>
-            {lead ? 'Save changes' : 'Add lead'}
+          <button className="primary-btn" onClick={() => void save()} disabled={saving}>
+            {saving ? 'Saving…' : lead ? 'Save changes' : 'Add lead'}
           </button>
         </div>
       </aside>
@@ -1458,87 +1811,140 @@ function FormSection({
   )
 }
 
+const ACTIVITY_ICONS: Record<ActivityKind, string> = {
+  note: 'edit',
+  call: 'phone',
+  whatsapp: 'message',
+  email: 'message',
+  meeting: 'calendar',
+  viewing: 'calendar',
+}
+
+/** "now" in Dubai as a datetime-local value ("2026-12-08T14:30"). */
+const nowLocalInput = () => {
+  const { date, time } = dueFromISO(new Date().toISOString())
+  return `${date}T${time}`
+}
+
 function LeadDetail({
   lead,
   role,
   agents,
-  onBack,
-  onStage,
-  onAssignment,
-  onEdit,
-  properties,
-  onSaveProperty,
   tasks,
   setTasks,
+  currentUserId,
+  onBack,
+  onEdit,
+  onSaveLead,
+  onLocalUpdate,
+  onArchived,
+  notify,
 }: {
   lead: Lead
   role: Role
-  agents: typeof team
-  onBack: () => void
-  onStage: (s: Stage) => void
-  onAssignment: (agent: string) => void
-  onEdit: () => void
-  properties: InterestedProperty[]
-  /** Adds the property, or replaces the existing one with the same id. */
-  onSaveProperty: (property: InterestedProperty) => void
+  agents: TeamMember[]
   tasks: TaskItem[]
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
+  currentUserId: string | number
+  onBack: () => void
+  onEdit: () => void
+  /** Saves the lead; resolves true when saved. */
+  onSaveLead: (next: Lead, message: string) => Promise<boolean>
+  /** Updates the lead on screen after the server already changed it. */
+  onLocalUpdate: (next: Lead) => void
+  onArchived: (lead: Lead) => void
+  notify: (message: string) => void
 }) {
+  const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Timeline')
-  const [activityType, setActivityType] = useState('Note')
+  // Timeline form
+  const [activityType, setActivityType] = useState<ActivityKind>('call')
+  const [activityWhen, setActivityWhen] = useState(nowLocalInput)
   const [activity, setActivity] = useState('')
+  const [activityFollowUp, setActivityFollowUp] = useState<DueValue>({ date: '', time: '' })
+  const [activityError, setActivityError] = useState('')
+  const [savingActivity, setSavingActivity] = useState(false)
+  // Notes, documents
   const [privateNote, setPrivateNote] = useState('')
-  const [noteSaved, setNoteSaved] = useState(false)
   const [noteStatus, setNoteStatus] = useState('')
   const [documentType, setDocumentType] = useState('passport')
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentStatus, setDocumentStatus] = useState('')
-  const [activities, setActivities] = useState([
-    {
-      type: 'phone',
-      title: 'Call completed',
-      copy: 'Discussed 2BR options in Dubai Marina. Client prefers a high floor with a sea view.',
-      when: 'Today, 10:42 AM',
-      by: 'Kavindi Perera',
-    },
-    {
-      type: 'message',
-      title: 'WhatsApp message sent',
-      copy: 'Shared Marina Gate II brochure and payment plan.',
-      when: 'Yesterday, 4:18 PM',
-      by: 'Kavindi Perera',
-    },
-    {
-      type: 'pipeline',
-      title: 'Stage changed',
-      copy: 'Contacted → Qualified',
-      when: 'May 18, 2:10 PM',
-      by: 'Kavindi Perera',
-    },
-    {
-      type: 'users',
-      title: 'Lead assigned',
-      copy: 'Assigned to Kavindi Perera',
-      when: 'May 17, 9:30 AM',
-      by: 'Suhail Sadikeen',
-    },
-  ])
+  const fileInput = useRef<HTMLInputElement>(null)
+  // Properties
   const [propertyOpen, setPropertyOpen] = useState(false)
-  // null while adding a new property; the property's id while editing one.
-  const [editingPropertyId, setEditingPropertyId] = useState<number | null>(null)
+  const [editingProperty, setEditingProperty] = useState<LeadProperty | null>(null)
   const [propertyName, setPropertyName] = useState('')
   const [propertyDetail, setPropertyDetail] = useState('')
   const [propertyPrice, setPropertyPrice] = useState('')
-  const openPropertyEditor = (property: InterestedProperty | null) => {
-    setEditingPropertyId(property?.id ?? null)
-    setPropertyName(property?.name ?? '')
-    setPropertyDetail(property?.detail ?? '')
-    setPropertyPrice(property?.price ?? '')
-    setPropertyOpen(true)
-  }
+  const [propertyError, setPropertyError] = useState('')
+  // Tasks
   const [taskTitle, setTaskTitle] = useState('')
   const [taskDue, setTaskDue] = useState<DueValue>({ date: '', time: '' })
   const [taskError, setTaskError] = useState('')
+  // Outcome
+  const [lostOpen, setLostOpen] = useState(false)
+  const [lostReason, setLostReason] = useState('')
+  const [followUp, setFollowUp] = useState<DueValue>(dueFromISO(lead.nextFollowUpISO))
+  useEffect(() => setFollowUp(dueFromISO(lead.nextFollowUpISO)), [lead.nextFollowUpISO])
+
+  const leadTasks = tasks.filter((task) => sameId(task.leadId, lead.id))
+  const canManage = role !== 'Agent'
+  const openPropertyEditor = (property: LeadProperty | null) => {
+    setEditingProperty(property)
+    setPropertyName(property?.name ?? '')
+    setPropertyDetail(property?.detail ?? '')
+    setPropertyPrice(property?.price ?? '')
+    setPropertyError('')
+    setPropertyOpen(true)
+  }
+
+  const saveFollowUp = async (value: DueValue) => {
+    setFollowUp(value)
+    if (!value.date) return
+    const iso = dueToISO(value)
+    await onSaveLead(
+      { ...lead, nextFollowUpISO: iso, nextFollowUp: formatDateTime(iso), overdue: false },
+      `Next follow-up set for ${formatDueLabel(value)}`,
+    )
+  }
+
+  const addActivity = async () => {
+    if (!activity.trim()) return setActivityError('Add notes about what happened.')
+    const [day, time] = activityWhen.split('T')
+    const occurredAt = day && time ? dueToISO({ date: day, time }) : new Date().toISOString()
+    const nextISO = activityFollowUp.date ? dueToISO(activityFollowUp) : null
+    setSavingActivity(true)
+    const result = await saveActivityAction(lead.id, activityType, activity, nextISO, occurredAt)
+    setSavingActivity(false)
+    if (!result.ok) return setActivityError(result.error)
+    setActivityError('')
+    setActivity('')
+    setActivityFollowUp({ date: '', time: '' })
+    setActivityWhen(nowLocalInput())
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            activities: [result.data, ...current.activities].sort((a, b) =>
+              b.occurredAt.localeCompare(a.occurredAt),
+            ),
+          }
+        : current,
+    )
+    const last =
+      !lead.lastContactedISO || result.data.occurredAt > lead.lastContactedISO
+        ? result.data.occurredAt
+        : lead.lastContactedISO
+    onLocalUpdate({
+      ...lead,
+      lastContactedISO: last,
+      lastContacted: formatRelative(last),
+      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+    })
+    notify(`${ACTIVITY_LABELS[activityType]} logged`)
+  }
+
   return (
     <>
       <button className="back-btn" onClick={onBack}>
@@ -1552,11 +1958,19 @@ function LeadDetail({
               <h1>
                 {lead.flag} {lead.name}
               </h1>
-              <span>ID · SV-{String(lead.id).padStart(4, '0')}</span>
+              <span>Ref · {String(lead.id).replace(/-/g, '').slice(0, 8).toUpperCase()}</span>
             </div>
             <div className="detail-meta">
-              <select value={lead.stage} onChange={(e) => onStage(e.target.value as Stage)}>
-                {Object.keys(stageColors).map((s) => (
+              <select
+                aria-label="Stage"
+                value={lead.stage}
+                onChange={(e) => {
+                  const stage = e.target.value as Stage
+                  if (stage === 'Lost') return setLostOpen(true)
+                  void onSaveLead({ ...lead, stage, lostReason: null }, `Moved ${lead.name} to ${stage}`)
+                }}
+              >
+                {ALL_STAGES.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
               </select>
@@ -1568,59 +1982,55 @@ function LeadDetail({
                 <label className="detail-assignment">
                   <span>Agent access</span>
                   <AgentPicker
-                    id={`detail-agent-${lead.id}`}
-                    value={lead.agent}
+                    value={lead.agentId}
                     agents={agents}
-                    onChange={onAssignment}
+                    onChange={(member) =>
+                      void onSaveLead(
+                        withAgent(lead, member),
+                        member ? `${lead.name} assigned to ${member.name}` : `Agent access removed for ${lead.name}`,
+                      )
+                    }
                   />
                 </label>
               )}
               <span>{lead.source}</span>
+              {lead.stage === 'Lost' && lead.lostReason && <span>Lost · {lead.lostReason}</span>}
             </div>
           </div>
         </div>
         <div className="detail-actions">
-          <a className="call-btn" href={`tel:${lead.phone}`}>
+          <a className="call-btn" href={`tel:${lead.phone.replace(/\s/g, '')}`}>
             <Icon name="phone" /> Call
           </a>
-          <a
-            className="wa-btn"
-            href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
-            target="_blank"
-          >
+          <a className="wa-btn" href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer">
             <Icon name="message" /> WhatsApp
           </a>
-          <label>
-            <Icon name="calendar" />
-            <span>
-              Next follow-up<small>{lead.nextFollowUp}</small>
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
+              NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red)]">· OVERDUE</b>}
             </span>
-            <input type="date" />
-          </label>
+            <DueDateTimePicker value={followUp} onChange={(value) => void saveFollowUp(value)} compact />
+          </div>
         </div>
       </div>
       <div className="detail-grid">
         <div className="detail-left">
           <InfoCard title="Contact information" onEdit={onEdit}>
             <Info label="Phone" value={lead.phone} />
-            <Info label="Email" value={lead.email} />
-            <Info label="WhatsApp" value={lead.phone} />
+            <Info label="Email" value={lead.email || 'Not added'} />
+            <Info label="WhatsApp" value={lead.whatsapp || lead.phone} />
           </InfoCard>
           <InfoCard title="Profile" onEdit={onEdit}>
             <Info label="Nationality" value={`${lead.flag} ${lead.nationality}`} />
             <Info label="Country of residence" value={lead.residence} />
             <Info label="Preferred language" value={lead.language} />
-            <Info label="Timezone" value="GST · Dubai" />
+            <Info label="Last contacted" value={formatRelative(lead.lastContactedISO)} />
           </InfoCard>
           <InfoCard title="Requirements" onEdit={onEdit}>
             <Info label="Purpose" value={lead.purpose} />
             <Info
               label="Budget"
-              value={`${money(lead.budget, lead.currency)}${
-                lead.currency === 'AED'
-                  ? ''
-                  : ` (≈ ${money(toAED(lead.budget, lead.currency), 'AED')})`
-              }`}
+              value={lead.budget ? formatBudget(lead.budget, lead.currency, lead.budgetMin) : 'Not added'}
             />
             <Info label="Financing" value={lead.financing} />
             <Info label="Bedrooms" value={lead.bedrooms} />
@@ -1628,13 +2038,17 @@ function LeadDetail({
             <Info label="Golden Visa" value={lead.goldenVisa ? 'Interested' : 'Not specified'} />
           </InfoCard>
           <InfoCard title="Interested properties">
-            {properties.map((property) => (
+            {loading && !detail && <p className="col-span-full text-xs text-[var(--muted)]">Loading…</p>}
+            {detail?.properties.length === 0 && (
+              <p className="col-span-full text-xs text-[var(--muted)]">No properties added yet.</p>
+            )}
+            {detail?.properties.map((property) => (
               <div className="property-card" key={property.id}>
                 <div className="property-image">SR</div>
                 <div className="property-info">
                   <strong>{property.name}</strong>
-                  <span>{property.detail}</span>
-                  <b>{property.price}</b>
+                  <span>{property.detail || 'No details added'}</span>
+                  <b>{property.price || 'Price on request'}</b>
                 </div>
                 <button
                   className="icon-btn property-edit"
@@ -1646,90 +2060,117 @@ function LeadDetail({
                 </button>
               </div>
             ))}
-            <button className="text-btn" onClick={() => openPropertyEditor(null)}>
+            <button className="text-btn" onClick={() => openPropertyEditor(null)} disabled={!detail}>
               <Icon name="plus" size={14} /> Add property or project
             </button>
           </InfoCard>
           <div className="danger-zone">
-            <button>Archive lead</button>
-            <button>Mark as lost</button>
+            {canManage && (
+              <button
+                onClick={async () => {
+                  if (!window.confirm(`Archive ${lead.name}? The lead will be hidden from all lists.`)) return
+                  const result = await archiveLeadAction(lead.id)
+                  if (!result.ok) return notify(result.error)
+                  onArchived(lead)
+                }}
+              >
+                Archive lead
+              </button>
+            )}
+            {lead.stage === 'Lost' ? (
+              <button
+                onClick={() =>
+                  void onSaveLead({ ...lead, stage: 'Contacted', lostReason: null }, `${lead.name} reopened`)
+                }
+              >
+                Reopen lead
+              </button>
+            ) : (
+              <button onClick={() => setLostOpen(true)}>Mark as lost</button>
+            )}
           </div>
         </div>
         <section className="panel activity-panel">
-          <div className="activity-tabs">
+          <div className="activity-tabs" role="tablist">
             {['Timeline', 'Tasks', 'Notes', 'Documents'].map((t) => (
-              <button className={tab === t ? 'active' : ''} onClick={() => setTab(t)} key={t}>
+              <button
+                role="tab"
+                aria-selected={tab === t}
+                className={tab === t ? 'active' : ''}
+                onClick={() => setTab(t)}
+                key={t}
+              >
                 {t}
-                {t === 'Tasks' && (
-                  <span>{tasks.filter((task) => task.lead === lead.name && !task.done).length}</span>
-                )}
+                {t === 'Tasks' && <span>{leadTasks.filter((task) => !task.done).length}</span>}
               </button>
             ))}
           </div>
+          {detailError && (
+            <p role="alert" className="m-3 text-xs text-[var(--red)]">
+              {detailError}{' '}
+              <button className="link-btn" onClick={() => void reload()}>
+                Try again
+              </button>
+            </p>
+          )}
           {tab === 'Timeline' && (
             <>
               <div className="add-activity">
                 <div>
                   <select
+                    aria-label="Activity type"
                     value={activityType}
-                    onChange={(event) => setActivityType(event.target.value)}
+                    onChange={(event) => setActivityType(event.target.value as ActivityKind)}
                   >
-                    <option>Note</option>
-                    <option>Call</option>
-                    <option>WhatsApp</option>
-                    <option>Email</option>
-                    <option>Meeting</option>
-                    <option>Viewing</option>
+                    {(Object.keys(ACTIVITY_LABELS) as ActivityKind[]).map((kind) => (
+                      <option value={kind} key={kind}>
+                        {ACTIVITY_LABELS[kind]}
+                      </option>
+                    ))}
                   </select>
-                  <input type="datetime-local" />
+                  <input
+                    type="datetime-local"
+                    aria-label="When it happened"
+                    value={activityWhen}
+                    max={nowLocalInput()}
+                    onChange={(event) => setActivityWhen(event.target.value)}
+                  />
                 </div>
                 <textarea
-                  placeholder="Add a note or log an activity..."
+                  placeholder="What happened? e.g. Discussed 2BR options in Dubai Marina…"
                   value={activity}
                   onChange={(e) => setActivity(e.target.value)}
                 />
-                <button
-                  className="primary-btn"
-                  onClick={async () => {
-                    if (!activity.trim()) return
-                    const result = await saveActivityAction(lead.id, activityType, activity)
-                    if (!result.ok) return
-                    setActivities([
-                      {
-                        type:
-                          activityType === 'Call'
-                            ? 'phone'
-                            : activityType === 'WhatsApp' || activityType === 'Email'
-                              ? 'message'
-                              : activityType === 'Meeting' || activityType === 'Viewing'
-                                ? 'calendar'
-                                : 'edit',
-                        title: `${activityType} logged`,
-                        copy: activity,
-                        when: 'Just now',
-                        by: 'You',
-                      },
-                      ...activities,
-                    ])
-                    setActivity('')
-                  }}
-                >
-                  Add activity
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-[var(--muted)]">Next follow-up (optional)</span>
+                  <DueDateTimePicker value={activityFollowUp} onChange={setActivityFollowUp} compact />
+                </div>
+                {activityError && (
+                  <p role="alert" className="text-[11px] font-medium text-[var(--red)]">
+                    {activityError}
+                  </p>
+                )}
+                <button className="primary-btn" onClick={() => void addActivity()} disabled={savingActivity}>
+                  {savingActivity ? 'Saving…' : 'Add activity'}
                 </button>
               </div>
               <div className="timeline">
-                {activities.map((a, i) => (
-                  <div className="timeline-item" key={i}>
+                {loading && !detail && <p className="text-xs text-[var(--muted)]">Loading history…</p>}
+                {detail?.activities.length === 0 && (
+                  <EmptyState title="No activity yet" text="Log calls, WhatsApp messages and viewings here." />
+                )}
+                {detail?.activities.map((a) => (
+                  <div className="timeline-item" key={a.id}>
                     <div className="timeline-icon">
-                      <Icon name={a.type} size={16} />
+                      <Icon name={ACTIVITY_ICONS[a.type]} size={16} />
                     </div>
                     <div>
                       <div className="timeline-title">
-                        <strong>{a.title}</strong>
-                        <span>{a.when}</span>
+                        <strong>{ACTIVITY_LABELS[a.type]}</strong>
+                        <span>{formatDateTime(a.occurredAt)}</span>
                       </div>
-                      <p>{a.copy}</p>
-                      <small>{a.by}</small>
+                      <p className="whitespace-pre-wrap">{a.notes}</p>
+                      <small>{a.author}</small>
                     </div>
                   </div>
                 ))}
@@ -1741,6 +2182,7 @@ function LeadDetail({
               <div className="inline-add !grid-cols-[minmax(0,1fr)_auto_auto] items-start">
                 <input
                   placeholder="Add a task..."
+                  aria-label="Task title"
                   value={taskTitle}
                   onChange={(event) => setTaskTitle(event.target.value)}
                 />
@@ -1758,9 +2200,10 @@ function LeadDetail({
                       ...items,
                       {
                         id: result.data,
-                        title: taskTitle,
+                        title: taskTitle.trim(),
                         lead: lead.name,
                         leadId: lead.id,
+                        assigneeId: currentUserId,
                         group: groupForDue(taskDue),
                         due: formatDueLabel(taskDue),
                         dueAt: due,
@@ -1779,35 +2222,29 @@ function LeadDetail({
                   {taskError}
                 </p>
               )}
-              {tasks
-                .filter((task) => task.lead === lead.name)
-                .slice(0, 6)
-                .map((t) => (
-                  <label className="detail-task" key={t.id}>
-                    <input
-                      type="checkbox"
-                      checked={t.done}
-                      onChange={() => {
-                        void setTaskStatusAction(t.id, !t.done)
-                        setTasks((items) =>
-                          items.map((item) =>
-                            item.id === t.id
-                              ? {
-                                  ...item,
-                                  done: !item.done,
-                                  group: !item.done ? 'Completed' : 'Upcoming',
-                                }
-                              : item,
-                          ),
-                        )
-                      }}
-                    />
-                    <span>
-                      <strong>{t.title}</strong>
-                      <small>{t.due}</small>
-                    </span>
-                  </label>
-                ))}
+              {leadTasks.length === 0 && <EmptyState title="No tasks for this lead yet" />}
+              {leadTasks.map((t) => (
+                <label className="detail-task" key={t.id}>
+                  <input
+                    type="checkbox"
+                    checked={t.done}
+                    onChange={async () => {
+                      const flip = (item: TaskItem) =>
+                        sameId(item.id, t.id) ? { ...item, done: !t.done } : item
+                      setTasks((items) => regroupTasks(items.map(flip)))
+                      const result = await setTaskStatusAction(t.id, !t.done)
+                      if (!result.ok) {
+                        notify(result.error)
+                        setTasks((items) => items.map((item) => (sameId(item.id, t.id) ? t : item)))
+                      }
+                    }}
+                  />
+                  <span>
+                    <strong>{t.title}</strong>
+                    <small>{formatDateTime(t.dueAt, 'No due date')}</small>
+                  </span>
+                </label>
+              ))}
             </div>
           )}
           {tab === 'Notes' && (
@@ -1816,16 +2253,13 @@ function LeadDetail({
                 <Icon name="lock" />
                 <span>
                   <strong>Private notes</strong>
-                  <small>
-                    Only you can read these notes. They are not shared with managers or agents.
-                  </small>
+                  <small>Only you can read these notes. They are not shared with managers or agents.</small>
                 </span>
               </div>
               <textarea
                 value={privateNote}
                 onChange={(event) => {
                   setPrivateNote(event.target.value)
-                  setNoteSaved(false)
                   setNoteStatus('')
                 }}
                 placeholder="Keep private context, reminders, or personal observations about this lead…"
@@ -1833,20 +2267,25 @@ function LeadDetail({
               <button
                 className="primary-btn"
                 onClick={async () => {
-                  if (!privateNote.trim()) return
+                  if (!privateNote.trim()) return setNoteStatus('Write a note first.')
                   const result = await savePrivateNoteAction(lead.id, privateNote)
-                  if (result.ok) {
-                    setNoteSaved(true)
-                    setPrivateNote('')
-                    setNoteStatus('Saved privately')
-                  } else {
-                    setNoteStatus(result.error)
-                  }
+                  if (!result.ok) return setNoteStatus(result.error)
+                  setPrivateNote('')
+                  setNoteStatus('Saved privately')
+                  setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
                 }}
               >
-                {noteSaved ? 'Private note saved' : 'Save private note'}
+                Save private note
               </button>
               {noteStatus && <small>{noteStatus}</small>}
+              <div className="mt-3 flex flex-col gap-2">
+                {detail?.notes.map((note) => (
+                  <article key={note.id} className="rounded-lg border border-[var(--line)] p-3">
+                    <p className="whitespace-pre-wrap text-xs">{note.body}</p>
+                    <small className="text-[10px] text-[var(--muted)]">{formatDateTime(note.createdAt)}</small>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
           {tab === 'Documents' && (
@@ -1856,23 +2295,26 @@ function LeadDetail({
                 <h3>Upload client document</h3>
                 <p>
                   {role === 'Agent'
-                    ? 'Upload only. After upload, this document can only be opened by managers or the admin.'
-                    : 'Upload and securely review manager-only client files.'}
+                    ? 'After upload, only managers and the admin can open this document.'
+                    : 'Upload and securely review client files.'}
                 </p>
                 <select
+                  aria-label="Document type"
                   value={documentType}
                   onChange={(event) => setDocumentType(event.target.value)}
                 >
-                  <option value="passport">Passport</option>
-                  <option value="emirates-id">Emirates ID</option>
-                  <option value="visa">Visa</option>
-                  <option value="proof-of-funds">Proof of funds</option>
-                  <option value="reservation-form">Reservation form</option>
-                  <option value="spa">SPA</option>
-                  <option value="other">Other</option>
+                  {Object.entries(DOCUMENT_TYPE_LABELS)
+                    .filter(([value]) => value !== 'project-file')
+                    .map(([value, label]) => (
+                      <option value={value} key={value}>
+                        {label}
+                      </option>
+                    ))}
                 </select>
                 <input
+                  ref={fileInput}
                   type="file"
+                  accept=".pdf,.doc,.docx,image/*"
                   aria-label="Choose secure client document"
                   onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
                 />
@@ -1886,18 +2328,48 @@ function LeadDetail({
                     formData.set('file', documentFile)
                     formData.set('leadId', String(lead.id))
                     formData.set('documentType', documentType)
+                    setDocumentStatus('Uploading…')
                     const result = await uploadProtectedDocumentAction(formData)
-                    setDocumentStatus(result.ok ? 'Uploaded securely' : result.error)
-                    if (result.ok) setDocumentFile(null)
+                    if (!result.ok) return setDocumentStatus(result.error)
+                    setDocumentStatus('Uploaded securely')
+                    setDocumentFile(null)
+                    if (fileInput.current) fileInput.current.value = ''
+                    setDetail((current) =>
+                      current ? { ...current, documents: [result.data, ...current.documents] } : current,
+                    )
                   }}
                 >
                   Upload securely
                 </button>
                 {documentStatus && <small>{documentStatus}</small>}
               </div>
+              <div className="mt-3 flex flex-col gap-2">
+                {detail?.documents.length === 0 && (
+                  <p className="text-xs text-[var(--muted)]">No documents uploaded yet.</p>
+                )}
+                {detail?.documents.map((doc) => (
+                  <div key={doc.id} className="flex items-center gap-3 rounded-lg border border-[var(--line)] p-3">
+                    <Icon name="document" size={18} />
+                    <div className="min-w-0 flex-1">
+                      <strong className="block truncate text-xs">{doc.title}</strong>
+                      <small className="text-[10px] text-[var(--muted)]">
+                        {DOCUMENT_TYPE_LABELS[doc.documentType] ?? doc.documentType} · {fileSize(doc.fileSize)} ·{' '}
+                        {doc.uploadedBy} · {formatDateTime(doc.createdAt)}
+                      </small>
+                    </div>
+                    {doc.url ? (
+                      <a className="text-btn" href={doc.url} target="_blank" rel="noopener noreferrer">
+                        Open
+                      </a>
+                    ) : (
+                      <span className="text-[10px] text-[var(--muted)]">Manager access</span>
+                    )}
+                  </div>
+                ))}
+              </div>
               <p className="privacy-note">
-                <Icon name="lock" size={15} /> Manager-only access. Agent uploads cannot be reopened
-                after submission.
+                <Icon name="lock" size={15} /> Only managers and the admin can open documents. Agents can
+                upload but not reopen files.
               </p>
             </div>
           )}
@@ -1914,9 +2386,9 @@ function LeadDetail({
             <div className="desktop-modal-head">
               <div>
                 <span>INTERESTED PROPERTY</span>
-                <h2>{editingPropertyId === null ? 'Add property or project' : 'Edit property or project'}</h2>
+                <h2>{editingProperty ? 'Edit property or project' : 'Add property or project'}</h2>
               </div>
-              <button onClick={() => setPropertyOpen(false)}>
+              <button onClick={() => setPropertyOpen(false)} aria-label="Close">
                 <Icon name="x" />
               </button>
             </div>
@@ -1946,25 +2418,101 @@ function LeadDetail({
                   placeholder="e.g. AED 2,480,000"
                 />
               </label>
+              {propertyError && <p className="login-error">{propertyError}</p>}
             </div>
             <div className="desktop-modal-footer">
+              {editingProperty && (
+                <button
+                  className="outline-btn mr-auto"
+                  onClick={async () => {
+                    const result = await deleteLeadPropertyAction(lead.id, editingProperty.id)
+                    if (!result.ok) return setPropertyError(result.error)
+                    setDetail((current) =>
+                      current
+                        ? { ...current, properties: current.properties.filter((p) => p.id !== editingProperty.id) }
+                        : current,
+                    )
+                    setPropertyOpen(false)
+                  }}
+                >
+                  Remove
+                </button>
+              )}
               <button className="outline-btn" onClick={() => setPropertyOpen(false)}>
                 Cancel
               </button>
               <button
                 className="primary-btn"
-                onClick={() => {
-                  if (!propertyName.trim()) return
-                  onSaveProperty({
-                    id: editingPropertyId ?? Date.now(),
-                    name: propertyName.trim(),
-                    detail: propertyDetail.trim() || 'Property details not added',
-                    price: propertyPrice.trim() || 'Price on request',
+                onClick={async () => {
+                  if (!propertyName.trim()) return setPropertyError('Enter the property or project name.')
+                  const result = await saveLeadPropertyAction(lead.id, {
+                    id: editingProperty?.id,
+                    name: propertyName,
+                    detail: propertyDetail,
+                    price: propertyPrice,
                   })
+                  if (!result.ok) return setPropertyError(result.error)
+                  setDetail((current) =>
+                    current
+                      ? {
+                          ...current,
+                          properties: editingProperty
+                            ? current.properties.map((p) => (p.id === editingProperty.id ? result.data : p))
+                            : [...current.properties, result.data],
+                        }
+                      : current,
+                  )
                   setPropertyOpen(false)
                 }}
               >
-                {editingPropertyId === null ? 'Add property' : 'Save changes'}
+                {editingProperty ? 'Save changes' : 'Add property'}
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+      {lostOpen && (
+        <>
+          <button className="modal-scrim" onClick={() => setLostOpen(false)} aria-label="Close" />
+          <section className="desktop-modal" role="dialog" aria-modal="true">
+            <div className="desktop-modal-head">
+              <div>
+                <span>LEAD OUTCOME</span>
+                <h2>Mark {lead.name} as lost</h2>
+              </div>
+              <button onClick={() => setLostOpen(false)} aria-label="Close">
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="desktop-modal-body">
+              <label className="full">
+                Lost reason
+                <select value={lostReason} onChange={(event) => setLostReason(event.target.value)}>
+                  <option value="">Select a reason</option>
+                  {LOST_REASONS.map((reason) => (
+                    <option key={reason}>{reason}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="desktop-modal-footer">
+              <button className="outline-btn" onClick={() => setLostOpen(false)}>
+                Cancel
+              </button>
+              <button
+                className="primary-btn"
+                disabled={!lostReason}
+                onClick={async () => {
+                  const saved = await onSaveLead(
+                    { ...lead, stage: 'Lost', lostReason },
+                    `Lead marked lost · ${lostReason}`,
+                  )
+                  if (!saved) return
+                  setLostReason('')
+                  setLostOpen(false)
+                }}
+              >
+                Mark as lost
               </button>
             </div>
           </section>
@@ -2009,40 +2557,57 @@ function Info({ label, value }: { label: string; value: string }) {
 
 function PipelinePage({
   leads,
+  agents,
+  role,
   onOpen,
   onAdd,
+  onMove,
 }: {
   leads: Lead[]
+  agents: TeamMember[]
+  role: Role
   onOpen: (l: Lead) => void
   onAdd: () => void
+  onMove: (lead: Lead, stage: Stage) => void
 }) {
-  const stages = (Object.keys(stageColors) as Stage[]).filter((s) => s !== 'Lost')
-  const [agent, setAgent] = useState('All agents')
+  const [agentId, setAgentId] = useState('')
   const [source, setSource] = useState('All sources')
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [over, setOver] = useState<Stage | null>(null)
+  const agentOptions = agents.filter((m) => m.role === 'Agent')
   const filtered = leads.filter(
     (lead) =>
-      (agent === 'All agents' || lead.agent === agent) &&
-      (source === 'All sources' || lead.source === source),
+      (!agentId || sameId(lead.agentId, agentId)) && (source === 'All sources' || lead.source === source),
   )
+  const drop = (stage: Stage) => {
+    const lead = filtered.find((item) => String(item.id) === dragging)
+    setDragging(null)
+    setOver(null)
+    if (lead && lead.stage !== stage) onMove(lead, stage)
+  }
   return (
     <>
-      <PageHeader title="Pipeline" description="Move leads forward and keep every deal visible.">
-        <select
-          className="header-select"
-          value={agent}
-          onChange={(event) => setAgent(event.target.value)}
-        >
-          <option>All agents</option>
-          {team
-            .filter((m) => m.role === 'Agent')
-            .map((m) => (
-              <option key={m.id}>{m.name}</option>
+      <PageHeader title="Pipeline" description="Drag a card to move it to another stage.">
+        {role !== 'Agent' && (
+          <select
+            className="header-select"
+            value={agentId}
+            onChange={(event) => setAgentId(event.target.value)}
+            aria-label="Filter by agent"
+          >
+            <option value="">All agents</option>
+            {agentOptions.map((m) => (
+              <option value={String(m.id)} key={m.id}>
+                {agentLabel(m, agentOptions)}
+              </option>
             ))}
-        </select>
+          </select>
+        )}
         <select
           className="header-select"
           value={source}
           onChange={(event) => setSource(event.target.value)}
+          aria-label="Filter by source"
         >
           <option>All sources</option>
           {sources.map((s) => (
@@ -2051,10 +2616,23 @@ function PipelinePage({
         </select>
       </PageHeader>
       <div className="kanban">
-        {stages.map((stage) => {
+        {OPEN_BOARD_STAGES.map((stage) => {
           const list = filtered.filter((l) => l.stage === stage)
           return (
-            <section className="kanban-col" key={stage}>
+            <section
+              className={`kanban-col ${over === stage ? 'outline outline-2 outline-[var(--gold)]' : ''}`}
+              key={stage}
+              onDragOver={(event) => {
+                if (!dragging) return
+                event.preventDefault()
+                setOver(stage)
+              }}
+              onDragLeave={() => setOver((current) => (current === stage ? null : current))}
+              onDrop={(event) => {
+                event.preventDefault()
+                drop(stage)
+              }}
+            >
               <div className="kanban-head">
                 <div>
                   <i style={{ background: stageColors[stage] }} />
@@ -2062,37 +2640,39 @@ function PipelinePage({
                   <span>{list.length}</span>
                 </div>
                 <small>
-                  {money(
-                    list.reduce(
-                      (a, l) =>
-                        a +
-                        (l.currency === 'AED'
-                          ? l.budget
-                          : l.budget / (l.currency === 'INR' ? 22 : 90)),
-                      0,
-                    ),
-                  )}
+                  ≈ {formatMoney(list.reduce((sum, l) => sum + toAED(l.budget, l.currency), 0))}
                 </small>
               </div>
               <div className="kanban-cards">
+                {list.length === 0 && (
+                  <p className="px-2 py-4 text-center text-[11px] text-[var(--muted)]">Drop leads here</p>
+                )}
                 {list.map((lead) => (
                   <button
                     draggable
-                    className="kanban-card"
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/plain', String(lead.id))
+                      setDragging(String(lead.id))
+                    }}
+                    onDragEnd={() => {
+                      setDragging(null)
+                      setOver(null)
+                    }}
+                    className={`kanban-card ${dragging === String(lead.id) ? 'opacity-50' : ''}`}
                     onClick={() => onOpen(lead)}
                     key={lead.id}
                   >
                     <div className="kanban-card-head">
                       <span className="flag">{lead.flag}</span>
                       {lead.overdue && <span className="overdue-dot">Overdue</span>}
-                      <Icon name="more" size={16} />
                     </div>
                     <strong>{lead.name}</strong>
                     <span>{lead.area}</span>
-                    <b>{money(lead.budget, lead.currency)}</b>
+                    <b>{lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}</b>
                     <div>
                       <span className="purpose-tag">{lead.purpose}</span>
-                      <Avatar name={lead.agent} size="sm" />
+                      {lead.agentId && <Avatar name={lead.agent} size="sm" />}
                     </div>
                   </button>
                 ))}
@@ -2112,100 +2692,90 @@ function TasksPage({
   tasks,
   setTasks,
   leads,
+  currentUserId,
   onOpenLead,
 }: {
   tasks: TaskItem[]
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
   leads: Lead[]
-  onOpenLead: (name: string) => void
+  currentUserId: string | number
+  onOpenLead: (leadId: string | number) => void
 }) {
   const [menuId, setMenuId] = useState<string | number | null>(null)
   const [editing, setEditing] = useState<TaskItem | null>(null)
+  const [isNew, setIsNew] = useState(false)
   const [dueValue, setDueValue] = useState<DueValue>({ date: '', time: '' })
   const [taskError, setTaskError] = useState('')
   const [listError, setListError] = useState('')
   const [savingTask, setSavingTask] = useState(false)
-  const openEditor = (task: TaskItem) => {
+  const openEditor = (task: TaskItem, creating = false) => {
     setEditing(task)
+    setIsNew(creating)
     setDueValue(dueFromISO(task.dueAt))
     setTaskError('')
   }
   const startNew = () => {
-    const due = { date: dateKey(new Date()), time: '17:00' }
-    openEditor({
-      id: Date.now(),
-      title: '',
-      lead: 'General',
-      group: groupForDue(due),
-      due: formatDueLabel(due),
-      dueAt: dueToISO(due),
-      done: false,
-    })
-    setDueValue(due)
-  }
-  const changeDue = (next: DueValue) => {
-    setDueValue(next)
-    if (!editing) return
-    setEditing({
-      ...editing,
-      due: formatDueLabel(next),
-      dueAt: next.date ? dueToISO(next) : undefined,
-      group: editing.group === 'Completed' ? 'Completed' : groupForDue(next),
-    })
+    const due = { date: dubaiDayKey(), time: '17:00' }
+    openEditor(
+      {
+        id: `new-${Date.now()}`,
+        title: '',
+        lead: 'General',
+        leadId: null,
+        assigneeId: currentUserId,
+        group: groupForDue(due),
+        due: formatDueLabel(due),
+        dueAt: dueToISO(due),
+        done: false,
+      },
+      true,
+    )
   }
   const saveTask = async () => {
     if (!editing) return
     if (!editing.title.trim()) return setTaskError('Enter a task title.')
-    const isNew = !tasks.some((item) => item.id === editing.id)
-    if (isNew && !dueValue.date) return setTaskError('Pick a due date.')
-    let saved = editing
-    const leadId = leads.find((lead) => lead.name === editing.lead)?.id ?? null
+    if (!dueValue.date) return setTaskError('Pick a due date.')
+    const dueAt = dueToISO(dueValue)
+    const leadId = editing.leadId ?? null
+    const leadName = leads.find((lead) => sameId(lead.id, leadId))?.name ?? 'General'
     setSavingTask(true)
-    if (isNew) {
-      const result = await saveTaskAction(leadId, editing.title, dueToISO(dueValue))
-      setSavingTask(false)
-      if (!result.ok) return setTaskError(result.error)
-      saved = { ...editing, id: result.data, leadId }
-    } else {
-      const dueAt = dueValue.date ? dueToISO(dueValue) : editing.dueAt
-      if (!dueAt) {
-        setSavingTask(false)
-        return setTaskError('Pick a due date.')
-      }
-      const result = await updateTaskAction(editing.id, leadId, editing.title, dueAt, editing.done)
-      setSavingTask(false)
-      if (!result.ok) return setTaskError(result.error)
-      saved = { ...editing, leadId, dueAt }
+    const result = isNew
+      ? await saveTaskAction(leadId, editing.title, dueAt)
+      : await updateTaskAction(editing.id, leadId, editing.title, dueAt, editing.done)
+    setSavingTask(false)
+    if (!result.ok) return setTaskError(result.error)
+    const saved: TaskItem = {
+      ...editing,
+      id: isNew && typeof result.data === 'string' ? result.data : editing.id,
+      title: editing.title.trim(),
+      lead: leadName,
+      leadId,
+      dueAt,
+      due: formatDateTime(dueAt),
     }
     setTasks((items) =>
-      isNew ? [saved, ...items] : items.map((item) => (item.id === saved.id ? saved : item)),
+      regroupTasks(isNew ? [saved, ...items] : items.map((item) => (sameId(item.id, saved.id) ? saved : item))),
     )
     setEditing(null)
   }
   /** Completes or reopens a task, showing the change at once and undoing it if saving fails. */
   const toggleDone = async (task: TaskItem) => {
-    const flip = (item: TaskItem): TaskItem =>
-      item.id === task.id
-        ? {
-            ...item,
-            done: !task.done,
-            group: !task.done
-              ? 'Completed'
-              : item.dueAt && new Date(item.dueAt) < new Date()
-                ? 'Overdue'
-                : 'Upcoming',
-          }
-        : item
-    setTasks((items) => items.map(flip))
+    setTasks((items) =>
+      regroupTasks(items.map((item) => (sameId(item.id, task.id) ? { ...item, done: !task.done } : item))),
+    )
     const result = await setTaskStatusAction(task.id, !task.done)
     if (!result.ok) {
       setListError(result.error)
-      setTasks((items) => items.map((item) => (item.id === task.id ? task : item)))
+      setTasks((items) => items.map((item) => (sameId(item.id, task.id) ? task : item)))
     } else setListError('')
   }
   const remaining = tasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
+  const comingUp = tasks
+    .filter((task) => !task.done && task.group !== 'Overdue' && task.dueAt)
+    .sort((a, b) => (a.dueAt ?? '').localeCompare(b.dueAt ?? ''))
+    .slice(0, 4)
   return (
     <>
       <PageHeader title="Tasks" description="Your day, clearly organised.">
@@ -2228,7 +2798,7 @@ function TasksPage({
                   <h2>{group}</h2>
                   <span>{tasks.filter((t) => t.group === group).length}</span>
                 </div>
-                {group === 'Today' && <small>Tuesday, 20 May</small>}
+                {group === 'Today' && <small>{longDayLabel()}</small>}
               </div>
               {tasks
                 .filter((t) => t.group === group)
@@ -2239,13 +2809,17 @@ function TasksPage({
                     </button>
                     <div>
                       <strong>{task.title}</strong>
-                      <button onClick={() => onOpenLead(task.lead)}>
-                        {task.lead} <Icon name="chevron" size={12} />
-                      </button>
+                      {task.leadId != null ? (
+                        <button onClick={() => onOpenLead(task.leadId!)}>
+                          {task.lead} <Icon name="chevron" size={12} />
+                        </button>
+                      ) : (
+                        <small className="text-[var(--muted)]">General</small>
+                      )}
                     </div>
                     <span className={group === 'Overdue' ? 'danger' : ''}>
                       <Icon name="calendar" size={14} />
-                      {task.due}
+                      {formatDateTime(task.dueAt, 'No due date')}
                     </span>
                     <button
                       className="icon-btn"
@@ -2278,7 +2852,7 @@ function TasksPage({
                             const result = await deleteTaskAction(task.id)
                             if (!result.ok) return setListError(result.error)
                             setListError('')
-                            setTasks((items) => items.filter((item) => item.id !== task.id))
+                            setTasks((items) => items.filter((item) => !sameId(item.id, task.id)))
                           }}
                           className="danger"
                         >
@@ -2313,20 +2887,18 @@ function TasksPage({
           </div>
           <hr />
           <h3>Coming up</h3>
-          <div className="mini-event">
-            <span>11:30</span>
-            <div>
-              <strong>Viewing · Marina Gate</strong>
-              <small>Anushka Fernando</small>
+          {comingUp.length === 0 && <p className="text-xs text-[var(--muted)]">Nothing scheduled.</p>}
+          {comingUp.map((task) => (
+            <div className="mini-event" key={task.id}>
+              <span>{formatDateTime(task.dueAt).split(', ').pop()}</span>
+              <div>
+                <strong>{task.title}</strong>
+                <small>
+                  {formatDateTime(task.dueAt).split(', ').slice(0, -1).join(', ')} · {task.lead}
+                </small>
+              </div>
             </div>
-          </div>
-          <div className="mini-event">
-            <span>15:00</span>
-            <div>
-              <strong>Client call</strong>
-              <small>Dilani Jayawardena</small>
-            </div>
-          </div>
+          ))}
         </aside>
       </div>
       {editing && (
@@ -2340,7 +2912,7 @@ function TasksPage({
             <div className="desktop-modal-head">
               <div>
                 <span>TASK DETAILS</span>
-                <h2>{tasks.some((task) => task.id === editing.id) ? 'Edit task' : 'Add task'}</h2>
+                <h2>{isNew ? 'Add task' : 'Edit task'}</h2>
               </div>
               <button onClick={() => setEditing(null)}>
                 <Icon name="x" />
@@ -2359,42 +2931,38 @@ function TasksPage({
               <label>
                 Related lead
                 <select
-                  value={editing.lead}
-                  onChange={(event) => setEditing({ ...editing, lead: event.target.value })}
+                  value={editing.leadId != null ? String(editing.leadId) : ''}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      leadId: leads.find((lead) => String(lead.id) === event.target.value)?.id ?? null,
+                    })
+                  }
                 >
-                  <option>General</option>
-                  {leads.map((lead) => (
-                    <option key={lead.id}>{lead.name}</option>
-                  ))}
+                  <option value="">General (no lead)</option>
+                  {[...leads]
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((lead) => (
+                      <option value={String(lead.id)} key={lead.id}>
+                        {lead.name} · {lead.phone}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label>
                 Due
-                <DueDateTimePicker value={dueValue} onChange={changeDue} />
-                {!dueValue.date && editing.due && editing.due !== 'No due date' && (
-                  <small className="mt-1.5 block font-medium text-[var(--muted)]">
-                    Currently: {editing.due}
-                  </small>
-                )}
+                <DueDateTimePicker value={dueValue} onChange={setDueValue} />
               </label>
-              <label>
-                Section
-                <select
-                  value={editing.group}
-                  onChange={(event) =>
-                    setEditing({
-                      ...editing,
-                      group: event.target.value as TaskItem['group'],
-                      done: event.target.value === 'Completed',
-                    })
-                  }
-                >
-                  <option>Overdue</option>
-                  <option>Today</option>
-                  <option>Upcoming</option>
-                  <option>Completed</option>
-                </select>
-              </label>
+              {!isNew && (
+                <label className="flex-row items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={editing.done}
+                    onChange={(event) => setEditing({ ...editing, done: event.target.checked })}
+                  />
+                  Completed
+                </label>
+              )}
             </div>
             <div className="desktop-modal-footer">
               {taskError && (
@@ -2419,19 +2987,23 @@ function TasksPage({
 function TeamPage({
   role,
   members,
+  openTasks,
   onAddUser,
   onUpdateMember,
 }: {
   role: Role
-  members: typeof team
-  onAddUser: (name: string, email: string, role: Role) => void
-  onUpdateMember: (member: (typeof team)[number]) => void
+  members: TeamMember[]
+  /** Open tasks per member id. */
+  openTasks: Map<string, number>
+  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onUpdateMember: (member: TeamMember) => void
 }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteName, setInviteName] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<Role>('Agent')
-  const [selectedMember, setSelectedMember] = useState<(typeof team)[number] | null>(null)
+  const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null)
+  const [inviteError, setInviteError] = useState('')
   return (
     <>
       <PageHeader title="Team" description="Manage your brokerage team and lead capacity.">
@@ -2463,8 +3035,8 @@ function TeamPage({
                 <span>Open leads</span>
               </div>
               <div>
-                <strong>{String(member.id).length % 2 ? 5 : 8}</strong>
-                <span>Tasks due</span>
+                <strong>{openTasks.get(String(member.id)) ?? 0}</strong>
+                <span>Open tasks</span>
               </div>
             </div>
             <button className="outline-btn" onClick={() => setSelectedMember(member)}>
@@ -2522,14 +3094,24 @@ function TeamPage({
               </label>
             </div>
             <div className="desktop-modal-footer">
+              {inviteError && (
+                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+                  {inviteError}
+                </p>
+              )}
               <button className="outline-btn" onClick={() => setInviteOpen(false)}>
                 Cancel
               </button>
               <button
                 className="primary-btn"
-                onClick={() => {
-                  if (!inviteName.trim() || !inviteEmail.includes('@')) return
-                  onAddUser(inviteName.trim(), inviteEmail.trim(), inviteRole)
+                onClick={async () => {
+                  if (!inviteName.trim()) return setInviteError('Enter the staff member’s name.')
+                  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())) {
+                    return setInviteError('Enter a valid email address.')
+                  }
+                  const error = await onAddUser(inviteName.trim(), inviteEmail.trim(), inviteRole)
+                  if (error) return setInviteError(error)
+                  setInviteError('')
                   setInviteName('')
                   setInviteEmail('')
                   setInviteOpen(false)
@@ -2624,327 +3206,24 @@ function TeamPage({
   )
 }
 
-function DesktopMorePage({ leads, role }: { leads: Lead[]; role: Role }) {
-  const [selected, setSelected] = useState<string | null>(null)
-  const [checkedIn, setCheckedIn] = useState(false)
-  const [message, setMessage] = useState('')
-  const [status, setStatus] = useState('')
-  const groups = [
-    {
-      title: 'Workspace',
-      items: [
-        'Team chat',
-        'Company announcements',
-        "Today's work",
-        'Calendar',
-        'Meetings',
-        'Attendance',
-        'Notifications',
-      ],
-    },
-    {
-      title: 'Performance',
-      items: ['Sales league', 'Reports', 'Targets', 'Commissions', 'Booking payments', 'My score'],
-    },
-    {
-      title: 'Leads & content',
-      items: ['Search & saved views', 'Documents', 'Developer Portfolio', 'Content dashboard'],
-    },
-    { title: 'Help', items: ['Support'] },
-  ]
-  const descriptions: Record<string, string> = {
-    'Team chat': 'Send an internal message visible only to your team.',
-    'Company announcements':
-      'Admins and managers can send company-wide or team-only announcements.',
-    "Today's work": 'Review overdue follow-ups, tasks, and meetings for today.',
-    Calendar: 'View scheduled follow-ups, meetings, and property viewings.',
-    Meetings: 'Schedule and complete client meetings.',
-    Attendance: 'Check in or out for the working day.',
-    Notifications: 'Review recent CRM alerts and reminders.',
-    'Sales league': 'Compare monthly team sales performance.',
-    Reports: 'Review lead, activity, conversion, and deal reports.',
-    Targets: 'Set and monitor personal sales targets.',
-    Commissions: 'Review paid and pending commission statements.',
-    'Booking payments': 'Track reservation deposits and booking payments.',
-    'My score': 'Review follow-up speed, data quality, and conversion score.',
-    'Search & saved views': 'Create and open reusable lead searches.',
-    Documents: 'Upload and review private client documents.',
-    'Developer Portfolio': 'Open a folder for each developer and upload project details inside it.',
-    'Content dashboard': 'Create and publish property content.',
-    Support: 'Submit a request to the internal support team.',
-  }
-  const act = () => {
-    if (selected === 'Attendance') {
-      setCheckedIn(!checkedIn)
-      setStatus(checkedIn ? 'Checked out successfully.' : 'Checked in successfully.')
-    } else if (
-      selected === 'Support' ||
-      selected === 'Team chat' ||
-      selected === 'Company announcements'
-    ) {
-      if (!message.trim()) return
-      setStatus(
-        selected === 'Support'
-          ? 'Support request submitted.'
-          : selected === 'Company announcements'
-            ? 'Announcement sent.'
-            : 'Message sent.',
-      )
-      setMessage('')
-    } else {
-      setStatus(`${selected} updated.`)
-    }
-  }
-  return (
-    <>
-      <PageHeader
-        title="More"
-        description="Access the complete CRM workspace and performance tools."
-      />
-      <div className="desktop-more-groups">
-        {groups.map((group) => (
-          <section className="panel" key={group.title}>
-            <h2>{group.title}</h2>
-            <div>
-              {group.items.map((item) => (
-                <button
-                  onClick={() => {
-                    setSelected(item)
-                    setStatus('')
-                  }}
-                  key={item}
-                >
-                  <span>
-                    <Icon
-                      name={
-                        item === 'Documents'
-                          ? 'document'
-                          : item === 'Calendar'
-                            ? 'calendar'
-                            : 'grid'
-                      }
-                    />
-                  </span>
-                  <strong>{item}</strong>
-                  <Icon name="chevron" />
-                </button>
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
-      {selected && (
-        <>
-          <button
-            className="modal-scrim"
-            onClick={() => setSelected(null)}
-            aria-label="Close feature"
-          />
-          <section className="desktop-modal desktop-feature-modal" role="dialog" aria-modal="true">
-            <div className="desktop-modal-head">
-              <div>
-                <span>FULL CRM</span>
-                <h2>{selected}</h2>
-              </div>
-              <button onClick={() => setSelected(null)}>
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="desktop-feature-body">
-              <p>{descriptions[selected]}</p>
-              {['Support', 'Team chat', 'Company announcements'].includes(selected) &&
-                (selected !== 'Company announcements' || role !== 'Agent') && (
-                  <textarea
-                    value={message}
-                    onChange={(event) => setMessage(event.target.value)}
-                    placeholder={
-                      selected === 'Support' ? 'Describe how we can help…' : 'Write a message…'
-                    }
-                  />
-                )}
-              {selected === 'Company announcements' && role === 'Agent' && (
-                <div className="feature-status">
-                  Agents can read announcements but cannot publish them.
-                </div>
-              )}
-              {selected === 'Reports' && (
-                <div className="feature-metrics">
-                  <article>
-                    <strong>{leads.length}</strong>
-                    <span>Total leads</span>
-                  </article>
-                  <article>
-                    <strong>{leads.filter((lead) => lead.stage === 'Won').length}</strong>
-                    <span>Won deals</span>
-                  </article>
-                  <article>
-                    <strong>{leads.filter((lead) => lead.overdue).length}</strong>
-                    <span>Overdue</span>
-                  </article>
-                </div>
-              )}
-              {selected === 'Sales league' && (
-                <div className="feature-ranking">
-                  {team
-                    .filter((member) => member.role === 'Agent')
-                    .map((member, index) => (
-                      <div key={member.id}>
-                        <b>#{index + 1}</b>
-                        <span>{member.name}</span>
-                        <strong>{member.openLeads} leads</strong>
-                      </div>
-                    ))}
-                </div>
-              )}
-              {selected === 'Documents' && <input type="file" />}
-              {selected === 'Booking payments' && (
-                <div className="feature-form">
-                  <label>
-                    Lead or deal
-                    <select>
-                      {leads.map((lead) => (
-                        <option key={lead.id}>
-                          {lead.name} · {lead.area}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <input placeholder="Payment reference" />
-                </div>
-              )}
-              {selected === 'Developer Portfolio' && (
-                <div className="developer-folders">
-                  {['Emaar', 'Sobha', 'DAMAC'].map((developer) => (
-                    <label key={developer}>
-                      <strong>{developer}</strong>
-                      <span>Project details folder</span>
-                      <input type="file" aria-label={`Upload ${developer} project details`} />
-                    </label>
-                  ))}
-                </div>
-              )}
-              {status && <div className="feature-status">{status}</div>}
-            </div>
-            <div className="desktop-modal-footer">
-              <button className="outline-btn" onClick={() => setSelected(null)}>
-                Close
-              </button>
-              <button className="primary-btn" onClick={act}>
-                {selected === 'Attendance' ? (checkedIn ? 'Check out' : 'Check in') : 'Save'}
-              </button>
-            </div>
-          </section>
-        </>
-      )}
-    </>
-  )
-}
-
 function SettingsPage({ userEmail }: { userEmail: string }) {
-  const [settingsTab, setSettingsTab] = useState('Pipeline stages')
+  const [settingsTab, setSettingsTab] = useState('General')
   const [passwordNotice, setPasswordNotice] = useState('')
-  const [stages, setStages] = useState<
-    Array<{ id: string; name: string; color: string; type: string }>
-  >(
-    (Object.keys(stageColors) as Stage[]).map((name) => ({
-      id: name,
-      name,
-      color: stageColors[name],
-      type: name === 'Won' ? 'WON' : name === 'Lost' ? 'LOST' : 'OPEN',
-    })),
-  )
-  const [sourceList, setSourceList] = useState(sources)
   const [appearance, setAppearance] = useState<DesktopTheme>(readDesktopTheme)
-  const [language, setLanguage] = useState('English')
-  const [notifications, setNotifications] = useState({
-    leads: true,
-    followups: true,
-    meetings: true,
-    broadcasts: false,
-  })
-  const [idleLock, setIdleLock] = useState(false)
-  const [biometricSupported, setBiometricSupported] = useState(false)
-  const [biometricEnabled, setBiometricEnabled] = useState(
-    () => localStorage.getItem('svish-biometric-enabled') === 'true',
-  )
-  const [biometricMessage, setBiometricMessage] = useState('')
-  const [saved, setSaved] = useState(false)
   // Keep this selector in sync when the header switch changes the theme.
   useEffect(() => {
     const sync = (event: Event) => setAppearance((event as CustomEvent<DesktopTheme>).detail)
     window.addEventListener(THEME_CHANGE_EVENT, sync)
     return () => window.removeEventListener(THEME_CHANGE_EVENT, sync)
   }, [])
-  useEffect(() => {
-    const check = async () => {
-      if (!window.isSecureContext || !('PublicKeyCredential' in window)) return
-      try {
-        setBiometricSupported(
-          await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
-        )
-      } catch {
-        setBiometricSupported(false)
-      }
-    }
-    void check()
-  }, [])
-  const setupDesktopBiometrics = async () => {
-    if (!biometricSupported) {
-      setBiometricMessage('Not supported on this device or browser.')
-      return
-    }
-    if (biometricEnabled) {
-      setBiometricEnabled(false)
-      localStorage.removeItem('svish-biometric-enabled')
-      localStorage.removeItem('svish-biometric-email')
-      setBiometricMessage('Biometric unlock disabled.')
-      return
-    }
-    try {
-      const credential = await navigator.credentials.create({
-        publicKey: {
-          challenge: crypto.getRandomValues(new Uint8Array(32)),
-          rp: { name: 'Svish Realty CRM' },
-          user: {
-            id: crypto.getRandomValues(new Uint8Array(16)),
-            name: userEmail,
-            displayName: 'Svish Realty Staff',
-          },
-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-          authenticatorSelection: {
-            authenticatorAttachment: 'platform',
-            userVerification: 'required',
-            residentKey: 'required',
-          },
-          timeout: 60000,
-          attestation: 'none',
-        },
-      })
-      if (credential) {
-        setBiometricEnabled(true)
-        localStorage.setItem('svish-biometric-enabled', 'true')
-        localStorage.setItem('svish-biometric-email', userEmail)
-        setBiometricMessage('Biometric unlock enabled on this device.')
-      }
-    } catch {
-      setBiometricMessage('Setup was cancelled or blocked by this browser.')
-    }
-  }
-  const saveSettings = () => {
-    setSaved(true)
-    window.setTimeout(() => setSaved(false), 2000)
-  }
+  const tabs = ['General', 'Pipeline & sources', 'Security']
   return (
     <>
-      <PageHeader title="Settings" description="Customise how your CRM works for the team." />
+      <PageHeader title="Settings" description="Your workspace preferences." />
       <div className="settings-layout">
         <aside className="settings-nav">
-          {['Pipeline stages', 'Lead sources', 'General', 'Notifications', 'Security'].map((t) => (
-            <button
-              className={settingsTab === t ? 'active' : ''}
-              onClick={() => setSettingsTab(t)}
-              key={t}
-            >
+          {tabs.map((t) => (
+            <button className={settingsTab === t ? 'active' : ''} onClick={() => setSettingsTab(t)} key={t}>
               {t}
             </button>
           ))}
@@ -2954,148 +3233,16 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
             <div>
               <h2>{settingsTab}</h2>
               <p>
-                {settingsTab === 'Pipeline stages'
-                  ? 'Define the steps leads move through in your sales process.'
-                  : settingsTab === 'Lead sources'
-                    ? 'Track where enquiries and referrals come from.'
-                    : 'Configure your workspace preferences.'}
+                {settingsTab === 'Pipeline & sources'
+                  ? 'The stages and lead sources your team uses.'
+                  : settingsTab === 'Security'
+                    ? 'Manage how you sign in.'
+                    : 'How the CRM looks and works for you.'}
               </p>
             </div>
-            {['Pipeline stages', 'Lead sources'].includes(settingsTab) && (
-              <button
-                className="primary-btn"
-                onClick={() =>
-                  settingsTab === 'Pipeline stages'
-                    ? setStages([
-                        ...stages,
-                        {
-                          id: `stage-${Date.now()}`,
-                          name: 'New stage',
-                          color: '#711323',
-                          type: 'OPEN',
-                        },
-                      ])
-                    : setSourceList([...sourceList, 'New source'])
-                }
-              >
-                <Icon name="plus" /> Add {settingsTab === 'Pipeline stages' ? 'stage' : 'source'}
-              </button>
-            )}
-            {saved && <span className="settings-saved">Saved</span>}
           </div>
-          {settingsTab === 'Pipeline stages' && (
-            <div className="editable-list">
-              {stages.map((stage) => (
-                <div className="editable-row" key={stage.id}>
-                  <span className="drag-handle">⠿</span>
-                  <input
-                    className="stage-color-input"
-                    type="color"
-                    value={stage.color}
-                    onChange={(event) =>
-                      setStages(
-                        stages.map((item) =>
-                          item.id === stage.id ? { ...item, color: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    value={stage.name}
-                    onChange={(event) =>
-                      setStages(
-                        stages.map((item) =>
-                          item.id === stage.id ? { ...item, name: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                  <select
-                    className="stage-type-select"
-                    value={stage.type}
-                    onChange={(event) =>
-                      setStages(
-                        stages.map((item) =>
-                          item.id === stage.id ? { ...item, type: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  >
-                    <option>OPEN</option>
-                    <option>WON</option>
-                    <option>LOST</option>
-                  </select>
-                  <button
-                    className="icon-btn"
-                    onClick={() => setStages(stages.filter((item) => item.id !== stage.id))}
-                    aria-label={`Delete ${stage.name}`}
-                  >
-                    <Icon name="x" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {settingsTab === 'Lead sources' && (
-            <div className="editable-list">
-              {sourceList.map((source, index) => (
-                <div className="editable-row source-editable-row" key={`${source}-${index}`}>
-                  <span className="drag-handle">⠿</span>
-                  <span />
-                  <input
-                    value={source}
-                    onChange={(event) =>
-                      setSourceList(
-                        sourceList.map((item, itemIndex) =>
-                          itemIndex === index ? event.target.value : item,
-                        ),
-                      )
-                    }
-                  />
-                  <span className="stage-type">ACTIVE</span>
-                  <button
-                    className="icon-btn"
-                    onClick={() =>
-                      setSourceList(sourceList.filter((_, itemIndex) => itemIndex !== index))
-                    }
-                    aria-label={`Delete ${source}`}
-                  >
-                    <Icon name="x" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
           {settingsTab === 'General' && (
             <div className="settings-form-grid">
-              <label>
-                Company name
-                <input defaultValue="Svish Realty" />
-              </label>
-              <label>
-                Default timezone
-                <select defaultValue="GST · Dubai">
-                  <option>GST · Dubai</option>
-                  <option>IST · India</option>
-                  <option>SLST · Sri Lanka</option>
-                </select>
-              </label>
-              <label>
-                Default currency
-                <select defaultValue="AED">
-                  <option>AED</option>
-                  <option>USD</option>
-                  <option>INR</option>
-                  <option>LKR</option>
-                </select>
-              </label>
-              <label>
-                Language
-                <select value={language} onChange={(event) => setLanguage(event.target.value)}>
-                  <option>English</option>
-                  <option>العربية</option>
-                </select>
-              </label>
               <div className="settings-choice full">
                 <span>Appearance</span>
                 <div>
@@ -3110,56 +3257,49 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
                   ))}
                 </div>
               </div>
-              <button className="primary-btn settings-save" onClick={saveSettings}>
-                Save general settings
-              </button>
+              <div className="info-item">
+                <span>Time zone</span>
+                <strong>Dubai (GST, UTC+4) · all dates and reminders</strong>
+              </div>
+              <div className="info-item">
+                <span>Main currency</span>
+                <strong>AED · other currencies show an approximate AED value</strong>
+              </div>
             </div>
           )}
-          {settingsTab === 'Notifications' && (
-            <div className="desktop-setting-list">
-              {[
-                ['leads', 'New leads', 'When a lead is assigned to you'],
-                ['followups', 'Follow-up reminders', 'Due and overdue follow-ups'],
-                ['meetings', 'Meetings', 'Upcoming and scheduled meetings'],
-                ['broadcasts', 'Team broadcasts', 'Company-wide announcements'],
-              ].map(([key, title, description]) => (
-                <button
-                  onClick={() =>
-                    setNotifications({
-                      ...notifications,
-                      [key]: !notifications[key as keyof typeof notifications],
-                    })
-                  }
-                  key={key}
-                >
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{description}</small>
-                  </span>
-                  <i className={notifications[key as keyof typeof notifications] ? 'active' : ''}>
-                    <b />
-                  </i>
-                </button>
-              ))}
-              <button className="primary-btn settings-save" onClick={saveSettings}>
-                Save notification settings
-              </button>
+          {settingsTab === 'Pipeline & sources' && (
+            <div className="flex flex-col gap-5">
+              <div>
+                <h3 className="mb-2 text-xs font-semibold">Pipeline stages</h3>
+                <div className="editable-list">
+                  {ALL_STAGES.map((stage) => (
+                    <div className="editable-row" key={stage}>
+                      <span className="h-3 w-3 rounded-full" style={{ background: stageColors[stage] }} />
+                      <strong className="text-xs">{stage}</strong>
+                      <span className="stage-type">
+                        {stage === 'Won' ? 'WON' : stage === 'Lost' ? 'LOST' : 'OPEN'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <h3 className="mb-2 text-xs font-semibold">Lead sources</h3>
+                <div className="flex flex-wrap gap-2">
+                  {sources.map((source) => (
+                    <span className="source-tag" key={source}>
+                      {source}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                Stages and sources are fixed for now so every report stays consistent.
+              </p>
             </div>
           )}
           {settingsTab === 'Security' && (
             <div className="security-settings">
-              <div className="security-row">
-                <span>
-                  <strong>Lock app when idle</strong>
-                  <small>Require a password after 15 minutes of inactivity.</small>
-                </span>
-                <button
-                  className={`desktop-toggle ${idleLock ? 'active' : ''}`}
-                  onClick={() => setIdleLock(!idleLock)}
-                >
-                  <i />
-                </button>
-              </div>
               <form
                 onSubmit={async (event) => {
                   event.preventDefault()
@@ -3167,38 +3307,18 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
                     await sendPasswordReset(userEmail)
                     setPasswordNotice(`Reset link sent to ${userEmail}.`)
                   } catch (error) {
-                    setPasswordNotice(
-                      error instanceof Error ? error.message : 'The reset email could not be sent.',
-                    )
+                    setPasswordNotice(error instanceof Error ? error.message : 'The reset email could not be sent.')
                   }
                 }}
               >
                 <h3>Change password</h3>
-                <p className="text-xs text-[#8d95a2]">
-                  We’ll email a secure link to {userEmail} so you can choose a new password. If you
-                  sign in with Google, manage your password in your Google account instead.
+                <p className="text-xs text-[var(--muted)]">
+                  We’ll email a secure link to {userEmail} so you can choose a new password. If you sign in
+                  with Google, manage your password in your Google account instead.
                 </p>
                 {passwordNotice && <p className="text-xs font-medium">{passwordNotice}</p>}
                 <button className="primary-btn">Email me a reset link</button>
               </form>
-              <div className="security-row">
-                <span>
-                  <strong>Face / fingerprint unlock</strong>
-                  <small>
-                    {biometricMessage ||
-                      (biometricSupported
-                        ? 'A platform authenticator is available.'
-                        : 'Not supported on this device.')}
-                  </small>
-                </span>
-                <button
-                  className={`desktop-toggle ${biometricEnabled ? 'active' : ''}`}
-                  onClick={setupDesktopBiometrics}
-                  disabled={!biometricSupported}
-                >
-                  <i />
-                </button>
-              </div>
             </div>
           )}
         </section>
@@ -3219,23 +3339,26 @@ export default function App({
   firebaseEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
-  const [role, setRole] = useState<Role>(initialSession?.role ?? 'Manager')
-  const [sessionName, setSessionName] = useState(initialSession?.name ?? '')
-  const [sessionEmail, setSessionEmail] = useState(initialSession?.email ?? '')
-  const [teamMembers, setTeamMembers] = useState(initialData?.teamMembers ?? [])
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(initialData?.teamMembers ?? [])
+  const [leads, setLeads] = useState<Lead[]>(initialData?.leads ?? [])
+  const [tasks, setTasks] = useState<TaskItem[]>(() => regroupTasks(initialData?.tasks ?? []))
+  const [activityDaily, setActivityDaily] = useState(initialData?.activityDaily ?? [])
   const [page, setPage] = useState<Page>('dashboard')
+  const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [leads, setLeads] = useState(initialData?.leads ?? [])
-  const [tasks, setTasks] = useState<TaskItem[]>(initialData?.tasks ?? [])
-  const [selected, setSelected] = useState<Lead | null>(null)
+  const [selectedId, setSelectedId] = useState<string | number | null>(null)
   const [drawer, setDrawer] = useState(false)
   const [drawerLead, setDrawerLead] = useState<Lead | null>(null)
-  const [leadProperties, setLeadProperties] = useState<Record<string, InterestedProperty[]>>({})
-  const [lostOpen, setLostOpen] = useState(false)
-  const [lostReason, setLostReason] = useState('')
   const [desktopNotice, setDesktopNotice] = useState('')
   const [isMobile, setIsMobile] = useState(false)
+  const [readIds, setReadIds] = useState<Set<string>>(new Set())
+  const [clock, setClock] = useState(0)
+  const noticeTimer = useRef<number | undefined>(undefined)
+
+  const role: Role = session?.role ?? 'Agent'
+  const userKey = session ? String(session.id) : ''
+
   useEffect(() => {
     const query = window.matchMedia('(max-width: 767px)')
     document.documentElement.dataset.desktopTheme =
@@ -3245,189 +3368,211 @@ export default function App({
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
   }, [])
+
+  // Read/unread state for notifications is remembered per person on this device.
+  useEffect(() => {
+    setReadIds(userKey ? readAlertIds(userKey) : new Set())
+  }, [userKey])
+
+  const showNotice = useCallback((message: string) => {
+    setDesktopNotice(message)
+    window.clearTimeout(noticeTimer.current)
+    noticeTimer.current = window.setTimeout(() => setDesktopNotice(''), 3000)
+  }, [])
+
+  /** Reloads everything from the server (not for demo sessions). */
+  const refresh = useCallback(async () => {
+    if (!session || session.demo) return false
+    const result = await refreshCRMDataAction()
+    if (!result.ok) return false
+    setLeads(result.data.leads)
+    setTasks(regroupTasks(result.data.tasks))
+    setTeamMembers(result.data.teamMembers)
+    setActivityDaily(result.data.activityDaily)
+    return true
+  }, [session])
+
+  // Keep data fresh: when the app comes back into view, and every minute while open.
+  useEffect(() => {
+    if (!session || session.demo) return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh()
+    }, 60_000)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
+      window.clearInterval(timer)
+    }
+  }, [session, refresh])
+
+  // Re-sort tasks and reminders as time passes (e.g. a task becoming overdue).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setTasks((items) => regroupTasks(items))
+      setClock((value) => value + 1)
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  // Demo agents only see their own sample leads and tasks (real data is filtered by the server).
   const visibleLeads = useMemo(
-    () => (role === 'Agent' ? leads.filter((l) => l.agent === sessionName) : leads),
-    [role, sessionName, leads],
+    () =>
+      session?.demo && role === 'Agent' ? leads.filter((lead) => sameId(lead.agentId, session.id)) : leads,
+    [leads, role, session],
   )
-  const openTaskCount = tasks.filter(
+  const visibleTasks = useMemo(
+    () =>
+      session?.demo && role === 'Agent' ? tasks.filter((task) => sameId(task.assigneeId, session.id)) : tasks,
+    [tasks, role, session],
+  )
+  const selected = selectedId != null ? (visibleLeads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
+  const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
-
-  const showDesktopNotice = (message: string) => {
-    setDesktopNotice(message)
-    window.setTimeout(() => setDesktopNotice(''), 2500)
+  const alerts = useMemo(
+    () => buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }),
+    // `clock` re-evaluates reminders every minute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleLeads, visibleTasks, role, clock],
+  )
+  const markRead = (ids: string[]) => {
+    setReadIds((current) => {
+      const next = new Set(current)
+      for (const id of ids) next.add(id)
+      if (userKey) saveReadAlertIds(userKey, next)
+      return next
+    })
   }
+
+  /** Saves a lead and shows the saved version; resolves true when it worked. */
+  const persistLead = async (next: Lead, successMessage: string) => {
+    const result = await saveLeadAction({ ...next, teamId: next.teamId ?? session?.teamId ?? null })
+    if (!result.ok) {
+      showNotice(result.error)
+      return false
+    }
+    const saved = result.data
+    setLeads((items) =>
+      items.some((item) => sameId(item.id, next.id))
+        ? items.map((item) => (sameId(item.id, next.id) ? saved : item))
+        : [saved, ...items],
+    )
+    if (sameId(selectedId, next.id)) setSelectedId(saved.id)
+    showNotice(successMessage)
+    return true
+  }
+  /** Updates a lead on screen after the server already changed it (e.g. an activity moved its follow-up). */
+  const updateLeadLocally = (next: Lead) =>
+    setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? next : item)))
+
+  const persistBulk = async (
+    ids: Array<string | number>,
+    change: { agent?: TeamMember | null; stage?: Stage },
+  ) => {
+    const targets = leads.filter((lead) => ids.some((id) => sameId(id, lead.id)))
+    const results = await Promise.all(
+      targets.map((lead) => {
+        let next = lead
+        if (change.agent !== undefined) next = withAgent(next, change.agent)
+        if (change.stage) next = { ...next, stage: change.stage }
+        return saveLeadAction(next)
+      }),
+    )
+    const savedById = new Map<string, Lead>()
+    results.forEach((result, index) => {
+      if (result.ok) savedById.set(String(targets[index].id), result.data)
+    })
+    setLeads((items) => items.map((item) => savedById.get(String(item.id)) ?? item))
+    const failed = targets.length - savedById.size
+    const what =
+      change.stage ? `moved to ${change.stage}` : change.agent ? `assigned to ${change.agent.name}` : 'unassigned'
+    showNotice(
+      failed === 0
+        ? `${savedById.size} lead${savedById.size === 1 ? '' : 's'} ${what}`
+        : `${savedById.size} saved, ${failed} could not be updated`,
+    )
+  }
+
+  const removeArchived = (lead: Lead) => {
+    setLeads((items) => items.filter((item) => !sameId(item.id, lead.id)))
+    setTasks((items) => items.map((task) => (sameId(task.leadId, lead.id) ? { ...task, lead: 'General', leadId: null } : task)))
+    setSelectedId(null)
+    showNotice(`${lead.name} archived`)
+  }
+
   /** Adds a staff member; resolves to an error message, or null on success. */
   const addTeamUser = async (name: string, email: string, userRole: Role) => {
     const result = await addStaffAction(name, email, userRole)
     if (!result.ok) {
-      showDesktopNotice(result.error)
+      showNotice(result.error)
       return result.error
     }
     setTeamMembers((items) => [...items, result.data])
-    showDesktopNotice(`${name} added · they can now sign in with ${email}`)
+    showNotice(`${name} added · they can now sign in with ${email}`)
     return null
   }
   const updateTeamMember = async (member: TeamMember) => {
     const result = await updateStaffAction(member.id, member.role, member.active)
     if (!result.ok) {
-      showDesktopNotice(result.error)
+      showNotice(result.error)
       return
     }
     setTeamMembers((items) =>
-      items.map((item) => (item.id === member.id ? { ...item, ...result.data } : item)),
+      items.map((item) => (sameId(item.id, member.id) ? { ...item, ...result.data } : item)),
     )
-    showDesktopNotice(`${member.name}’s access updated`)
+    showNotice(`${member.name}’s access updated`)
   }
-  const persistLead = async (next: Lead, successMessage: string) => {
-    const result = await saveLeadAction(next)
-    if (!result.ok) {
-      showDesktopNotice(result.error)
-      return false
-    }
-    const saved = { ...next, id: result.data }
-    setLeads((items) => {
-      const exists = items.some((item) => item.id === next.id)
-      return exists
-        ? items.map((item) => (item.id === next.id ? saved : item))
-        : [saved, ...items]
-    })
-    if (selected?.id === next.id) setSelected(saved)
-    showDesktopNotice(successMessage)
-    return true
-  }
-  const persistBulk = async (
-    matches: (lead: Lead) => boolean,
-    change: (lead: Lead) => Lead,
-    successMessage: string,
-  ) => {
-    const updated = leads.filter(matches).map(change)
-    const results = await Promise.all(updated.map((lead) => saveLeadAction(lead)))
-    const saved = updated.filter((_, index) => results[index].ok)
-    const savedById = new Map(saved.map((lead) => [String(lead.id), lead]))
-    setLeads((items) => items.map((item) => savedById.get(String(item.id)) ?? item))
-    const failed = updated.length - saved.length
-    showDesktopNotice(
-      failed === 0 ? successMessage : `${saved.length} saved, ${failed} could not be updated`,
-    )
-  }
+
   /** Shows the CRM for a signed-in staff account. */
   const startSession = (data: CRMInitialData & { session: AppSession }) => {
+    setDemoMode(false)
     setSession(data.session)
-    setRole(data.session.role)
-    setSessionName(data.session.name)
-    setSessionEmail(data.session.email)
     setTeamMembers(data.teamMembers)
     setLeads(data.leads)
-    setTasks(data.tasks)
+    setTasks(regroupTasks(data.tasks))
+    setActivityDaily(data.activityDaily)
     setPage('dashboard')
-    setSelected(null)
+    setSelectedId(null)
   }
-  /** Signs in to the sample-data demo, optionally as a real (Google-verified) person. */
-  const demoLogin = (demoRole: Role, profile?: { name: string; email: string }) => {
+  /** Signs in to the sample-data demo (browser only). */
+  const demoLogin = (demoRole: Role) => {
     const member = team.find((item) => item.role === demoRole && item.active)
     if (!member) return
-    const name = profile?.name ?? member.name
-    const email = profile?.email ?? member.email
-    setDemoMode(true)
-    setSession({ id: member.id, name, email, role: member.role, teamId: null, demo: true })
-    setRole(member.role)
-    setSessionName(name)
-    setSessionEmail(email)
+    const sampleLeads = demoLeads()
+    setDemoMode(true, member.name)
+    setSession({ id: member.id, name: member.name, email: member.email, role: member.role, teamId: null, demo: true })
     setTeamMembers(team)
-    setLeads(initialLeads)
-    setTasks(initialTasks)
+    setLeads(sampleLeads)
+    setTasks(demoTasks(sampleLeads))
+    setActivityDaily([])
     setPage('dashboard')
-    setSelected(null)
+    setSelectedId(null)
   }
   const logout = async () => {
     if (session?.demo) setDemoMode(false)
-    else await fetch('/api/app-auth/logout', { method: 'POST' })
+    else await fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
     setSession(null)
-    setSelected(null)
+    setLeads([])
+    setTasks([])
+    setTeamMembers([])
+    setSelectedId(null)
     setPage('dashboard')
   }
-  const handleDesktopAction = (event: React.MouseEvent<HTMLDivElement>) => {
-    const button = (event.target as HTMLElement).closest('button')
-    if (!button || button.disabled) return
-    const label = button.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-    if (label === 'View all') {
-      setPage('leads')
-      showDesktopNotice('Showing all follow-ups')
-    } else if (label.startsWith('Open pipeline')) {
-      setPage('pipeline')
-    } else if (label === 'View team') {
-      setPage('team')
-    } else if (label.includes('Import CSV')) {
-      const input = document.createElement('input')
-      input.type = 'file'
-      input.accept = '.csv,text/csv'
-      input.onchange = () => {
-        const file = input.files?.[0]
-        if (!file) return
-        setLeads((items) => [
-          {
-            ...initialLeads[0],
-            id: Date.now(),
-            name: `Imported lead · ${file.name.replace(/\.csv$/i, '')}`,
-            agent: 'Unassigned',
-          },
-          ...items,
-        ])
-        showDesktopNotice('CSV imported and one preview lead added')
-      }
-      input.click()
-    } else if (button.closest('.bulkbar') && label === 'Assign') {
-      const names = Array.from(document.querySelectorAll('.leads-table tbody input:checked'))
-        .map((input) => input.closest('tr')?.querySelector('.name-cell strong')?.textContent)
-        .filter(Boolean)
-      if (names.length === 0) {
-        showDesktopNotice('Select one or more leads first')
-      } else {
-        const assignedAgent =
-          (document.querySelector('.bulk-agent-select') as HTMLSelectElement | null)?.value ??
-          'Unassigned'
-        void persistBulk(
-          (lead) => names.includes(lead.name),
-          (lead) => ({ ...lead, agent: assignedAgent }),
-          assignedAgent === 'Unassigned'
-            ? `Access revoked for ${names.length} leads`
-            : `${names.length} leads assigned to ${assignedAgent}`,
-        )
-      }
-    } else if (button.closest('.bulkbar') && label === 'Change stage') {
-      const names = Array.from(document.querySelectorAll('.leads-table tbody input:checked'))
-        .map((input) => input.closest('tr')?.querySelector('.name-cell strong')?.textContent)
-        .filter(Boolean)
-      if (names.length === 0) {
-        showDesktopNotice('Select one or more leads first')
-      } else {
-        void persistBulk(
-          (lead) => names.includes(lead.name),
-          (lead) => ({ ...lead, stage: 'Qualified' as Stage }),
-          `${names.length} leads moved to Qualified`,
-        )
-      }
-    } else if (label === 'Archive lead' && selected) {
-      setLeads((items) => items.filter((lead) => lead.id !== selected.id))
-      setSelected(null)
-      showDesktopNotice('Lead archived')
-    } else if (label === 'Mark as lost' && selected) {
-      setLostOpen(true)
-    } else if (label.includes('Add lead') && page === 'pipeline') {
-      setDrawerLead(null)
-      setDrawer(true)
-    } else if (label === 'View profile') {
-      showDesktopNotice('Team profile opened')
-    } else if (['Previous', 'Next', '1', '2', '3'].includes(label)) {
-      showDesktopNotice(`Lead page ${label === 'Next' ? '2' : label === 'Previous' ? '1' : label}`)
-    } else if (button.classList.contains('date-btn')) {
-      showDesktopNotice('Showing the current seven-day reporting period')
-    } else if (button.closest('.task-row') && label) {
-      const lead = leads.find((item) => label.includes(item.name))
-      if (lead) setSelected(lead)
-    }
+  const openAddLead = () => {
+    setDrawerLead(null)
+    setDrawer(true)
   }
+  const navigate = (next: Page, tab?: string) => {
+    setPage(next)
+    setSelectedId(null)
+    if (tab) setLeadsTab(tab)
+  }
+
   if (!session) {
     /** Turns a verified Firebase ID token into an app session. */
     const exchangeToken = async (idToken: string): Promise<LoginFeedback> => {
@@ -3509,31 +3654,36 @@ export default function App({
   if (isMobile) {
     return (
       <MobileApp
-        leads={leads}
-        setLeads={setLeads}
+        leads={visibleLeads}
+        tasks={visibleTasks}
+        setTasks={setTasks}
         role={role}
-        userName={sessionName}
-        userEmail={sessionEmail}
+        userId={session.id}
+        userName={session.name}
+        userEmail={session.email}
         teamMembers={teamMembers}
-        tasks={tasks}
+        activityDaily={activityDaily}
+        alerts={alerts}
+        readIds={readIds}
+        onReadAlerts={markRead}
         onAddUser={addTeamUser}
         onUpdateTeamMember={updateTeamMember}
         onPersistLead={persistLead}
+        onLocalLeadUpdate={updateLeadLocally}
+        onArchived={removeArchived}
+        onRefresh={refresh}
         onLogout={logout}
       />
     )
   }
   return (
-    <div className="app-shell" onClickCapture={handleDesktopAction}>
+    <div className="app-shell">
       <Sidebar
         page={page}
-        setPage={(p) => {
-          setPage(p)
-          setSelected(null)
-        }}
+        setPage={(p) => navigate(p)}
         role={role}
-        userName={sessionName}
-        userEmail={sessionEmail}
+        userName={session.name}
+        userEmail={session.email}
         taskCount={openTaskCount}
         onLogout={logout}
         collapsed={collapsed}
@@ -3542,96 +3692,99 @@ export default function App({
         setMobileOpen={setMobileOpen}
       />
       <div className={`app-main ${collapsed ? 'wide' : ''}`}>
-        <Topbar role={role} userName={sessionName} setMobileOpen={setMobileOpen} />
+        <Topbar
+          role={role}
+          userName={session.name}
+          setMobileOpen={setMobileOpen}
+          alerts={alerts}
+          readIds={readIds}
+          onRead={markRead}
+          onOpenAlert={(alert) => {
+            if (alert.leadId != null) setSelectedId(alert.leadId)
+          }}
+        />
+        {session.demo && (
+          <p className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            Demo mode · sample data only, nothing is saved. Sign in with your account for real data.
+          </p>
+        )}
         <main className="content">
           {selected ? (
             <LeadDetail
+              key={String(selected.id)}
               lead={selected}
               role={role}
               agents={teamMembers}
-              onBack={() => setSelected(null)}
-              onStage={(stage) => {
-                void persistLead({ ...selected, stage }, `Moved ${selected.name} to ${stage}`)
-              }}
-              onAssignment={(agent) => {
-                void persistLead(
-                  { ...selected, agent },
-                  agent === 'Unassigned'
-                    ? `Agent access revoked for ${selected.name}`
-                    : `${selected.name} assigned to ${agent}`,
-                )
-              }}
+              tasks={visibleTasks}
+              setTasks={setTasks}
+              currentUserId={session.id}
+              onBack={() => setSelectedId(null)}
               onEdit={() => {
                 setDrawerLead(selected)
                 setDrawer(true)
               }}
-              properties={leadProperties[String(selected.id)] ?? defaultInterestedProperties}
-              onSaveProperty={(property) =>
-                setLeadProperties((current) => {
-                  const list = current[String(selected.id)] ?? defaultInterestedProperties
-                  const exists = list.some((item) => item.id === property.id)
-                  return {
-                    ...current,
-                    [String(selected.id)]: exists
-                      ? list.map((item) => (item.id === property.id ? property : item))
-                      : [...list, property],
-                  }
-                })
-              }
-              tasks={tasks}
-              setTasks={setTasks}
+              onSaveLead={persistLead}
+              onLocalUpdate={updateLeadLocally}
+              onArchived={removeArchived}
+              notify={showNotice}
             />
           ) : (
             <>
               {page === 'dashboard' && (
                 <Dashboard
                   role={role}
-                  userName={sessionName}
+                  userName={session.name}
                   leads={visibleLeads}
                   agents={teamMembers}
-                  onOpenLead={setSelected}
+                  onOpenLead={(lead) => setSelectedId(lead.id)}
                   onAssign={(lead, agent) => {
                     void persistLead(
-                      { ...lead, agent },
-                      agent === 'Unassigned'
-                        ? `${lead.name} access revoked`
-                        : `${lead.name} assigned to ${agent}`,
+                      withAgent(lead, agent),
+                      agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`,
                     )
                   }}
+                  onNavigate={navigate}
+                  onAddLead={openAddLead}
                 />
               )}
               {page === 'leads' && (
                 <LeadsPage
                   leads={visibleLeads}
                   role={role}
-                  currentUserName={sessionName}
+                  currentUserId={session.id}
                   agents={teamMembers}
-                  onOpen={setSelected}
-                  onAdd={() => {
-                    setDrawerLead(null)
-                    setDrawer(true)
+                  initialTab={leadsTab}
+                  onOpen={(lead) => setSelectedId(lead.id)}
+                  onAdd={openAddLead}
+                  onBulk={persistBulk}
+                  onImported={(message) => {
+                    showNotice(message)
+                    void refresh()
                   }}
                 />
               )}
               {page === 'pipeline' && (
                 <PipelinePage
                   leads={visibleLeads}
-                  onOpen={setSelected}
-                  onAdd={() => {
-                    setDrawerLead(null)
-                    setDrawer(true)
+                  agents={teamMembers}
+                  role={role}
+                  onOpen={(lead) => setSelectedId(lead.id)}
+                  onAdd={openAddLead}
+                  onMove={(lead, stage) => {
+                    if (stage === 'Lost') return
+                    void persistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
                   }}
                 />
               )}
               {page === 'tasks' && (
                 <TasksPage
-                  tasks={tasks}
+                  tasks={visibleTasks}
                   setTasks={setTasks}
                   leads={visibleLeads}
-                  onOpenLead={(name) => {
-                    const lead = leads.find((item) => item.name === name)
-                    if (lead) setSelected(lead)
-                    else showDesktopNotice('This task is not linked to an active lead')
+                  currentUserId={session.id}
+                  onOpenLead={(leadId) => {
+                    if (visibleLeads.some((lead) => sameId(lead.id, leadId))) setSelectedId(leadId)
+                    else showNotice('This task is not linked to a lead you can open')
                   }}
                 />
               )}
@@ -3639,94 +3792,45 @@ export default function App({
                 <TeamPage
                   role={role}
                   members={teamMembers}
+                  openTasks={openTasksByAssignee(tasks)}
                   onAddUser={addTeamUser}
                   onUpdateMember={updateTeamMember}
                 />
               )}
-              {page === 'settings' && role === 'Admin' && <SettingsPage userEmail={sessionEmail} />}
-              {page === 'more' && <DesktopMorePage leads={visibleLeads} role={role} />}
+              {page === 'settings' && <SettingsPage userEmail={session.email} />}
             </>
           )}
         </main>
       </div>
       {drawer && (
         <LeadDrawer
+          key={drawerLead ? String(drawerLead.id) : 'new'}
           role={role}
-          currentUserName={sessionName}
+          currentUser={{ id: session.id, name: session.name }}
           agents={teamMembers}
           lead={drawerLead ?? undefined}
           onClose={() => setDrawer(false)}
-          onSave={(savedLead) => {
-            void persistLead(
-              {
-                ...savedLead,
-                id: drawerLead?.id ?? `new-${crypto.randomUUID()}`,
-                teamId: drawerLead?.teamId ?? session.teamId,
-              },
-              drawerLead ? 'Lead information updated' : 'Lead added',
-            ).then((saved) => {
-              if (!saved) return
-              setDrawer(false)
-              setDrawerLead(null)
-            })
+          onSave={async (lead) => {
+            const result = await saveLeadAction({ ...lead, teamId: lead.teamId ?? session.teamId })
+            if (!result.ok) return result.error
+            const saved = result.data
+            setLeads((items) =>
+              items.some((item) => sameId(item.id, lead.id))
+                ? items.map((item) => (sameId(item.id, lead.id) ? saved : item))
+                : [saved, ...items],
+            )
+            setDrawer(false)
+            setDrawerLead(null)
+            showNotice(drawerLead ? 'Lead information updated' : `${saved.name} added`)
+            return null
           }}
         />
       )}
-      {lostOpen && selected && (
-        <>
-          <button
-            className="modal-scrim"
-            onClick={() => setLostOpen(false)}
-            aria-label="Close lost lead dialog"
-          />
-          <section className="desktop-modal" role="dialog" aria-modal="true">
-            <div className="desktop-modal-head">
-              <div>
-                <span>LEAD OUTCOME</span>
-                <h2>Mark {selected.name} as lost</h2>
-              </div>
-              <button onClick={() => setLostOpen(false)}>
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="desktop-modal-body">
-              <label className="full">
-                Lost reason
-                <select value={lostReason} onChange={(event) => setLostReason(event.target.value)}>
-                  <option value="">Select a required reason</option>
-                  <option>Budget mismatch</option>
-                  <option>Purchased elsewhere</option>
-                  <option>Unable to contact</option>
-                  <option>Timeline changed</option>
-                  <option>Not interested</option>
-                </select>
-              </label>
-            </div>
-            <div className="desktop-modal-footer">
-              <button className="outline-btn" onClick={() => setLostOpen(false)}>
-                Cancel
-              </button>
-              <button
-                className="primary-btn"
-                disabled={!lostReason}
-                onClick={() => {
-                  void persistLead(
-                    { ...selected, stage: 'Lost' as Stage },
-                    `Lead marked lost · ${lostReason}`,
-                  ).then((saved) => {
-                    if (!saved) return
-                    setLostReason('')
-                    setLostOpen(false)
-                  })
-                }}
-              >
-                Mark as lost
-              </button>
-            </div>
-          </section>
-        </>
+      {desktopNotice && (
+        <div className="desktop-toast" role="status">
+          {desktopNotice}
+        </div>
       )}
-      {desktopNotice && <div className="desktop-toast">{desktopNotice}</div>}
     </div>
   )
 }

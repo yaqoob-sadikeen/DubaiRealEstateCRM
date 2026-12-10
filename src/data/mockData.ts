@@ -1,3 +1,5 @@
+import { formatDateTime, formatRelative, isPast, isToday } from '@/lib/dubai-time'
+
 export type Role = 'Admin' | 'Manager' | 'Agent'
 export type Stage = 'New' | 'Contacted' | 'Qualified' | 'Viewing' | 'Negotiation' | 'Won' | 'Lost'
 
@@ -30,14 +32,22 @@ export type Lead = {
   source: string
   stage: Stage
   budget: number
-  currency: 'AED' | 'INR' | 'LKR'
+  /** Optional lower end of the budget; `budget` is the maximum. */
+  budgetMin?: number | null
+  currency: 'AED' | 'USD' | 'GBP' | 'EUR' | 'INR' | 'LKR'
   purpose: 'End-use' | 'Investment' | 'Both'
+  /** Display name of the assigned agent, or "Unassigned". */
   agent: string
   agentId?: string | number | null
   teamId?: string | number | null
   nextFollowUp: string
   nextFollowUpISO?: string | null
   lastContacted: string
+  lastContactedISO?: string | null
+  createdAtISO?: string | null
+  /** WhatsApp number when different from the phone. */
+  whatsapp?: string
+  lostReason?: string | null
   residence: string
   language: string
   area: string
@@ -517,117 +527,111 @@ const baseLeads: Array<
   ],
 ]
 
-export const initialLeads: Lead[] = baseLeads.map((l, index) => ({
-  id: index + 1,
-  name: l[0],
-  nationality: l[1],
-  flag: l[2],
-  phone: l[3],
-  email: `${l[0].toLowerCase().replaceAll(' ', '.')}@example.com`,
-  source: l[4],
-  stage: l[5],
-  budget: l[6],
-  currency: l[7],
-  purpose: l[8],
-  agent: l[9],
-  area: l[10],
-  language: l[11],
-  nextFollowUp:
-    index % 4 === 0
-      ? 'Today, 2:30 PM'
-      : index % 4 === 1
-        ? 'Today, 4:00 PM'
-        : `May ${22 + (index % 7)}, 10:00 AM`,
-  lastContacted: index % 3 === 0 ? '2 hours ago' : index % 3 === 1 ? 'Yesterday' : '3 days ago',
-  residence:
-    index % 3 === 0
-      ? 'UAE'
-      : l[1] === 'Indian'
-        ? 'India'
-        : l[1] === 'Sri Lankan'
-          ? 'Sri Lanka'
-          : 'UAE',
-  bedrooms: `${1 + (index % 4)} BR`,
-  financing: index % 3 === 0 ? 'Mortgage' : index % 3 === 1 ? 'Cash' : 'Unknown',
-  goldenVisa: l[6] >= 2000000 && l[7] === 'AED',
-  overdue: index % 5 === 0 || index === 3,
-  sourceDetail:
-    l[4] === 'Meta Ads'
-      ? 'Q2 Investor Campaign'
-      : l[4] === 'Roadshow'
-        ? 'Mumbai Investor Roadshow'
-        : 'Marina listing enquiry',
-}))
+/** Sample leads for the one-click demo logins, dated relative to now. */
+export function demoLeads(now: Date = new Date()): Lead[] {
+  const hour = 60 * 60 * 1000
+  const day = 24 * hour
+  return baseLeads.map((l, index) => {
+    const member = team.find((item) => item.name === l[9])
+    const followUp = new Date(
+      now.getTime() + (index % 5 === 0 ? -day : index % 4 === 0 ? 2 * hour : (1 + (index % 6)) * day),
+    )
+    const contacted = new Date(now.getTime() - ((index % 3) + 1) * 20 * hour)
+    return {
+      id: index + 1,
+      name: l[0],
+      nationality: l[1],
+      flag: l[2],
+      phone: l[3],
+      email: `${l[0].toLowerCase().replaceAll(' ', '.')}@example.com`,
+      source: l[4],
+      stage: l[5],
+      budget: l[6],
+      currency: l[7],
+      purpose: l[8],
+      agent: l[9],
+      agentId: member?.id ?? null,
+      area: l[10],
+      language: l[11],
+      nextFollowUp: formatDateTime(followUp),
+      nextFollowUpISO: followUp.toISOString(),
+      lastContacted: formatRelative(contacted),
+      lastContactedISO: contacted.toISOString(),
+      createdAtISO: new Date(now.getTime() - (index % 20) * day).toISOString(),
+      residence:
+        index % 3 === 0
+          ? 'UAE'
+          : l[1] === 'Indian'
+            ? 'India'
+            : l[1] === 'Sri Lankan'
+              ? 'Sri Lanka'
+              : 'UAE',
+      bedrooms: `${1 + (index % 4)} BR`,
+      financing: index % 3 === 0 ? 'Mortgage' : index % 3 === 1 ? 'Cash' : 'Unknown',
+      goldenVisa: l[6] >= 2000000 && l[7] === 'AED',
+      overdue: followUp.getTime() < now.getTime(),
+      sourceDetail:
+        l[4] === 'Meta Ads'
+          ? 'Q2 Investor Campaign'
+          : l[4] === 'Roadshow'
+            ? 'Mumbai Investor Roadshow'
+            : 'Marina listing enquiry',
+    }
+  })
+}
 
 export type TaskItem = {
   id: string | number
   title: string
+  /** Lead name for display, or "General". */
   lead: string
   leadId?: string | number | null
+  assigneeId?: string | number | null
   group: 'Overdue' | 'Today' | 'Upcoming' | 'Completed'
   due: string
   dueAt?: string
   done: boolean
 }
 
-export const initialTasks: TaskItem[] = [
-  {
-    id: 1,
-    title: 'Send payment plan comparison',
-    lead: 'Aarav Malhotra',
-    group: 'Overdue',
-    due: 'Yesterday, 4:00 PM',
-    done: false,
-  },
-  {
-    id: 2,
-    title: 'Confirm viewing at Marina Gate',
-    lead: 'Anushka Fernando',
-    group: 'Overdue',
-    due: 'Yesterday, 6:30 PM',
-    done: false,
-  },
-  {
-    id: 3,
-    title: 'Call about mortgage pre-approval',
-    lead: 'Dilani Jayawardena',
-    group: 'Today',
-    due: 'Today, 11:00 AM',
-    done: false,
-  },
-  {
-    id: 4,
-    title: 'Share floor plans',
-    lead: 'Vikram Iyer',
-    group: 'Today',
-    due: 'Today, 2:30 PM',
-    done: false,
-  },
-  {
-    id: 5,
-    title: 'Prepare offer summary',
-    lead: 'Oliver Bennett',
-    group: 'Upcoming',
-    due: 'Tomorrow, 10:00 AM',
-    done: false,
-  },
-  {
-    id: 6,
-    title: 'Send Downtown shortlist',
-    lead: 'Rohan Gupta',
-    group: 'Upcoming',
-    due: 'May 26, 1:00 PM',
-    done: false,
-  },
-  {
-    id: 7,
-    title: 'Log roadshow notes',
-    lead: 'Nimal Senanayake',
-    group: 'Completed',
-    due: 'May 19, 3:00 PM',
-    done: true,
-  },
-]
+/** Sample tasks for the demo logins, linked to demo leads by id. */
+export function demoTasks(leads: Lead[], now: Date = new Date()): TaskItem[] {
+  const hour = 60 * 60 * 1000
+  const plan: Array<[string, number, number, boolean]> = [
+    ['Send payment plan comparison', 0, -20, false],
+    ['Confirm viewing at Marina Gate', 1, -4, false],
+    ['Call about mortgage pre-approval', 2, 3, false],
+    ['Share floor plans', 3, 5, false],
+    ['Prepare offer summary', 4, 26, false],
+    ['Send Downtown shortlist', 5, 72, false],
+    ['Log roadshow notes', 6, -48, true],
+  ]
+  return plan.map(([title, leadIndex, offsetHours, done], index) => {
+    const lead = leads[leadIndex]
+    const dueAt = new Date(now.getTime() + offsetHours * hour).toISOString()
+    return {
+      id: index + 1,
+      title,
+      lead: lead?.name ?? 'General',
+      leadId: lead?.id ?? null,
+      assigneeId: lead?.agentId ?? null,
+      group: taskGroup({ dueAt, done }, now),
+      due: formatDateTime(dueAt),
+      dueAt,
+      done,
+    }
+  })
+}
+
+/** Which task section a task belongs in right now (Dubai time). */
+export function taskGroup(
+  task: { dueAt?: string | null; done: boolean },
+  now: Date = new Date(),
+): TaskItem['group'] {
+  if (task.done) return 'Completed'
+  if (!task.dueAt) return 'Upcoming'
+  if (isPast(task.dueAt, now)) return 'Overdue'
+  return isToday(task.dueAt, now) ? 'Today' : 'Upcoming'
+}
 
 export const sources = [
   'Bayut',
@@ -638,12 +642,45 @@ export const sources = [
   'Referral',
   'Roadshow',
 ]
+
+/** Common Dubai communities for the "preferred areas" picker. */
 export const areas = [
   'Dubai Marina',
+  'Downtown',
   'Business Bay',
   'JVC',
-  'Downtown',
+  'JLT',
+  'JBR',
   'Dubai Hills',
   'Palm Jumeirah',
-  'Dubai Creek',
+  'Dubai Creek Harbour',
+  'Emaar Beachfront',
+  'MBR City',
+  'Sobha Hartland',
+  'Arabian Ranches',
+  'DAMAC Hills',
+  'Al Furjan',
+  'Town Square',
+  'Dubai South',
+  'Meydan',
+  'City Walk',
+  'Bluewaters',
+  'Al Barsha',
+  'Jumeirah',
+]
+
+/** Languages for the "preferred language" picker. */
+export const languages = [
+  'English',
+  'Arabic',
+  'Hindi',
+  'Urdu',
+  'Malayalam',
+  'Tamil',
+  'Sinhala',
+  'Russian',
+  'Chinese',
+  'French',
+  'German',
+  'Persian',
 ]

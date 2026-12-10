@@ -4,8 +4,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { popoverClass, useDismiss, useFloating } from '@/lib/floating'
+import { addDaysToKey, dayLabel, dubaiDayKey, dubaiParts, isoFromDubai, isPast } from '@/lib/dubai-time'
 
-/** A due date as a local calendar day (YYYY-MM-DD) plus an optional 24h time (HH:mm). */
+/** A due date as a Dubai calendar day (YYYY-MM-DD) plus an optional 24h time (HH:mm). */
 export type DueValue = { date: string; time: string }
 
 // ---------- date & time helpers ----------
@@ -44,52 +45,29 @@ export const parseTime = (input: string): string | null => {
   return `${pad(hours)}:${pad(minutes)}`
 }
 
-/** Converts a due value to an ISO timestamp. A date without a time is stored at midday. */
-export const dueToISO = ({ date, time }: DueValue) => {
-  if (!date) return ''
-  const day = fromKey(date)
-  const [h, m] = (time || '12:00').split(':').map(Number)
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).toISOString()
-}
+/** Converts a due value (Dubai time) to an ISO timestamp. A date without a time is stored at midday. */
+export const dueToISO = ({ date, time }: DueValue) => (date ? isoFromDubai(date, time || '12:00') : '')
 
-/** Reads an ISO timestamp back into a due value (local time). */
+/** Reads an ISO timestamp back into a due value in Dubai time. */
 export const dueFromISO = (iso?: string | null): DueValue => {
   if (!iso) return { date: '', time: '' }
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return { date: '', time: '' }
-  return { date: dateKey(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+  return dubaiParts(d)
 }
 
 /** "Today, 2:30 PM", "Tomorrow", "Mon, 8 Dec, 9:00 AM" */
 export const formatDueLabel = ({ date, time }: DueValue) => {
   if (!date) return 'No due date'
-  const day = fromKey(date)
-  const today = new Date()
-  const key = dateKey(day)
-  const dayLabel =
-    key === dateKey(today)
-      ? 'Today'
-      : key === dateKey(addDays(today, 1))
-        ? 'Tomorrow'
-        : key === dateKey(addDays(today, -1))
-          ? 'Yesterday'
-          : day.toLocaleDateString('en-GB', {
-              weekday: 'short',
-              day: 'numeric',
-              month: 'short',
-              ...(day.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
-            })
-  return time ? `${dayLabel}, ${formatTime(time)}` : dayLabel
+  const label = dayLabel(date)
+  return time ? `${label}, ${formatTime(time)}` : label
 }
 
 /** Which task section a due value belongs in right now. */
 export const groupForDue = ({ date, time }: DueValue): 'Overdue' | 'Today' | 'Upcoming' => {
   if (!date) return 'Upcoming'
-  const day = fromKey(date)
-  const [h, m] = (time || '23:59').split(':').map(Number)
-  const due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m)
-  if (due < new Date()) return 'Overdue'
-  return date === dateKey(new Date()) ? 'Today' : 'Upcoming'
+  if (isPast(isoFromDubai(date, time || '23:59'))) return 'Overdue'
+  return date === dubaiDayKey() ? 'Today' : 'Upcoming'
 }
 
 const TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => `${pad(Math.floor(i / 2))}:${i % 2 ? '30' : '00'}`)
@@ -105,9 +83,9 @@ function Calendar({
   value: string
   onPick: (key: string) => void
 }) {
-  const todayKey = dateKey(new Date())
+  const todayKey = dubaiDayKey()
   const [month, setMonth] = useState(() => {
-    const base = value ? fromKey(value) : new Date()
+    const base = fromKey(value || todayKey)
     return new Date(base.getFullYear(), base.getMonth(), 1)
   })
   const days = useMemo(() => {
@@ -188,7 +166,7 @@ function Calendar({
             type="button"
             key={label}
             className="flex-1 rounded-md border border-[var(--line)] px-1.5 py-1.5 text-[11px] font-medium hover:bg-[var(--picker-hover)]"
-            onClick={() => onPick(dateKey(addDays(new Date(), Number(offset))))}
+            onClick={() => onPick(addDaysToKey(todayKey, Number(offset)))}
           >
             {label}
           </button>

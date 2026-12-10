@@ -85,3 +85,34 @@ export const countryByName = (name: string) => countries.find((c) => c.name === 
 export const countryForDial = (dial: string, residence?: string) =>
   countries.find((c) => c.dial === dial && c.name === residence) ??
   countries.find((c) => c.dial === dial)
+
+/** "AE" → 🇦🇪 */
+export const flagEmoji = (iso: string) =>
+  /^[A-Z]{2}$/.test(iso)
+    ? String.fromCodePoint(...[...iso].map((char) => 0x1f1e6 + char.charCodeAt(0) - 65))
+    : '🏳️'
+
+// Nationalities saved before the country list existed were demonyms.
+const LEGACY_NATIONALITIES: Record<string, string> = {
+  Indian: 'IN',
+  'Sri Lankan': 'LK',
+  British: 'GB',
+  Russian: 'RU',
+  Emirati: 'AE',
+  Pakistani: 'PK',
+  American: 'US',
+  Chinese: 'CN',
+}
+
+/** The country for a stored nationality (country name, or an older demonym). */
+export const countryForNationality = (nationality?: string | null) => {
+  if (!nationality) return undefined
+  const legacy = LEGACY_NATIONALITIES[nationality]
+  return legacy ? countryByIso(legacy) : countryByName(nationality)
+}
+
+/** Flag for a stored nationality, or a neutral flag when unknown. */
+export const nationalityFlag = (nationality?: string | null) => {
+  const country = countryForNationality(nationality)
+  return country ? flagEmoji(country.iso) : '🏳️'
+}

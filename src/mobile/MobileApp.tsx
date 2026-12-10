@@ -1,19 +1,30 @@
+'use client'
+
 import Image from 'next/image'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
+  archiveLeadAction,
+  deleteLeadPropertyAction,
   saveActivityAction,
+  saveLeadPropertyAction,
   savePrivateNoteAction,
   saveTaskAction,
+  setTaskStatusAction,
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import { Icon } from '../components/Icon'
 import { sendPasswordReset } from '@/lib/firebase-client'
-import { countryByIso, countryByName } from '../data/countries'
+import {
+  countryByIso,
+  countryByName,
+  countryForNationality,
+  nationalityFlag,
+} from '../data/countries'
 import { CountryPicker } from '../components/CountryPicker'
 import { useCountryPair } from '@/lib/use-country-pair'
 import {
-  dateKey,
   DueDateTimePicker,
+  dueFromISO,
   dueToISO,
   type DueValue,
   formatDueLabel,
@@ -21,8 +32,7 @@ import {
 } from '../components/DueDateTimePicker'
 import {
   areas,
-  initialLeads,
-  initialTasks,
+  languages,
   Lead,
   Role,
   sources,
@@ -31,35 +41,46 @@ import {
   TaskItem,
   TeamMember,
 } from '../data/mockData'
-import { FeatureKey, FeaturePage, LeadBoard, LeadCalendar, MobileMore } from './MobileFeatures'
+import { CalendarView, FeatureKey, FeaturePage, LeadBoard, MobileMore } from './MobileFeatures'
+import {
+  dashboardStats,
+  followUpsDue,
+  isUnassigned,
+  openTasksByAssignee,
+  regroupTasks,
+  sourceCounts,
+  stageCounts,
+  type Alert,
+} from '@/lib/crm-insights'
+import type { ActivityKind, DailyCount, LeadActivity, LeadProperty } from '@/lib/crm-types'
+import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
+import { addDaysToKey, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
+import { formatBudget, formatMoney, toAED } from '@/lib/money'
+import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
-type Sheet =
-  | 'quick'
-  | 'filters'
-  | 'call'
-  | 'email'
-  | 'meeting'
-  | 'lead'
-  | 'task'
-  | 'note'
-  | 'edit'
-  | 'actions'
-  | null
-type ActivityEntry = { type: 'Call' | 'Email' | 'Meeting'; note: string; when: string }
-type LeadFilters = { stage: string; source: string; agent: string; overdue: boolean }
+type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | null
+type LeadFilters = { stage: string; source: string; agentId: string; overdue: boolean }
 
 type MobileAppProps = {
   leads: Lead[]
-  setLeads: React.Dispatch<React.SetStateAction<Lead[]>>
+  tasks: TaskItem[]
+  setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
   role: Role
+  userId: string | number
   userName: string
   userEmail: string
   teamMembers: TeamMember[]
-  tasks: TaskItem[]
+  activityDaily: DailyCount[]
+  alerts: Alert[]
+  readIds: Set<string>
+  onReadAlerts: (ids: string[]) => void
   onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
   onUpdateTeamMember: (member: TeamMember) => void
   onPersistLead: (lead: Lead, successMessage: string) => Promise<boolean>
+  onLocalLeadUpdate: (lead: Lead) => void
+  onArchived: (lead: Lead) => void
+  onRefresh: () => Promise<boolean>
   onLogout: () => void
 }
 
@@ -74,29 +95,53 @@ const titles: Record<MobilePage, string> = {
   more: 'More',
 }
 
-const money = (value: number, currency: string) =>
-  `${new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value)} ${currency}`
+const ALL_STAGES = Object.keys(stageColors) as Stage[]
+const LOST_REASONS = [
+  'Budget mismatch',
+  'Purchased elsewhere',
+  'Unable to contact',
+  'Timeline changed',
+  'Not interested',
+  'Duplicate enquiry',
+]
+const LOG_TYPES: ActivityKind[] = ['call', 'whatsapp', 'email', 'meeting', 'viewing', 'note']
+const ACTIVITY_ICONS: Record<ActivityKind, string> = {
+  note: 'edit',
+  call: 'phone',
+  whatsapp: 'message',
+  email: 'message',
+  meeting: 'calendar',
+  viewing: 'calendar',
+}
 
-const toAED = (value: number, currency: Lead['currency']) =>
-  currency === 'AED' ? value : Math.round(value / (currency === 'INR' ? 22.6 : 89.4))
+const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
+const activeAgents = (members: TeamMember[]) =>
+  members.filter((member) => member.role === 'Agent' && member.active).sort((a, b) => a.name.localeCompare(b.name))
+const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+  ...lead,
+  agent: member?.name ?? 'Unassigned',
+  agentId: member?.id ?? null,
+})
+const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
+const telLink = (lead: Lead) => `tel:${lead.phone.replace(/\s/g, '')}`
+const fileSize = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+/** Tomorrow at 10:00 Dubai time (used by "Snooze"). */
+const tomorrowMorning = () => isoFromDubai(addDaysToKey(dubaiDayKey(), 1), '10:00')
 
 function MobileBudget({ lead }: { lead: Lead }) {
+  if (!lead.budget) return <span className="m-budget-value">—</span>
   return (
     <span className="m-budget-value">
-      <strong>{money(lead.budget, lead.currency)}</strong>
-      {lead.currency !== 'AED' && (
-        <small>≈ {money(toAED(lead.budget, lead.currency), 'AED')}</small>
-      )}
+      <strong>{formatMoney(lead.budget, lead.currency)}</strong>
+      {lead.currency !== 'AED' && <small>≈ {formatMoney(toAED(lead.budget, lead.currency))}</small>}
     </span>
   )
 }
 
 function MobileBadge({ stage }: { stage: Stage }) {
   return (
-    <span
-      className="m-stage"
-      style={{ color: stageColors[stage], background: `${stageColors[stage]}18` }}
-    >
+    <span className="m-stage" style={{ color: stageColors[stage], background: `${stageColors[stage]}18` }}>
       <i style={{ background: stageColors[stage] }} />
       {stage}
     </span>
@@ -115,39 +160,39 @@ function MobileAvatar({ name }: { name: string }) {
   )
 }
 
-function MobileAgentPicker({
+/** Agent dropdown keyed by id. */
+function MobileAgentSelect({
   value,
   agents,
   onChange,
-  id,
+  label,
 }: {
-  value: string
+  value: string | number | null | undefined
   agents: TeamMember[]
-  onChange: (agent: string) => void
-  id: string
+  onChange: (agent: TeamMember | null) => void
+  label: string
 }) {
-  const sorted = agents
-    .filter((member) => member.role === 'Agent' && member.active)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  const options = activeAgents(agents)
+  const current = value != null ? String(value) : ''
   return (
     <div className="m-agent-picker">
-      <Icon name="search" size={16} />
-      <input
-        list={id}
-        value={value === 'Unassigned' ? '' : value}
-        onChange={(event) => onChange(event.target.value || 'Unassigned')}
-        placeholder="Search agents"
-      />
-      <datalist id={id}>
-        {sorted.map((member) => (
-          <option value={member.name} key={member.id} />
+      <Icon name="users" size={16} />
+      <select
+        aria-label={label}
+        value={current}
+        onChange={(event) => onChange(options.find((m) => String(m.id) === event.target.value) ?? null)}
+        className="min-w-0 flex-1 bg-transparent outline-none"
+      >
+        <option value="">Unassigned</option>
+        {current && !options.some((m) => String(m.id) === current) && (
+          <option value={current}>Current agent (inactive)</option>
+        )}
+        {options.map((member) => (
+          <option value={String(member.id)} key={member.id}>
+            {member.name}
+          </option>
         ))}
-      </datalist>
-      {value !== 'Unassigned' && (
-        <button type="button" onClick={() => onChange('Unassigned')}>
-          Revoke
-        </button>
-      )}
+      </select>
     </div>
   )
 }
@@ -163,10 +208,15 @@ function BottomSheet({
   children: React.ReactNode
   full?: boolean
 }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   return (
     <>
       <button className="m-sheet-scrim" onClick={onClose} aria-label="Close sheet" />
-      <section className={`m-sheet ${full ? 'm-sheet-full' : ''}`} role="dialog" aria-modal="true">
+      <section className={`m-sheet ${full ? 'm-sheet-full' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="m-sheet-grab" />
         <header>
           <h2>{title}</h2>
@@ -182,7 +232,7 @@ function BottomSheet({
 
 function OfflineBanner({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="m-offline">
+    <div className="m-offline" role="status">
       <Icon name="lock" size={16} />
       <span>
         <strong>You’re offline.</strong> Changes can’t be saved until you reconnect.
@@ -200,12 +250,13 @@ function InstallBanner() {
   useEffect(() => {
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent)
     const standalone = window.matchMedia('(display-mode: standalone)').matches
+    const dismissed = localStorage.getItem('svish-install-dismissed') === '1'
     setIos(isIos)
-    setVisible(isIos && !standalone)
+    setVisible(isIos && !standalone && !dismissed)
     const handler = (event: Event) => {
       event.preventDefault()
       setPrompt(event)
-      setVisible(true)
+      if (!dismissed) setVisible(true)
     }
     window.addEventListener('beforeinstallprompt', handler)
     return () => window.removeEventListener('beforeinstallprompt', handler)
@@ -222,12 +273,17 @@ function InstallBanner() {
       <Image src="/icon-192.png" alt="" width={48} height={48} unoptimized />
       <div>
         <strong>Install Svish CRM</strong>
-        <span>
-          {ios ? 'Tap Share, then Add to Home Screen.' : 'Keep your workspace one tap away.'}
-        </span>
+        <span>{ios ? 'Tap Share, then Add to Home Screen.' : 'Keep your workspace one tap away.'}</span>
       </div>
       {!ios && <button onClick={install}>Install</button>}
-      <button className="m-install-close" onClick={() => setVisible(false)} aria-label="Dismiss">
+      <button
+        className="m-install-close"
+        onClick={() => {
+          localStorage.setItem('svish-install-dismissed', '1')
+          setVisible(false)
+        }}
+        aria-label="Dismiss"
+      >
         <Icon name="x" size={16} />
       </button>
     </aside>
@@ -238,60 +294,84 @@ function MobileHome({
   leads,
   role,
   agents,
+  pins,
   openLead,
   onAssign,
+  goTo,
 }: {
   leads: Lead[]
   role: Role
   agents: TeamMember[]
+  pins: string[]
   openLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: string) => void
+  onAssign: (lead: Lead, agent: TeamMember | null) => void
+  goTo: (page: MobilePage) => void
 }) {
-  const [favorites, setFavorites] = useState<Array<string | number>>([])
-  const followups = leads
-    .filter((lead) => lead.nextFollowUp.startsWith('Today') || lead.overdue)
-    .slice(0, 6)
-  const stageList = (Object.keys(stageColors) as Stage[]).filter((stage) => stage !== 'Lost')
+  const stats = dashboardStats(leads)
+  const followups = followUpsDue(leads).slice(0, 8)
+  const stages = stageCounts(leads, ALL_STAGES.filter((stage) => stage !== 'Lost'))
+  const maxStage = Math.max(1, ...stages.map((s) => s.count))
+  const bySource = sourceCounts(leads, sources)
+  const maxSource = Math.max(1, ...bySource.bySource.map((s) => s.count))
+  const pinned = pins.map((id) => leads.find((lead) => String(lead.id) === id)).filter(Boolean) as Lead[]
+  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Won' && lead.stage !== 'Lost')
+  const assignable = activeAgents(agents)
   return (
     <div className="m-page">
+      {leads.length === 0 && (
+        <section className="m-card mb-3 p-5 text-center">
+          <h2 className="text-base font-semibold">Welcome to Svish CRM</h2>
+          <p className="mt-1 text-sm text-[var(--m-muted)]">Tap the + button below to add your first lead.</p>
+        </section>
+      )}
       <section className="m-section-head">
         <div>
           <span>TODAY</span>
           <h2>Follow-ups due</h2>
         </div>
-        <strong>{followups.length}</strong>
+        <strong>{stats.dueToday}</strong>
       </section>
-      <div className="m-followup-carousel">
-        {followups.map((lead) => (
-          <article className="m-followup-card" key={lead.id} onClick={() => openLead(lead)}>
-            <div className="m-followup-top">
-              <span className="m-flag">{lead.flag}</span>
-              <MobileBadge stage={lead.stage} />
-            </div>
-            <h3>{lead.name}</h3>
-            <p>Last contacted {lead.lastContacted}</p>
-            <div className="m-followup-actions">
-              <a href={`tel:${lead.phone}`} onClick={(event) => event.stopPropagation()}>
-                <Icon name="phone" /> Call
-              </a>
-              <a
-                href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
-                target="_blank"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <Icon name="message" /> WhatsApp
-              </a>
-            </div>
-          </article>
-        ))}
-      </div>
+      {followups.length === 0 ? (
+        <p className="m-empty mb-3 text-sm text-[var(--m-muted)]">Nothing due today.</p>
+      ) : (
+        <div className="m-followup-carousel">
+          {followups.map((lead) => (
+            <article className="m-followup-card" key={lead.id} onClick={() => openLead(lead)}>
+              <div className="m-followup-top">
+                <span className="m-flag">{lead.flag}</span>
+                <MobileBadge stage={lead.stage} />
+              </div>
+              <h3>{lead.name}</h3>
+              <p>
+                {lead.overdue ? 'Overdue · ' : ''}
+                {formatDateTime(lead.nextFollowUpISO)}
+              </p>
+              <div className="m-followup-actions">
+                <a href={telLink(lead)} onClick={(event) => event.stopPropagation()}>
+                  <Icon name="phone" /> Call
+                </a>
+                <a
+                  href={whatsappLink(lead)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Icon name="message" /> WhatsApp
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
       <div className="m-stat-row">
-        {[
-          ['New leads', '18', 'users'],
-          ['Due today', '7', 'phone'],
-          ['Viewings', '9', 'calendar'],
-          ['Deals', '6', 'briefcase'],
-        ].map(([label, value, icon]) => (
+        {(
+          [
+            ['New this week', stats.newThisWeek, 'users'],
+            ['Overdue', stats.overdue, 'phone'],
+            ['Viewing', stats.viewingStage, 'calendar'],
+            ['Negotiating', stats.negotiating, 'briefcase'],
+          ] as const
+        ).map(([label, value, icon]) => (
           <article key={label}>
             <Icon name={icon} />
             <span>{label}</span>
@@ -301,60 +381,27 @@ function MobileHome({
       </div>
       <section className="m-home-block">
         <header>
-          <h2>Suggested for you</h2>
-          <span>Priority actions</span>
+          <h2>Pinned leads</h2>
+          <span>{pinned.length} pinned</span>
         </header>
-        <div className="m-card m-suggestions">
-          {leads
-            .filter((lead) => lead.overdue)
-            .slice(0, 3)
-            .map((lead, index) => (
-              <button onClick={() => openLead(lead)} key={lead.id}>
-                <span className={index === 0 ? 'gold' : index === 1 ? 'green' : 'blue'}>
-                  <Icon name={index === 0 ? 'phone' : index === 1 ? 'document' : 'calendar'} />
-                </span>
-                <div>
-                  <strong>{index === 0 ? `Call ${lead.name}` : lead.name}</strong>
-                  <small>
-                    {lead.source} · {lead.overdue ? 'Overdue' : 'Due today'}
-                  </small>
-                </div>
-                <Icon name="chevron" />
-              </button>
-            ))}
-        </div>
-      </section>
-      <section className="m-home-block">
-        <header>
-          <h2>Favourites</h2>
-          <span>{favorites.length} pinned</span>
-        </header>
-        {favorites.length === 0 ? (
-          <button
-            className="m-empty-favorite"
-            onClick={() => leads[0] && setFavorites([leads[0].id])}
-          >
+        {pinned.length === 0 ? (
+          <div className="m-empty-favorite">
             <span>
               <Icon name="plus" />
             </span>
             <div>
-              <strong>Pin a lead</strong>
-              <small>Keep your most important client one tap away.</small>
+              <strong>Pin your key clients</strong>
+              <small>Open a lead and tap ☆ to keep it one tap away.</small>
             </div>
-          </button>
+          </div>
         ) : (
           <div className="m-favorite-row">
-            {leads
-              .filter((lead) => favorites.includes(lead.id))
-              .map((lead) => (
-                <button onClick={() => openLead(lead)} key={lead.id}>
-                  <span className="m-flag">{lead.flag}</span>
-                  <strong>{lead.name}</strong>
-                </button>
-              ))}
-            <button onClick={() => setFavorites([])}>
-              <Icon name="x" /> Clear
-            </button>
+            {pinned.map((lead) => (
+              <button onClick={() => openLead(lead)} key={lead.id}>
+                <span className="m-flag">{lead.flag}</span>
+                <strong>{lead.name}</strong>
+              </button>
+            ))}
           </div>
         )}
       </section>
@@ -362,46 +409,42 @@ function MobileHome({
         <div className="m-card-title">
           <div>
             <h2>Pipeline snapshot</h2>
-            <p>Active opportunities</p>
+            <p>Leads in each stage</p>
           </div>
+          <button className="text-xs font-semibold" onClick={() => goTo('pipeline')}>
+            Open
+          </button>
         </div>
-        {stageList.slice(0, 5).map((stage) => {
-          const count = leads.filter((lead) => lead.stage === stage).length
-          return (
-            <div className="m-pipeline-row" key={stage}>
-              <span>{stage}</span>
-              <div>
-                <i
-                  style={{ width: `${Math.max(count * 16, 8)}%`, background: stageColors[stage] }}
-                />
-              </div>
-              <strong>{count}</strong>
+        {stages.map(({ stage, count }) => (
+          <div className="m-pipeline-row" key={stage}>
+            <span>{stage}</span>
+            <div>
+              <i style={{ width: `${Math.max(4, (count / maxStage) * 100)}%`, background: stageColors[stage] }} />
             </div>
-          )
-        })}
+            <strong>{count}</strong>
+          </div>
+        ))}
       </section>
       <section className="m-card m-source-mini">
         <div className="m-card-title">
           <div>
             <h2>Leads by source</h2>
-            <p>Last 30 days</p>
+            <p>Added in the last 30 days · {bySource.total}</p>
           </div>
         </div>
         <div className="m-source-bars">
-          {sources.map((source, index) => {
-            const count = leads.filter((lead) => lead.source === source).length
-            return (
-              <div key={source}>
-                <i
-                  style={{
-                    height: `${30 + count * 10}px`,
-                    background: index < 2 ? '#b8923a' : '#8390a3',
-                  }}
-                />
-                <span>{source === 'Property Finder' ? 'PF' : source.split(' ')[0]}</span>
-              </div>
-            )
-          })}
+          {bySource.bySource.map(({ source, count }, index) => (
+            <div key={source}>
+              <i
+                style={{
+                  height: `${8 + (count / maxSource) * 72}px`,
+                  background: index < 2 ? '#b8923a' : '#8390a3',
+                }}
+                title={`${count} from ${source}`}
+              />
+              <span>{source === 'Property Finder' ? 'PF' : source.split(' ')[0]}</span>
+            </div>
+          ))}
         </div>
       </section>
       {role !== 'Agent' && (
@@ -409,29 +452,33 @@ function MobileHome({
           <div className="m-card-title">
             <div>
               <h2>Unassigned leads</h2>
-              <p>Waiting for a team owner</p>
+              <p>{unassigned.length} waiting for an agent</p>
             </div>
           </div>
-          {leads
-            .filter((lead) => lead.agent === 'Unassigned')
-            .slice(0, 4)
-            .map((lead) => (
-              <div className="m-manager-lead-row" key={lead.id}>
-                <span className="m-flag">{lead.flag}</span>
-                <button onClick={() => openLead(lead)}>
-                  <strong>{lead.name}</strong>
-                  <small>{lead.source}</small>
-                </button>
-                <select value={lead.agent} onChange={(event) => onAssign(lead, event.target.value)}>
-                  <option>Unassigned</option>
-                  {agents
-                    .filter((member) => member.role === 'Agent' && member.active)
-                    .map((member) => (
-                      <option key={member.id}>{member.name}</option>
-                    ))}
-                </select>
-              </div>
-            ))}
+          {unassigned.length === 0 && <p className="px-1 py-2 text-sm text-[var(--m-muted)]">All assigned.</p>}
+          {unassigned.slice(0, 6).map((lead) => (
+            <div className="m-manager-lead-row" key={lead.id}>
+              <span className="m-flag">{lead.flag}</span>
+              <button onClick={() => openLead(lead)}>
+                <strong>{lead.name}</strong>
+                <small>{lead.source}</small>
+              </button>
+              <select
+                aria-label={`Assign ${lead.name}`}
+                value=""
+                onChange={(event) =>
+                  onAssign(lead, assignable.find((m) => String(m.id) === event.target.value) ?? null)
+                }
+              >
+                <option value="">Assign…</option>
+                {assignable.map((member) => (
+                  <option value={String(member.id)} key={member.id}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
         </section>
       )}
       <InstallBanner />
@@ -451,7 +498,7 @@ function SwipeLeadCard({
   const touchX = useRef(0)
   const [offset, setOffset] = useState(0)
   const endSwipe = () => {
-    if (offset > 75) window.location.href = `tel:${lead.phone}`
+    if (offset > 75) window.location.href = telLink(lead)
     if (offset < -75) openActions(lead)
     setOffset(0)
   }
@@ -492,12 +539,12 @@ function SwipeLeadCard({
         </div>
         <div className="m-lead-bottom">
           <span>
-            {lead.agent !== 'Unassigned' && <MobileAvatar name={lead.agent} />}
+            {lead.agentId && <MobileAvatar name={lead.agent} />}
             {lead.agent}
           </span>
           <span className={lead.overdue ? 'is-overdue' : ''}>
             <Icon name="calendar" size={16} />
-            {lead.nextFollowUp}
+            {formatDateTime(lead.nextFollowUpISO)}
           </span>
         </div>
       </button>
@@ -507,76 +554,108 @@ function SwipeLeadCard({
 
 function MobileLeads({
   leads,
+  tasks,
   role,
-  currentUserName,
+  currentUserId,
   filters,
   openLead,
   openFilters,
   openActions,
   moveLead,
+  onRefresh,
 }: {
   leads: Lead[]
+  tasks: TaskItem[]
   role: Role
-  currentUserName: string
+  currentUserId: string | number
   filters: LeadFilters
   openLead: (lead: Lead) => void
   openFilters: () => void
   openActions: (lead: Lead) => void
   moveLead: (lead: Lead, stage: Stage) => void
+  onRefresh: () => Promise<boolean>
 }) {
   const [query, setQuery] = useState('')
   const [view, setView] = useState('All')
-  const [visible, setVisible] = useState(10)
+  const [visible, setVisible] = useState(15)
   const [refreshing, setRefreshing] = useState(false)
   const [mode, setMode] = useState<'List' | 'Board' | 'Calendar'>('List')
   const touchY = useRef(0)
+  const sentinel = useRef<HTMLDivElement>(null)
+  const text = query.trim().toLowerCase()
+  const digits = query.replace(/\D/g, '')
   const filtered = leads.filter((lead) => {
     const matchesSearch =
-      lead.name.toLowerCase().includes(query.toLowerCase()) || lead.phone.includes(query)
+      !text ||
+      lead.name.toLowerCase().includes(text) ||
+      lead.email.toLowerCase().includes(text) ||
+      (digits.length >= 3 && lead.phone.replace(/\D/g, '').includes(digits))
     const matchesView =
       view === 'All' ||
-      (view === 'My leads' && lead.agent === currentUserName) ||
-      (view === 'Unassigned' && lead.agent === 'Unassigned') ||
+      (view === 'My leads' && sameId(lead.agentId, currentUserId)) ||
+      (view === 'Unassigned' && isUnassigned(lead)) ||
       (view === 'Overdue' && lead.overdue)
     const matchesFilters =
       (filters.stage === 'All stages' || lead.stage === filters.stage) &&
       (filters.source === 'All sources' || lead.source === filters.source) &&
-      (filters.agent === 'All agents' || lead.agent === filters.agent) &&
+      (!filters.agentId || sameId(lead.agentId, filters.agentId)) &&
       (!filters.overdue || lead.overdue)
     return matchesSearch && matchesView && matchesFilters
   })
+  useEffect(() => setVisible(15), [query, view, filters])
+  // Load more as the end of the list scrolls into view (one observer, cleaned up).
+  useEffect(() => {
+    const node = sentinel.current
+    if (!node || visible >= filtered.length) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) setVisible((count) => count + 15)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [visible, filtered.length, mode])
+  const refresh = async () => {
+    setRefreshing(true)
+    await onRefresh()
+    setRefreshing(false)
+  }
   return (
     <div
       className="m-page m-leads-page"
       onTouchStart={(event) => {
-        if (window.scrollY === 0) touchY.current = event.touches[0].clientY
+        touchY.current = window.scrollY === 0 ? event.touches[0].clientY : -1
       }}
       onTouchEnd={(event) => {
-        if (window.scrollY === 0 && event.changedTouches[0].clientY - touchY.current > 80) {
-          setRefreshing(true)
-          window.setTimeout(() => setRefreshing(false), 750)
+        if (touchY.current >= 0 && window.scrollY === 0 && event.changedTouches[0].clientY - touchY.current > 90) {
+          void refresh()
         }
       }}
     >
       {refreshing && (
-        <div className="m-refresh">
+        <div className="m-refresh" role="status">
           <span />
           Refreshing leads…
         </div>
       )}
       <div className="m-view-switch">
         {(['List', 'Board', 'Calendar'] as const).map((item) => (
-          <button
-            className={mode === item ? 'active' : ''}
-            onClick={() => setMode(item)}
-            key={item}
-          >
+          <button className={mode === item ? 'active' : ''} onClick={() => setMode(item)} key={item}>
             {item}
           </button>
         ))}
       </div>
       {mode === 'Board' && <LeadBoard leads={filtered} openLead={openLead} moveLead={moveLead} />}
-      {mode === 'Calendar' && <LeadCalendar leads={filtered} openLead={openLead} />}
+      {mode === 'Calendar' && (
+        <div className="m-inline-calendar">
+          <CalendarView
+            leads={filtered}
+            tasks={tasks}
+            openLead={(id) => {
+              const lead = leads.find((item) => sameId(item.id, id))
+              if (lead) openLead(lead)
+            }}
+          />
+        </div>
+      )}
       {mode === 'List' && (
         <>
           <div className="m-search">
@@ -584,51 +663,37 @@ function MobileLeads({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search name or phone"
+              placeholder="Search name, email or phone"
+              aria-label="Search leads"
             />
             <button onClick={openFilters} aria-label="Open filters">
               <Icon name="filter" />
             </button>
           </div>
           <div className="m-view-chips">
-            {['All', 'My leads', ...(role !== 'Agent' ? ['Unassigned'] : []), 'Overdue'].map(
-              (item) => (
-                <button
-                  className={view === item ? 'active' : ''}
-                  onClick={() => setView(item)}
-                  key={item}
-                >
-                  {item}
-                </button>
-              ),
-            )}
+            {['All', 'My leads', ...(role !== 'Agent' ? ['Unassigned'] : []), 'Overdue'].map((item) => (
+              <button className={view === item ? 'active' : ''} onClick={() => setView(item)} key={item}>
+                {item}
+              </button>
+            ))}
           </div>
-          <p className="m-swipe-hint">Swipe right to call · Swipe left for actions</p>
+          <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
+          {filtered.length === 0 && (
+            <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">
+              {leads.length === 0 ? 'No leads yet. Tap + to add one.' : 'No leads match.'}
+            </p>
+          )}
           <div className="m-lead-list">
             {filtered.slice(0, visible).map((lead) => (
-              <SwipeLeadCard
-                lead={lead}
-                openLead={openLead}
-                openActions={openActions}
-                key={lead.id}
-              />
+              <SwipeLeadCard lead={lead} openLead={openLead} openActions={openActions} key={lead.id} />
             ))}
           </div>
           {visible < filtered.length && (
-            <button className="m-load-more" onClick={() => setVisible((count) => count + 8)}>
-              Load more leads
+            <button className="m-load-more" onClick={() => setVisible((count) => count + 15)}>
+              Load more leads ({filtered.length - visible} more)
             </button>
           )}
-          <div
-            className="m-scroll-sentinel"
-            ref={(node) => {
-              if (!node || visible >= filtered.length) return
-              const observer = new IntersectionObserver((entries) => {
-                if (entries[0].isIntersecting) setVisible((count) => count + 8)
-              })
-              observer.observe(node)
-            }}
-          />
+          <div className="m-scroll-sentinel" ref={sentinel} />
         </>
       )}
     </div>
@@ -637,45 +702,84 @@ function MobileLeads({
 
 function MobileLeadDetail({
   lead,
+  leads,
   role,
   agents,
   tasks,
+  setTasks,
+  currentUserId,
+  pinned,
+  onTogglePin,
   onBack,
-  onUpdate,
-  onAssignment,
-  activities,
-  openActivity,
+  onSaveLead,
+  onLocalUpdate,
+  onArchived,
   online,
   notify,
-  onEdit,
 }: {
   lead: Lead
+  leads: Lead[]
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
+  setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
+  currentUserId: string | number
+  pinned: boolean
+  onTogglePin: () => void
   onBack: () => void
-  onUpdate: (lead: Lead) => void
-  onAssignment: (agent: string) => void
-  activities: ActivityEntry[]
-  openActivity: (type: ActivityEntry['type']) => void
+  onSaveLead: (lead: Lead, message: string) => Promise<boolean>
+  onLocalUpdate: (lead: Lead) => void
+  onArchived: (lead: Lead) => void
   online: boolean
   notify: (message: string) => void
-  onEdit: () => void
 }) {
+  const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Overview')
-  const [preview, setPreview] = useState<string | null>(null)
+  const [sheet, setSheet] = useState<'log' | 'edit' | 'followup' | 'lost' | 'property' | null>(null)
+  const [logType, setLogType] = useState<ActivityKind>('call')
+  const [property, setProperty] = useState<LeadProperty | null>(null)
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentType, setDocumentType] = useState('passport')
-  const [uploaded, setUploaded] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [privateNote, setPrivateNote] = useState('')
-  const [noteSaved, setNoteSaved] = useState(false)
-  const upload = (file?: File) => {
-    if (!file) return
-    setDocumentFile(file)
-    const reader = new FileReader()
-    reader.onload = () => setPreview(String(reader.result))
-    reader.readAsDataURL(file)
+  const leadTasks = tasks.filter((task) => sameId(task.leadId, lead.id))
+  const canManage = role !== 'Agent'
+
+  const openLog = (type: ActivityKind) => {
+    setLogType(type)
+    setSheet('log')
   }
+  const onActivitySaved = (activity: LeadActivity, nextISO: string | null) => {
+    setDetail((current) =>
+      current
+        ? {
+            ...current,
+            activities: [activity, ...current.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
+          }
+        : current,
+    )
+    const last =
+      !lead.lastContactedISO || activity.occurredAt > lead.lastContactedISO ? activity.occurredAt : lead.lastContactedISO
+    onLocalUpdate({
+      ...lead,
+      lastContactedISO: last,
+      lastContacted: formatRelative(last),
+      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+    })
+    setSheet(null)
+    notify(`${ACTIVITY_LABELS[activity.type]} logged`)
+  }
+  const toggleTask = async (task: TaskItem) => {
+    setTasks((items) =>
+      regroupTasks(items.map((item) => (sameId(item.id, task.id) ? { ...item, done: !task.done } : item))),
+    )
+    const result = await setTaskStatusAction(task.id, !task.done)
+    if (!result.ok) {
+      notify(result.error)
+      setTasks((items) => items.map((item) => (sameId(item.id, task.id) ? task : item)))
+    }
+  }
+
   return (
     <div className="m-detail">
       <header className="m-detail-header">
@@ -688,139 +792,222 @@ function MobileLeadDetail({
               {lead.flag} {lead.name}
             </strong>
             <select
+              aria-label="Stage"
               value={lead.stage}
-              onChange={(event) => onUpdate({ ...lead, stage: event.target.value as Stage })}
+              onChange={(event) => {
+                const stage = event.target.value as Stage
+                if (stage === 'Lost') return setSheet('lost')
+                void onSaveLead({ ...lead, stage, lostReason: null }, `Moved to ${stage}`)
+              }}
             >
-              {(Object.keys(stageColors) as Stage[]).map((stage) => (
+              {ALL_STAGES.map((stage) => (
                 <option key={stage}>{stage}</option>
               ))}
             </select>
           </div>
+          <button onClick={onTogglePin} aria-label={pinned ? 'Unpin lead' : 'Pin lead'} aria-pressed={pinned}>
+            {pinned ? '★' : '☆'}
+          </button>
         </div>
         <div className="m-detail-contact">
-          <button onClick={() => openActivity('Call')}>
+          <a href={telLink(lead)}>
             <Icon name="phone" /> Call
-          </button>
-          <a href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`} target="_blank">
+          </a>
+          <a href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer">
             <Icon name="message" /> WhatsApp
           </a>
         </div>
       </header>
-      <div className="m-segmented">
+      <div className="m-segmented" role="tablist">
         {['Overview', 'Timeline', 'Tasks', 'Notes', 'Documents'].map((item) => (
-          <button className={tab === item ? 'active' : ''} onClick={() => setTab(item)} key={item}>
+          <button
+            role="tab"
+            aria-selected={tab === item}
+            className={tab === item ? 'active' : ''}
+            onClick={() => setTab(item)}
+            key={item}
+          >
             {item}
           </button>
         ))}
       </div>
       <main className="m-detail-body">
+        {detailError && (
+          <p role="alert" className="m-card mb-3 p-3 text-sm text-red-700">
+            {detailError}{' '}
+            <button className="underline" onClick={() => void reload()}>
+              Try again
+            </button>
+          </p>
+        )}
         {tab === 'Overview' && (
           <>
-            {role !== 'Agent' && (
+            <section className="m-card mb-3 flex items-center justify-between gap-3 p-4">
+              <div>
+                <small className="block text-[11px] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
+                <strong className={lead.overdue ? 'text-red-700' : ''}>
+                  {lead.overdue ? 'Overdue · ' : ''}
+                  {formatDateTime(lead.nextFollowUpISO)}
+                </strong>
+              </div>
+              <button className="m-secondary" onClick={() => setSheet('followup')}>
+                Change
+              </button>
+            </section>
+            {canManage && (
               <label className="m-mobile-assignment">
-                <span>Agent access</span>
-                <MobileAgentPicker
-                  id={`mobile-agent-${lead.id}`}
-                  value={lead.agent}
+                <span>Assigned agent</span>
+                <MobileAgentSelect
+                  label="Assigned agent"
+                  value={lead.agentId}
                   agents={agents}
-                  onChange={onAssignment}
+                  onChange={(member) =>
+                    void onSaveLead(
+                      withAgent(lead, member),
+                      member ? `Assigned to ${member.name}` : 'Agent access removed',
+                    )
+                  }
                 />
-                <small>Select Unassigned to revoke the current agent’s access.</small>
               </label>
             )}
             <MobileInfo
               title="Contact"
-              onEdit={onEdit}
+              onEdit={() => setSheet('edit')}
               rows={[
                 ['Phone', lead.phone],
-                ['Email', lead.email],
-                ['WhatsApp', lead.phone],
+                ['WhatsApp', lead.whatsapp || lead.phone],
+                ['Email', lead.email || 'Not added'],
               ]}
             />
             <MobileInfo
               title="Profile"
-              onEdit={onEdit}
+              onEdit={() => setSheet('edit')}
               rows={[
                 ['Nationality', `${lead.flag} ${lead.nationality}`],
                 ['Residence', lead.residence],
                 ['Language', lead.language],
+                ['Last contacted', formatRelative(lead.lastContactedISO)],
               ]}
             />
             <MobileInfo
               title="Requirements"
-              onEdit={onEdit}
+              onEdit={() => setSheet('edit')}
               rows={[
                 ['Purpose', lead.purpose],
-                [
-                  'Budget',
-                  `${money(lead.budget, lead.currency)}${
-                    lead.currency === 'AED'
-                      ? ''
-                      : ` (≈ ${money(toAED(lead.budget, lead.currency), 'AED')})`
-                  }`,
-                ],
-                ['Preferred area', lead.area],
+                ['Budget', lead.budget ? formatBudget(lead.budget, lead.currency, lead.budgetMin) : 'Not added'],
+                ['Preferred areas', lead.area],
                 ['Bedrooms', lead.bedrooms],
                 ['Financing', lead.financing],
+                ['Source', lead.sourceDetail ? `${lead.source} · ${lead.sourceDetail}` : lead.source],
+                ...(lead.stage === 'Lost' && lead.lostReason ? [['Lost reason', lead.lostReason]] : []),
               ]}
             />
+            <section className="m-card m-info">
+              <header>
+                <h2>Interested properties</h2>
+                <button
+                  onClick={() => {
+                    setProperty(null)
+                    setSheet('property')
+                  }}
+                  disabled={!detail}
+                >
+                  <Icon name="plus" /> Add
+                </button>
+              </header>
+              <div>
+                {loading && !detail && <p>Loading…</p>}
+                {detail?.properties.length === 0 && <p>No properties added yet.</p>}
+                {detail?.properties.map((item) => (
+                  <p key={item.id}>
+                    <span>
+                      {item.name}
+                      {item.detail ? ` · ${item.detail}` : ''}
+                    </span>
+                    <button
+                      className="font-semibold"
+                      onClick={() => {
+                        setProperty(item)
+                        setSheet('property')
+                      }}
+                    >
+                      {item.price || 'Edit'}
+                    </button>
+                  </p>
+                ))}
+              </div>
+            </section>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {lead.stage === 'Lost' ? (
+                <button
+                  className="m-secondary"
+                  onClick={() => void onSaveLead({ ...lead, stage: 'Contacted', lostReason: null }, 'Lead reopened')}
+                >
+                  Reopen lead
+                </button>
+              ) : (
+                <button className="m-secondary" onClick={() => setSheet('lost')}>
+                  Mark as lost
+                </button>
+              )}
+              {canManage && (
+                <button
+                  className="m-secondary"
+                  onClick={async () => {
+                    if (!window.confirm(`Archive ${lead.name}? It will be hidden from all lists.`)) return
+                    const result = await archiveLeadAction(lead.id)
+                    if (!result.ok) return notify(result.error)
+                    onArchived(lead)
+                  }}
+                >
+                  Archive lead
+                </button>
+              )}
+            </div>
           </>
         )}
         {tab === 'Timeline' && (
           <section className="m-card m-mobile-timeline">
             <div className="m-activity-actions">
-              <button className="m-primary" onClick={() => openActivity('Call')}>
+              <button className="m-primary" onClick={() => openLog('call')} disabled={!online}>
                 <Icon name="phone" /> Log call
               </button>
-              <button className="m-secondary" onClick={() => openActivity('Email')}>
-                <Icon name="message" /> Log email
+              <button className="m-secondary" onClick={() => openLog('whatsapp')} disabled={!online}>
+                <Icon name="message" /> WhatsApp
               </button>
-              <button className="m-secondary" onClick={() => openActivity('Meeting')}>
-                <Icon name="calendar" /> Log meeting
+              <button className="m-secondary" onClick={() => openLog('viewing')} disabled={!online}>
+                <Icon name="calendar" /> Viewing
               </button>
             </div>
-            {activities.length === 0 && <p className="m-empty">No mobile activities logged yet.</p>}
-            {activities.map((entry, index) => (
-              <article key={`${entry.when}-${index}`}>
+            {loading && !detail && <p className="m-empty">Loading history…</p>}
+            {detail?.activities.length === 0 && <p className="m-empty">No activity logged yet.</p>}
+            {detail?.activities.map((entry) => (
+              <article key={entry.id}>
                 <span>
-                  <Icon
-                    name={
-                      entry.type === 'Call'
-                        ? 'phone'
-                        : entry.type === 'Email'
-                          ? 'message'
-                          : 'calendar'
-                    }
-                  />
+                  <Icon name={ACTIVITY_ICONS[entry.type]} />
                 </span>
                 <div>
-                  <strong>{entry.type} logged</strong>
-                  <p>{entry.note || 'No note added'}</p>
-                  <small>{entry.when}</small>
+                  <strong>{ACTIVITY_LABELS[entry.type]}</strong>
+                  <p className="whitespace-pre-wrap">{entry.notes}</p>
+                  <small>
+                    {formatDateTime(entry.occurredAt)} · {entry.author}
+                  </small>
                 </div>
               </article>
             ))}
-            <article>
-              <span>
-                <Icon name="message" />
-              </span>
-              <div>
-                <strong>WhatsApp message sent</strong>
-                <p>Shared property brochure and payment plan.</p>
-                <small>Yesterday, 4:18 PM</small>
-              </div>
-            </article>
           </section>
         )}
         {tab === 'Tasks' && (
           <section className="m-card m-detail-tasks">
-            {tasks.length === 0 && <p>No tasks for this lead yet.</p>}
-            {tasks.slice(0, 4).map((task) => (
+            {leadTasks.length === 0 && <p>No tasks for this lead yet. Add one with the + button.</p>}
+            {leadTasks.map((task) => (
               <label key={task.id}>
-                <input type="checkbox" defaultChecked={task.done} />
+                <input type="checkbox" checked={task.done} onChange={() => void toggleTask(task)} />
                 <span>
                   <strong>{task.title}</strong>
-                  <small>{task.due}</small>
+                  <small className={task.group === 'Overdue' ? 'text-red-700' : ''}>
+                    {formatDateTime(task.dueAt, 'No due date')}
+                  </small>
                 </span>
               </label>
             ))}
@@ -832,54 +1019,52 @@ function MobileLeadDetail({
               <Icon name="lock" />
               <span>
                 <strong>Private notes</strong>
-                <small>Only you can read this page.</small>
+                <small>Only you can read these.</small>
               </span>
             </div>
             <textarea
               value={privateNote}
-              onChange={(event) => {
-                setPrivateNote(event.target.value)
-                setNoteSaved(false)
-              }}
+              onChange={(event) => setPrivateNote(event.target.value)}
               placeholder="Keep personal context and reminders for this lead…"
             />
             <button
               className="m-primary"
+              disabled={!online}
               onClick={async () => {
-                if (!privateNote.trim()) return
+                if (!privateNote.trim()) return notify('Write a note first')
                 const result = await savePrivateNoteAction(lead.id, privateNote)
-                if (result.ok) {
-                  setNoteSaved(true)
-                  setPrivateNote('')
-                } else {
-                  notify(result.error)
-                }
+                if (!result.ok) return notify(result.error)
+                setPrivateNote('')
+                setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
+                notify('Private note saved')
               }}
             >
-              {noteSaved ? 'Private note saved' : 'Save private note'}
+              Save private note
             </button>
+            {detail?.notes.map((note) => (
+              <article key={note.id} className="mt-3 rounded-xl border border-[var(--m-line)] p-3">
+                <p className="whitespace-pre-wrap text-sm">{note.body}</p>
+                <small className="text-[11px] text-[var(--m-muted)]">{formatDateTime(note.createdAt)}</small>
+              </article>
+            ))}
           </section>
         )}
         {tab === 'Documents' && (
           <section className="m-card m-documents">
-            {preview && role !== 'Agent' ? (
-              <Image src={preview} alt="Document preview" width={320} height={200} unoptimized />
-            ) : (
-              <Icon name="upload" size={34} />
-            )}
-            <h2>{preview && role !== 'Agent' ? 'Manager preview' : 'Add a document'}</h2>
+            <Icon name="upload" size={34} />
+            <h2>Add a document</h2>
             <select
               aria-label="Document type"
               value={documentType}
               onChange={(event) => setDocumentType(event.target.value)}
             >
-              <option value="passport">Passport</option>
-              <option value="emirates-id">Emirates ID</option>
-              <option value="visa">Visa</option>
-              <option value="proof-of-funds">Proof of funds</option>
-              <option value="reservation-form">Reservation form</option>
-              <option value="spa">SPA</option>
-              <option value="other">Other</option>
+              {Object.entries(DOCUMENT_TYPE_LABELS)
+                .filter(([value]) => value !== 'project-file')
+                .map(([value, label]) => (
+                  <option value={value} key={value}>
+                    {label}
+                  </option>
+                ))}
             </select>
             <div>
               <label className="m-secondary">
@@ -888,56 +1073,161 @@ function MobileLeadDetail({
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={(event) => upload(event.target.files?.[0])}
+                  onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
                 />
               </label>
               <label className="m-secondary">
                 <Icon name="upload" /> Choose file
-                <input type="file" onChange={(event) => upload(event.target.files?.[0])} />
+                <input
+                  type="file"
+                  accept=".pdf,.doc,.docx,image/*"
+                  onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
+                />
               </label>
             </div>
+            {documentFile && <p className="text-sm">{documentFile.name}</p>}
             <button
               className="m-primary"
-              disabled={!documentFile || !online}
+              disabled={!documentFile || !online || uploading}
               onClick={async () => {
                 if (!documentFile) return
                 const formData = new FormData()
                 formData.set('file', documentFile)
                 formData.set('leadId', String(lead.id))
                 formData.set('documentType', documentType)
+                setUploading(true)
                 const result = await uploadProtectedDocumentAction(formData)
-                if (!result.ok) {
-                  notify(result.error)
-                  return
-                }
-                setUploaded(true)
+                setUploading(false)
+                if (!result.ok) return notify(result.error)
                 setDocumentFile(null)
-                if (role === 'Agent') setPreview(null)
+                setDetail((current) =>
+                  current ? { ...current, documents: [result.data, ...current.documents] } : current,
+                )
                 notify('Document uploaded privately')
               }}
             >
-              {uploaded ? 'Uploaded' : 'Upload document'}
+              {uploading ? 'Uploading…' : 'Upload document'}
             </button>
+            <div className="mt-3 flex w-full flex-col gap-2 text-left">
+              {detail?.documents.map((doc) => (
+                <div key={doc.id} className="flex items-center gap-3 rounded-xl border border-[var(--m-line)] p-3">
+                  <Icon name="document" />
+                  <div className="min-w-0 flex-1">
+                    <strong className="block truncate text-sm">{doc.title}</strong>
+                    <small className="text-[11px] text-[var(--m-muted)]">
+                      {DOCUMENT_TYPE_LABELS[doc.documentType] ?? doc.documentType} · {fileSize(doc.fileSize)} ·{' '}
+                      {formatDateTime(doc.createdAt)}
+                    </small>
+                  </div>
+                  {doc.url && (
+                    <a className="text-sm font-semibold" href={doc.url} target="_blank" rel="noopener noreferrer">
+                      Open
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
             <p className="m-sensitive">
-              <Icon name="lock" size={16} /> Managers and the admin can review uploads. Agents can
-              upload but cannot reopen files.
+              <Icon name="lock" size={16} /> Only managers and the admin can open documents. Agents can upload but
+              not reopen files.
             </p>
           </section>
         )}
       </main>
+      {sheet === 'log' && (
+        <LogActivitySheet
+          initialType={logType}
+          leads={leads}
+          fixedLead={lead}
+          online={online}
+          onClose={() => setSheet(null)}
+          onSaved={(activity, _lead, nextISO) => onActivitySaved(activity, nextISO)}
+        />
+      )}
+      {sheet === 'edit' && (
+        <LeadFormSheet
+          lead={lead}
+          role={role}
+          agents={agents}
+          currentUserId={currentUserId}
+          online={online}
+          onClose={() => setSheet(null)}
+          onSave={async (next) => {
+            const saved = await onSaveLead(next, 'Lead details updated')
+            if (saved) setSheet(null)
+            return saved ? null : 'The lead could not be saved.'
+          }}
+        />
+      )}
+      {sheet === 'followup' && (
+        <FollowUpSheet
+          lead={lead}
+          onClose={() => setSheet(null)}
+          onSave={async (iso) => {
+            const saved = await onSaveLead(
+              { ...lead, nextFollowUpISO: iso, nextFollowUp: formatDateTime(iso), overdue: false },
+              iso ? `Follow-up set for ${formatDateTime(iso)}` : 'Follow-up cleared',
+            )
+            if (saved) setSheet(null)
+          }}
+        />
+      )}
+      {sheet === 'lost' && (
+        <BottomSheet title={`Mark ${lead.name} as lost`} onClose={() => setSheet(null)}>
+          <div className="m-action-menu">
+            {LOST_REASONS.map((reason) => (
+              <button
+                key={reason}
+                onClick={async () => {
+                  const saved = await onSaveLead({ ...lead, stage: 'Lost', lostReason: reason }, `Marked lost · ${reason}`)
+                  if (saved) setSheet(null)
+                }}
+              >
+                {reason}
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
+      )}
+      {sheet === 'property' && (
+        <PropertySheet
+          property={property}
+          onClose={() => setSheet(null)}
+          onSave={async (input) => {
+            const result = await saveLeadPropertyAction(lead.id, { ...input, id: property?.id })
+            if (!result.ok) return result.error
+            setDetail((current) =>
+              current
+                ? {
+                    ...current,
+                    properties: property
+                      ? current.properties.map((p) => (p.id === property.id ? result.data : p))
+                      : [...current.properties, result.data],
+                  }
+                : current,
+            )
+            setSheet(null)
+            return null
+          }}
+          onDelete={
+            property
+              ? async () => {
+                  const result = await deleteLeadPropertyAction(lead.id, property.id)
+                  if (!result.ok) return notify(result.error)
+                  setDetail((current) =>
+                    current ? { ...current, properties: current.properties.filter((p) => p.id !== property.id) } : current,
+                  )
+                  setSheet(null)
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   )
 }
 
-function MobileInfo({
-  title,
-  rows,
-  onEdit,
-}: {
-  title: string
-  rows: string[][]
-  onEdit: () => void
-}) {
+function MobileInfo({ title, rows, onEdit }: { title: string; rows: string[][]; onEdit: () => void }) {
   return (
     <section className="m-card m-info">
       <header>
@@ -960,45 +1250,54 @@ function MobileInfo({
 
 function MobileTasks({
   tasks,
-  setTasks,
+  onToggle,
+  openLead,
 }: {
-  tasks: typeof initialTasks
-  setTasks: React.Dispatch<React.SetStateAction<typeof initialTasks>>
+  tasks: TaskItem[]
+  onToggle: (task: TaskItem) => void
+  openLead: (leadId: string | number) => void
 }) {
   return (
     <div className="m-page">
-      {(['Overdue', 'Today', 'Upcoming', 'Completed'] as const).map((group) => (
-        <section className="m-task-group" key={group}>
-          <header>
-            <h2>{group}</h2>
-            <span>{tasks.filter((task) => task.group === group).length}</span>
-          </header>
-          {tasks
-            .filter((task) => task.group === group)
-            .map((task) => (
+      {tasks.length === 0 && (
+        <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">No tasks yet. Tap + to add one.</p>
+      )}
+      {(['Overdue', 'Today', 'Upcoming', 'Completed'] as const).map((group) => {
+        const list = tasks.filter((task) => task.group === group)
+        if (list.length === 0 && group !== 'Today') return null
+        return (
+          <section className="m-task-group" key={group}>
+            <header>
+              <h2>{group}</h2>
+              <span>{list.length}</span>
+            </header>
+            {list.map((task) => (
               <label key={task.id}>
-                <button
-                  onClick={() =>
-                    setTasks(
-                      tasks.map((item) =>
-                        item.id === task.id
-                          ? { ...item, done: !item.done, group: !item.done ? 'Completed' : 'Today' }
-                          : item,
-                      ),
-                    )
-                  }
-                >
+                <button onClick={() => onToggle(task)} aria-label={task.done ? 'Reopen task' : 'Complete task'}>
                   {task.done && <Icon name="check" />}
                 </button>
                 <span>
                   <strong>{task.title}</strong>
-                  <small>{task.lead}</small>
+                  {task.leadId != null ? (
+                    <small
+                      role="link"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        openLead(task.leadId!)
+                      }}
+                    >
+                      {task.lead} ›
+                    </small>
+                  ) : (
+                    <small>General</small>
+                  )}
                 </span>
-                <time className={group === 'Overdue' ? 'is-overdue' : ''}>{task.due}</time>
+                <time className={group === 'Overdue' ? 'is-overdue' : ''}>{formatDateTime(task.dueAt, 'No date')}</time>
               </label>
             ))}
-        </section>
-      ))}
+          </section>
+        )
+      })}
     </div>
   )
 }
@@ -1006,26 +1305,24 @@ function MobileTasks({
 function MobilePipeline({
   leads,
   agents,
+  role,
   onMove,
   openLead,
 }: {
   leads: Lead[]
   agents: TeamMember[]
+  role: Role
   onMove: (lead: Lead, stage: Stage) => void
   openLead: (lead: Lead) => void
 }) {
-  const stages = (Object.keys(stageColors) as Stage[]).filter(
-    (stage) => stage !== 'Lost',
-  ) as Stage[]
+  const stages: Stage[] = ALL_STAGES.filter((stage) => stage !== 'Lost')
   const [stage, setStage] = useState<Stage>('New')
-  const [agent, setAgent] = useState('All agents')
+  const [agentId, setAgentId] = useState('')
   const [source, setSource] = useState('All sources')
   const touchX = useRef(0)
   const index = stages.indexOf(stage)
   const filtered = leads.filter(
-    (lead) =>
-      (agent === 'All agents' || lead.agent === agent) &&
-      (source === 'All sources' || lead.source === source),
+    (lead) => (!agentId || sameId(lead.agentId, agentId)) && (source === 'All sources' || lead.source === source),
   )
   return (
     <div
@@ -1040,15 +1337,19 @@ function MobilePipeline({
       }}
     >
       <div className="m-pipeline-filters">
-        <select value={agent} onChange={(event) => setAgent(event.target.value)}>
-          <option>All agents</option>
-          {agents
-            .filter((member) => member.role === 'Agent')
-            .map((member) => (
-              <option key={member.id}>{member.name}</option>
-            ))}
-        </select>
-        <select value={source} onChange={(event) => setSource(event.target.value)}>
+        {role !== 'Agent' && (
+          <select value={agentId} onChange={(event) => setAgentId(event.target.value)} aria-label="Filter by agent">
+            <option value="">All agents</option>
+            {agents
+              .filter((member) => member.role === 'Agent')
+              .map((member) => (
+                <option value={String(member.id)} key={member.id}>
+                  {member.name}
+                </option>
+              ))}
+          </select>
+        )}
+        <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="Filter by source">
           <option>All sources</option>
           {sources.map((item) => (
             <option key={item}>{item}</option>
@@ -1057,11 +1358,7 @@ function MobilePipeline({
       </div>
       <div className="m-stage-strip">
         {stages.map((item) => (
-          <button
-            className={stage === item ? 'active' : ''}
-            onClick={() => setStage(item)}
-            key={item}
-          >
+          <button className={stage === item ? 'active' : ''} onClick={() => setStage(item)} key={item}>
             {item}
             <span>{filtered.filter((lead) => lead.stage === item).length}</span>
           </button>
@@ -1075,6 +1372,9 @@ function MobilePipeline({
         <span>Swipe to change stage</span>
       </div>
       <div className="m-pipeline-list">
+        {filtered.filter((lead) => lead.stage === stage).length === 0 && (
+          <p className="m-empty py-6 text-center text-sm text-[var(--m-muted)]">No leads in {stage}.</p>
+        )}
         {filtered
           .filter((lead) => lead.stage === stage)
           .map((lead) => (
@@ -1092,6 +1392,7 @@ function MobilePipeline({
               <div>
                 <span>{lead.purpose}</span>
                 <select
+                  aria-label={`Move ${lead.name}`}
                   value={lead.stage}
                   onChange={(event) => onMove(lead, event.target.value as Stage)}
                 >
@@ -1115,12 +1416,14 @@ function MobilePipeline({
 function MobileTeam({
   role,
   members,
+  openTasks,
   onAddUser,
   onUpdateMember,
   notify,
 }: {
   role: Role
   members: TeamMember[]
+  openTasks: Map<string, number>
   onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
   notify: (message: string) => void
@@ -1130,19 +1433,17 @@ function MobileTeam({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [newRole, setNewRole] = useState<Role>('Agent')
+  const [error, setError] = useState('')
   return (
     <div className="m-page m-team-list">
       {members.map((member) => (
-        <button
-          className="m-card m-team-profile-card"
-          onClick={() => setSelected(member)}
-          key={member.id}
-        >
+        <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
           <MobileAvatar name={member.name} />
           <div>
             <strong>{member.name}</strong>
             <span>
-              {member.role} · {member.languages.join(', ')}
+              {member.role}
+              {member.active ? '' : ' · Waiting for approval'} · {openTasks.get(String(member.id)) ?? 0} open tasks
             </span>
           </div>
           <b>{member.openLeads}</b>
@@ -1160,7 +1461,7 @@ function MobileTeam({
             <MobileAvatar name={selected.name} />
             <h2>{selected.name}</h2>
             <p>{selected.email}</p>
-            <p>{selected.languages.join(' · ')}</p>
+            <p>{selected.openLeads} open leads</p>
             <label>
               Role
               <select
@@ -1180,7 +1481,7 @@ function MobileTeam({
                 disabled={role !== 'Admin'}
                 onChange={(event) => setSelected({ ...selected, active: event.target.checked })}
               />
-              Active account
+              Active account (can sign in)
             </label>
             {role === 'Admin' && (
               <button
@@ -1202,15 +1503,14 @@ function MobileTeam({
             className="m-simple-form"
             onSubmit={async (event) => {
               event.preventDefault()
-              if (!name.trim() || !email.includes('@')) return
-              const error = await onAddUser(name.trim(), email.trim(), newRole)
-              if (error) {
-                notify(error)
-                return
-              }
+              if (!name.trim()) return setError('Enter a name.')
+              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter a valid email.')
+              const result = await onAddUser(name.trim(), email.trim(), newRole)
+              if (result) return setError(result)
               notify(`${name.trim()} added · they can sign in with ${email.trim()}`)
               setName('')
               setEmail('')
+              setError('')
               setAdding(false)
             }}
           >
@@ -1236,6 +1536,7 @@ function MobileTeam({
                 <option>Admin</option>
               </select>
             </label>
+            {error && <p className="text-sm text-red-700">{error}</p>}
             <button className="m-primary">Create user</button>
           </form>
         </BottomSheet>
@@ -1244,250 +1545,28 @@ function MobileTeam({
   )
 }
 
-function MobileSettings({
-  role,
-  userEmail,
-  notify,
-}: {
-  role: Role
-  userEmail: string
-  notify: (message: string) => void
-}) {
+function MobileSettings({ userEmail, notify }: { userEmail: string; notify: (message: string) => void }) {
   const [theme, setTheme] = useState<'Light' | 'Dark' | 'System'>(
     () => (localStorage.getItem('svish-theme') as 'Light' | 'Dark' | 'System') || 'System',
   )
-  const [language, setLanguage] = useState<'English' | 'العربية'>('English')
   const [passwordOpen, setPasswordOpen] = useState(false)
-  const [termsOpen, setTermsOpen] = useState(false)
-  const [biometricSupported, setBiometricSupported] = useState(false)
-  const [biometricEnabled, setBiometricEnabled] = useState(
-    () => localStorage.getItem('svish-biometric-enabled') === 'true',
-  )
-  const [channels, setChannels] = useState({
-    push: true,
-    email: false,
-    whatsapp: false,
-    mute: false,
-  })
-  const [types, setTypes] = useState({
-    leads: true,
-    followups: true,
-    meetings: true,
-    broadcasts: false,
-  })
-  const [crmStages, setCrmStages] = useState<string[]>(() => {
-    const saved = localStorage.getItem('svish-mobile-stages')
-    return saved ? JSON.parse(saved) : Object.keys(stageColors)
-  })
-  const [crmSources, setCrmSources] = useState<string[]>(() => {
-    const saved = localStorage.getItem('svish-mobile-sources')
-    return saved ? JSON.parse(saved) : sources
-  })
-
+  const [aboutOpen, setAboutOpen] = useState(false)
   useEffect(() => {
     localStorage.setItem('svish-theme', theme)
     document.documentElement.dataset.mobileTheme = theme.toLowerCase()
   }, [theme])
-
-  useEffect(() => {
-    localStorage.setItem('svish-mobile-stages', JSON.stringify(crmStages))
-    localStorage.setItem('svish-mobile-sources', JSON.stringify(crmSources))
-  }, [crmStages, crmSources])
-
-  useEffect(() => {
-    document.documentElement.dir = language === 'العربية' ? 'rtl' : 'ltr'
-    document.documentElement.lang = language === 'العربية' ? 'ar' : 'en'
-    return () => {
-      document.documentElement.dir = 'ltr'
-    }
-  }, [language])
-
-  useEffect(() => {
-    const checkBiometrics = async () => {
-      if (!window.isSecureContext || !('PublicKeyCredential' in window)) return
-      try {
-        setBiometricSupported(
-          await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
-        )
-      } catch {
-        setBiometricSupported(false)
-      }
-    }
-    void checkBiometrics()
-  }, [])
-
-  const setupBiometrics = async () => {
-    if (!biometricSupported) {
-      notify('This device does not expose a supported biometric authenticator')
-      return
-    }
-    if (biometricEnabled) {
-      setBiometricEnabled(false)
-      localStorage.removeItem('svish-biometric-enabled')
-      localStorage.removeItem('svish-biometric-email')
-      notify('Biometric unlock disabled')
-      return
-    }
-    try {
-      const credential = await navigator.credentials.create({
-        publicKey: {
-          challenge: crypto.getRandomValues(new Uint8Array(32)),
-          rp: { name: 'Svish Realty CRM' },
-          user: {
-            id: crypto.getRandomValues(new Uint8Array(16)),
-            name: userEmail,
-            displayName: 'Svish Realty Staff',
-          },
-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-          authenticatorSelection: {
-            authenticatorAttachment: 'platform',
-            userVerification: 'required',
-            residentKey: 'required',
-          },
-          timeout: 60000,
-          attestation: 'none',
-        },
-      })
-      if (credential) {
-        setBiometricEnabled(true)
-        localStorage.setItem('svish-biometric-enabled', 'true')
-        localStorage.setItem('svish-biometric-email', userEmail)
-        notify('Biometric unlock enabled on this device')
-      }
-    } catch {
-      notify('Biometric setup was cancelled or is unavailable in this browser')
-    }
-  }
-
-  const toggleChannel = (key: keyof typeof channels) => {
-    if (key === 'email' || key === 'whatsapp') {
-      notify(`${key === 'email' ? 'Email' : 'WhatsApp'} delivery is being activated`)
-      return
-    }
-    if (key === 'mute') {
-      const muted = !channels.mute
-      setChannels({ ...channels, mute: muted, push: muted ? false : channels.push })
-      notify(muted ? 'All notifications muted' : 'Notifications restored')
-      return
-    }
-    setChannels({ ...channels, [key]: !channels[key], mute: false })
-  }
-
-  const Toggle = ({ active, disabled = false }: { active: boolean; disabled?: boolean }) => (
-    <span className={`m-settings-toggle ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}`}>
-      <i />
-    </span>
-  )
-
   return (
     <div className="m-page m-preference-settings">
       <section className="m-settings-block">
         <h2>APPEARANCE</h2>
         <div className="m-settings-segment">
           {(['Light', 'Dark', 'System'] as const).map((option) => (
-            <button
-              className={theme === option ? 'active' : ''}
-              onClick={() => {
-                setTheme(option)
-                notify(`${option} appearance selected`)
-              }}
-              key={option}
-            >
+            <button className={theme === option ? 'active' : ''} onClick={() => setTheme(option)} key={option}>
               {option}
             </button>
           ))}
         </div>
       </section>
-
-      <section className="m-settings-block">
-        <h2>LANGUAGE</h2>
-        <div className="m-settings-segment m-language-segment">
-          {(['English', 'العربية'] as const).map((option) => (
-            <button
-              className={language === option ? 'active' : ''}
-              onClick={() => {
-                setLanguage(option)
-                notify(
-                  option === 'English' ? 'Language set to English' : 'تم تغيير اللغة إلى العربية',
-                )
-              }}
-              key={option}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="m-settings-block">
-        <h2>CHANNELS</h2>
-        <div className="m-settings-list">
-          <button onClick={() => toggleChannel('push')}>
-            <Icon name="bell" />
-            <span>
-              <strong>Push</strong>
-              <small>In-app & device alerts</small>
-            </span>
-            <Toggle active={channels.push} />
-          </button>
-          <button onClick={() => toggleChannel('email')}>
-            <Icon name="message" />
-            <span>
-              <strong>Email</strong>
-              <small>Activating soon</small>
-            </span>
-            <Toggle active={channels.email} disabled />
-          </button>
-          <button onClick={() => toggleChannel('whatsapp')}>
-            <Icon name="message" />
-            <span>
-              <strong>WhatsApp</strong>
-              <small>Activating soon</small>
-            </span>
-            <Toggle active={channels.whatsapp} disabled />
-          </button>
-          <button onClick={() => toggleChannel('mute')}>
-            <Icon name="x" />
-            <span>
-              <strong>Mute all</strong>
-              <small>Silence every notification</small>
-            </span>
-            <Toggle active={channels.mute} />
-          </button>
-        </div>
-        <div className="m-settings-alert">
-          <Icon name="bell" />
-          <p>
-            Email and WhatsApp delivery are being set up — we’ll switch these on automatically. Push
-            works today.
-          </p>
-        </div>
-      </section>
-
-      <section className="m-settings-block">
-        <h2>BY TYPE</h2>
-        <div className="m-settings-list">
-          {[
-            ['leads', 'New leads', 'When a lead is assigned to you', 'users'],
-            ['followups', 'Follow-up reminders', 'Due & overdue follow-ups', 'calendar'],
-            ['meetings', 'Meetings', 'Upcoming & scheduled meetings', 'phone'],
-            ['broadcasts', 'Broadcasts', 'Team-wide announcements', 'edit'],
-          ].map(([key, title, note, icon]) => (
-            <button
-              onClick={() => setTypes({ ...types, [key]: !types[key as keyof typeof types] })}
-              key={key}
-            >
-              <Icon name={icon} />
-              <span>
-                <strong>{title}</strong>
-                <small>{note}</small>
-              </span>
-              <Toggle active={types[key as keyof typeof types]} />
-            </button>
-          ))}
-        </div>
-      </section>
-
       <section className="m-settings-block">
         <h2>SECURITY</h2>
         <div className="m-settings-list">
@@ -1513,124 +1592,57 @@ function MobileSettings({
               }}
             >
               <p>
-                We’ll email a secure link to {userEmail} so you can choose a new password. If you
-                sign in with Google, manage your password in your Google account instead.
+                We’ll email a secure link to {userEmail} so you can choose a new password. If you sign in with
+                Google, manage your password in your Google account instead.
               </p>
               <button className="m-primary">Email me a reset link</button>
             </form>
           )}
-          <button onClick={setupBiometrics}>
-            <Icon name="lock" />
-            <span>
-              <strong>Face / fingerprint unlock</strong>
-              <small>
-                {biometricSupported ? 'Available on this device' : 'Not supported on this device'}
-              </small>
-            </span>
-            <Toggle active={biometricEnabled} disabled={!biometricSupported} />
-          </button>
         </div>
       </section>
-
       <section className="m-settings-block">
         <h2>ABOUT</h2>
         <div className="m-settings-list">
           <div>
             <Icon name="settings" />
             <span>
-              <strong>Version</strong>
+              <strong>Time zone</strong>
             </span>
-            <em>3.0.0</em>
+            <em>Dubai (UTC+4)</em>
           </div>
-          <button onClick={() => setTermsOpen(!termsOpen)}>
+          <button onClick={() => setAboutOpen(!aboutOpen)}>
             <Icon name="document" />
             <span>
-              <strong>Terms & privacy</strong>
+              <strong>Privacy</strong>
             </span>
             <Icon name="chevron" />
           </button>
-          {termsOpen && (
+          {aboutOpen && (
             <div className="m-terms-copy">
-              Svish Realty CRM keeps client information private and available only to authorised
-              staff. Sensitive identity documents are encrypted and access is logged.
+              Client information is visible only to signed-in staff with the right role: agents see their own
+              leads, managers their team’s, and admins everything. Client documents can only be opened by managers
+              and the admin. Private notes are visible only to the person who wrote them.
             </div>
           )}
         </div>
       </section>
-      {role === 'Admin' && (
-        <section className="m-settings-block">
-          <h2>CRM CONFIGURATION</h2>
-          <div className="m-crm-config">
-            <h3>Pipeline stages</h3>
-            {crmStages.map((stage, index) => (
-              <div key={`${stage}-${index}`}>
-                <input
-                  value={stage}
-                  onChange={(event) =>
-                    setCrmStages(
-                      crmStages.map((item, itemIndex) =>
-                        itemIndex === index ? event.target.value : item,
-                      ),
-                    )
-                  }
-                />
-                <button
-                  onClick={() =>
-                    setCrmStages(crmStages.filter((_, itemIndex) => itemIndex !== index))
-                  }
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            ))}
-            <button onClick={() => setCrmStages([...crmStages, 'New stage'])}>
-              <Icon name="plus" /> Add stage
-            </button>
-            <h3>Lead sources</h3>
-            {crmSources.map((source, index) => (
-              <div key={`${source}-${index}`}>
-                <input
-                  value={source}
-                  onChange={(event) =>
-                    setCrmSources(
-                      crmSources.map((item, itemIndex) =>
-                        itemIndex === index ? event.target.value : item,
-                      ),
-                    )
-                  }
-                />
-                <button
-                  onClick={() =>
-                    setCrmSources(crmSources.filter((_, itemIndex) => itemIndex !== index))
-                  }
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            ))}
-            <button onClick={() => setCrmSources([...crmSources, 'New source'])}>
-              <Icon name="plus" /> Add source
-            </button>
-          </div>
-        </section>
-      )}
     </div>
   )
 }
 
-function QuickActions({ choose }: { choose: (sheet: Sheet) => void }) {
-  const actions: Array<[Sheet, string, string, string]> = [
+function QuickActions({ choose }: { choose: (sheet: Sheet, type?: ActivityKind) => void }) {
+  const actions: Array<[Sheet, string, string, string, ActivityKind?]> = [
     ['lead', 'Add lead', 'Capture a new enquiry', 'users'],
-    ['call', 'Log a call', 'Save call notes and a follow-up', 'phone'],
-    ['email', 'Log an email', 'Record email notes in the timeline', 'message'],
-    ['meeting', 'Log a meeting', 'Save meeting notes and next steps', 'calendar'],
+    ['log', 'Log a call', 'Save call notes and a follow-up', 'phone', 'call'],
+    ['log', 'Log WhatsApp', 'Record a WhatsApp conversation', 'message', 'whatsapp'],
+    ['log', 'Log a viewing', 'Record a property viewing', 'calendar', 'viewing'],
     ['task', 'Add task', 'Set a reminder', 'check'],
-    ['note', 'Add note', 'Save a quick client note', 'edit'],
+    ['note', 'Add note', 'Save a quick note on a lead', 'edit'],
   ]
   return (
     <div className="m-quick-list">
-      {actions.map(([sheet, label, note, icon]) => (
-        <button onClick={() => choose(sheet)} key={label}>
+      {actions.map(([sheet, label, note, icon, type]) => (
+        <button onClick={() => choose(sheet, type)} key={label}>
           <span>
             <Icon name={icon} />
           </span>
@@ -1645,64 +1657,116 @@ function QuickActions({ choose }: { choose: (sheet: Sheet) => void }) {
   )
 }
 
-function LogActivitySheet({
-  type,
+/** Searchable lead dropdown for the quick-action sheets. */
+function LeadSelect({
   leads,
-  selectedLead,
+  value,
+  onChange,
+  allowNone = false,
+}: {
+  leads: Lead[]
+  value: string
+  onChange: (id: string) => void
+  allowNone?: boolean
+}) {
+  const sorted = [...leads].sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    <select value={value} onChange={(event) => onChange(event.target.value)} aria-label="Lead">
+      {allowNone ? <option value="">General (no lead)</option> : <option value="">Choose a lead…</option>}
+      {sorted.map((item) => (
+        <option value={String(item.id)} key={item.id}>
+          {item.name} · {item.phone}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+const FOLLOW_UP_CHOICES = ['Tomorrow', 'In 3 days', 'Next week', 'Pick a date', 'No follow-up'] as const
+type FollowUpChoice = (typeof FOLLOW_UP_CHOICES)[number]
+
+/** Next follow-up for a quick choice, at 10:00 Dubai time. */
+const followUpFromChoice = (choice: FollowUpChoice, picked: DueValue) => {
+  if (choice === 'No follow-up') return null
+  if (choice === 'Pick a date') return picked.date ? dueToISO({ date: picked.date, time: picked.time || '10:00' }) : ''
+  const days = choice === 'Tomorrow' ? 1 : choice === 'In 3 days' ? 3 : 7
+  return isoFromDubai(addDaysToKey(dubaiDayKey(), days), '10:00')
+}
+
+function LogActivitySheet({
+  initialType,
+  leads,
+  fixedLead,
   online,
   onClose,
-  onSave,
+  onSaved,
 }: {
-  type: ActivityEntry['type']
+  initialType: ActivityKind
   leads: Lead[]
-  selectedLead: Lead | null
+  fixedLead: Lead | null
   online: boolean
   onClose: () => void
-  onSave: (lead: Lead, type: ActivityEntry['type'], note: string, followup: string) => void
+  onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null) => void
 }) {
-  const [leadId, setLeadId] = useState(selectedLead?.id ?? leads[0]?.id)
+  const [type, setType] = useState<ActivityKind>(initialType)
+  const [leadId, setLeadId] = useState(fixedLead ? String(fixedLead.id) : '')
   const [note, setNote] = useState('')
-  const [followup, setFollowup] = useState('Tomorrow')
-  const noteRef = useRef<HTMLInputElement>(null)
-  useEffect(() => noteRef.current?.focus(), [])
-  const lead = leads.find((item) => item.id === leadId)
+  const [followup, setFollowup] = useState<FollowUpChoice>('Tomorrow')
+  const [picked, setPicked] = useState<DueValue>({ date: '', time: '10:00' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const lead = fixedLead ?? leads.find((item) => String(item.id) === leadId)
   return (
-    <BottomSheet
-      title={`Log ${type === 'Email' ? 'an email' : `a ${type.toLowerCase()}`}`}
-      onClose={onClose}
-      full
-    >
+    <BottomSheet title={`Log ${ACTIVITY_LABELS[type].toLowerCase()}`} onClose={onClose} full>
       <form
         className="m-call-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
-          if (lead) onSave(lead, type, note, followup)
+          if (!lead) return setError('Choose a lead.')
+          if (!note.trim()) return setError('Add a short note about what happened.')
+          const nextISO = followUpFromChoice(followup, picked)
+          if (nextISO === '') return setError('Pick the follow-up date.')
+          setSaving(true)
+          const result = await saveActivityAction(lead.id, type, note, nextISO)
+          setSaving(false)
+          if (!result.ok) return setError(result.error)
+          onSaved(result.data, lead, nextISO)
         }}
       >
-        <label>
-          Lead
-          <select value={leadId} onChange={(event) => setLeadId(Number(event.target.value))}>
-            {leads.map((item) => (
-              <option value={item.id} key={item.id}>
-                {item.name} · {item.phone}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="m-followup-chips" role="radiogroup" aria-label="Activity type">
+          {LOG_TYPES.map((item) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={type === item}
+              className={type === item ? 'active' : ''}
+              onClick={() => setType(item)}
+              key={item}
+            >
+              {ACTIVITY_LABELS[item]}
+            </button>
+          ))}
+        </div>
+        {!fixedLead && (
+          <label>
+            Lead
+            <LeadSelect leads={leads} value={leadId} onChange={setLeadId} />
+          </label>
+        )}
         <label>
           Notes <span>Shown in the lead timeline</span>
-          <input
-            ref={noteRef}
+          <textarea
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            placeholder={`What happened during this ${type.toLowerCase()}?`}
-            required
+            placeholder="What happened?"
+            rows={3}
+            autoFocus
           />
         </label>
         <fieldset>
           <legend>Next follow-up</legend>
           <div className="m-followup-chips">
-            {['Tomorrow', 'In 3 days', 'Next week', 'Pick a date'].map((item) => (
+            {FOLLOW_UP_CHOICES.map((item) => (
               <button
                 type="button"
                 className={followup === item ? 'active' : ''}
@@ -1713,68 +1777,193 @@ function LogActivitySheet({
               </button>
             ))}
           </div>
-          {followup === 'Pick a date' && <input type="date" aria-label="Follow-up date" />}
+          {followup === 'Pick a date' && <DueDateTimePicker value={picked} onChange={setPicked} large />}
         </fieldset>
-        <button className="m-primary m-save-call" disabled={!online}>
-          {online ? `Save ${type.toLowerCase()}` : 'Reconnect to save'}
+        {error && <p className="text-sm text-red-700">{error}</p>}
+        <button className="m-primary m-save-call" disabled={!online || saving}>
+          {!online ? 'Reconnect to save' : saving ? 'Saving…' : `Save ${ACTIVITY_LABELS[type].toLowerCase()}`}
         </button>
       </form>
     </BottomSheet>
   )
 }
 
-function QuickLeadSheet({
+function FollowUpSheet({
+  lead,
+  onClose,
+  onSave,
+}: {
+  lead: Lead
+  onClose: () => void
+  onSave: (iso: string | null) => Promise<void>
+}) {
+  const [value, setValue] = useState<DueValue>(
+    lead.nextFollowUpISO ? dueFromISO(lead.nextFollowUpISO) : { date: addDaysToKey(dubaiDayKey(), 1), time: '10:00' },
+  )
+  return (
+    <BottomSheet title="Next follow-up" onClose={onClose}>
+      <div className="m-simple-form">
+        <DueDateTimePicker value={value} onChange={setValue} large />
+        <button className="m-primary" disabled={!value.date} onClick={() => void onSave(dueToISO(value))}>
+          Save {value.date ? `· ${formatDueLabel(value)}` : ''}
+        </button>
+        {lead.nextFollowUpISO && (
+          <button className="m-secondary" onClick={() => void onSave(null)}>
+            Clear follow-up
+          </button>
+        )}
+      </div>
+    </BottomSheet>
+  )
+}
+
+function PropertySheet({
+  property,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  property: LeadProperty | null
+  onClose: () => void
+  onSave: (input: { name: string; detail: string; price: string }) => Promise<string | null>
+  onDelete?: () => void
+}) {
+  const [name, setName] = useState(property?.name ?? '')
+  const [detail, setDetail] = useState(property?.detail ?? '')
+  const [price, setPrice] = useState(property?.price ?? '')
+  const [error, setError] = useState('')
+  return (
+    <BottomSheet title={property ? 'Edit property' : 'Add property'} onClose={onClose} full>
+      <form
+        className="m-simple-form"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!name.trim()) return setError('Enter the property or project name.')
+          const result = await onSave({ name, detail, price })
+          if (result) setError(result)
+        }}
+      >
+        <label>
+          Property or project
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Creek Beach · Savanna" />
+        </label>
+        <label>
+          Details
+          <input value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="e.g. 2 BR · 1,148 sq ft" />
+        </label>
+        <label>
+          Asking price
+          <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="e.g. AED 2,480,000" />
+        </label>
+        {error && <p className="text-sm text-red-700">{error}</p>}
+        <button className="m-primary">{property ? 'Save changes' : 'Add property'}</button>
+        {onDelete && (
+          <button type="button" className="m-secondary" onClick={onDelete}>
+            Remove property
+          </button>
+        )}
+      </form>
+    </BottomSheet>
+  )
+}
+
+const BEDROOM_OPTIONS = ['Studio', '1 BR', '2 BR', '3 BR', '4 BR', '5+ BR', 'Villa / townhouse', 'Office / retail']
+
+/** Add (quick capture with optional details) or edit a lead. */
+function LeadFormSheet({
+  lead,
+  role,
+  agents,
+  currentUserId,
   online,
   onClose,
   onSave,
 }: {
+  lead: Lead | null
+  role: Role
+  agents: TeamMember[]
+  currentUserId: string | number
   online: boolean
   onClose: () => void
-  onSave: (
-    name: string,
-    phone: string,
-    nationality: string,
-    source: string,
-    purpose: Lead['purpose'],
-    budget: number,
-    residence: string,
-  ) => void
+  /** Resolves to an error message, or null when saved. */
+  onSave: (lead: Lead) => Promise<string | null>
 }) {
-  const [more, setMore] = useState(false)
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const { phoneIso, countryCode, residence, choosePhoneCountry, chooseResidence } =
-    useCountryPair({})
-  const [nationality, setNationality] = useState('Indian')
-  const [source, setSource] = useState('Bayut')
-  const [purpose, setPurpose] = useState<Lead['purpose']>('Investment')
-  const [budget, setBudget] = useState('')
+  const [more, setMore] = useState(Boolean(lead))
+  const [name, setName] = useState(lead?.name ?? '')
+  const { phoneIso, legacyCode, countryCode, localNumber, residence, choosePhoneCountry, chooseResidence } =
+    useCountryPair({ phone: lead?.phone, residence: lead?.residence })
+  const [phone, setPhone] = useState(localNumber)
+  const [whatsapp, setWhatsapp] = useState(lead?.whatsapp ?? '')
+  const [email, setEmail] = useState(lead?.email ?? '')
+  const [nationalityIso, setNationalityIso] = useState(countryForNationality(lead?.nationality)?.iso ?? '')
+  const [source, setSource] = useState(lead?.source ?? 'Bayut')
+  const [sourceDetail, setSourceDetail] = useState(lead?.sourceDetail ?? '')
+  const [purpose, setPurpose] = useState<Lead['purpose']>(lead?.purpose ?? 'Investment')
+  const [budget, setBudget] = useState(lead?.budget ? String(lead.budget) : '')
+  const [currency, setCurrency] = useState<Lead['currency']>(lead?.currency ?? 'AED')
+  const [language, setLanguage] = useState(lead?.language ?? 'English')
+  const [financing, setFinancing] = useState(lead?.financing ?? 'Unknown')
+  const [area, setArea] = useState(lead && lead.area !== 'Not specified' ? lead.area : '')
+  const [bedrooms, setBedrooms] = useState(lead && lead.bedrooms !== 'Not specified' ? lead.bedrooms : '')
+  const [goldenVisa, setGoldenVisa] = useState(lead?.goldenVisa ?? false)
+  const [agentId, setAgentId] = useState<string | number | null>(
+    role === 'Agent' ? currentUserId : (lead?.agentId ?? null),
+  )
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const languageOptions = languages.includes(language) ? languages : [language, ...languages]
   return (
-    <BottomSheet title="Quick lead capture" onClose={onClose} full>
+    <BottomSheet title={lead ? 'Edit lead' : 'Quick lead capture'} onClose={onClose} full>
       <form
         className="m-quick-lead"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
-          onSave(
-            name,
-            `${countryCode} ${phone.trim()}`,
+          if (!name.trim()) return setError('Enter the client’s name.')
+          if (phone.replace(/\D/g, '').length < 5) return setError('Enter a valid phone number.')
+          if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError('Enter a valid email address.')
+          const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
+          const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+          const base: Lead =
+            lead ??
+            ({
+              id: `new-${crypto.randomUUID()}`,
+              stage: 'New',
+              nextFollowUp: 'Not scheduled',
+              nextFollowUpISO: null,
+              lastContacted: 'No activity yet',
+              overdue: false,
+              budgetMin: null,
+            } as Lead)
+          setSaving(true)
+          const result = await onSave({
+            ...base,
+            name: name.trim(),
+            phone: `${countryCode} ${phone.trim()}`.trim(),
+            whatsapp: whatsapp.trim(),
+            email: email.trim(),
             nationality,
-            source,
-            purpose,
-            Number(budget),
+            flag: nationalityFlag(nationality),
             residence,
-          )
+            language,
+            source,
+            sourceDetail,
+            purpose,
+            budget: budget ? Number(budget) : 0,
+            currency,
+            financing,
+            area,
+            bedrooms,
+            goldenVisa,
+            agent: agent?.name ?? 'Unassigned',
+            agentId: agent?.id ?? (role === 'Agent' ? currentUserId : null),
+          })
+          setSaving(false)
+          if (result) setError(result)
         }}
       >
         <label>
           Full name
-          <input
-            required
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Client name"
-            autoFocus
-          />
+          <input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Client name" />
         </label>
         <label>
           Phone
@@ -1784,6 +1973,7 @@ function QuickLeadSheet({
               display="dial"
               variant="sheet"
               value={phoneIso}
+              fallbackLabel={legacyCode}
               onChange={choosePhoneCountry}
             />
             <input
@@ -1799,13 +1989,14 @@ function QuickLeadSheet({
         <div className="m-form-two">
           <label>
             Nationality
-            <select value={nationality} onChange={(event) => setNationality(event.target.value)}>
-              <option>Indian</option>
-              <option>Sri Lankan</option>
-              <option>British</option>
-              <option>Russian</option>
-              <option>Emirati</option>
-            </select>
+            <CountryPicker
+              label="Nationality"
+              display="name"
+              variant="sheet"
+              value={nationalityIso}
+              fallbackLabel={lead?.nationality && !nationalityIso ? lead.nationality : 'Select'}
+              onChange={setNationalityIso}
+            />
           </label>
           <label>
             Source
@@ -1816,40 +2007,62 @@ function QuickLeadSheet({
             </select>
           </label>
         </div>
-        <label>
-          Purpose
-          <select
-            value={purpose}
-            onChange={(event) => setPurpose(event.target.value as Lead['purpose'])}
-          >
-            <option>Investment</option>
-            <option>End-use</option>
-            <option>Both</option>
-          </select>
-        </label>
-        <label>
-          Budget (AED)
-          <input
-            required
-            type="number"
-            inputMode="numeric"
-            value={budget}
-            onChange={(event) => setBudget(event.target.value)}
-            placeholder="1,500,000"
-          />
-        </label>
-        <button type="button" className="m-more-details" onClick={() => setMore(!more)}>
+        <div className="m-form-two">
+          <label>
+            Budget ({currency})
+            <input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+              placeholder="1500000"
+            />
+          </label>
+          <label>
+            Purpose
+            <select value={purpose} onChange={(event) => setPurpose(event.target.value as Lead['purpose'])}>
+              <option>Investment</option>
+              <option>End-use</option>
+              <option>Both</option>
+            </select>
+          </label>
+        </div>
+        {role !== 'Agent' && (
+          <label>
+            Assigned agent
+            <MobileAgentSelect
+              label="Assigned agent"
+              value={agentId}
+              agents={agents}
+              onChange={(member) => setAgentId(member?.id ?? null)}
+            />
+          </label>
+        )}
+        <button type="button" className="m-more-details" onClick={() => setMore(!more)} aria-expanded={more}>
           {more ? 'Hide extra details' : 'Add more details'} <Icon name="chevron" />
         </button>
         {more && (
           <div className="m-expanded-fields">
             <label>
               Email
-              <input type="email" inputMode="email" placeholder="name@example.com" />
+              <input
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="name@example.com"
+              />
             </label>
             <label>
-              WhatsApp
-              <input type="tel" inputMode="tel" placeholder={`Same as phone (${countryCode})`} />
+              WhatsApp (if different)
+              <input
+                type="tel"
+                inputMode="tel"
+                value={whatsapp}
+                onChange={(event) => setWhatsapp(event.target.value)}
+                placeholder={`Same as phone (${countryCode})`}
+              />
             </label>
             <div className="m-form-two">
               <label>
@@ -1865,19 +2078,17 @@ function QuickLeadSheet({
               </label>
               <label>
                 Preferred language
-                <select>
-                  <option>English</option>
-                  <option>Hindi</option>
-                  <option>Sinhala</option>
-                  <option>Tamil</option>
-                  <option>Russian</option>
+                <select value={language} onChange={(event) => setLanguage(event.target.value)}>
+                  {languageOptions.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
                 </select>
               </label>
             </div>
             <div className="m-form-two">
               <label>
                 Financing
-                <select>
+                <select value={financing} onChange={(event) => setFinancing(event.target.value)}>
                   <option>Cash</option>
                   <option>Mortgage</option>
                   <option>Unknown</option>
@@ -1885,120 +2096,52 @@ function QuickLeadSheet({
               </label>
               <label>
                 Currency
-                <select>
-                  <option>AED</option>
-                  <option>USD</option>
-                  <option>INR</option>
-                  <option>LKR</option>
-                  <option>GBP</option>
-                  <option>EUR</option>
+                <select value={currency} onChange={(event) => setCurrency(event.target.value as Lead['currency'])}>
+                  {['AED', 'USD', 'GBP', 'EUR', 'INR', 'LKR'].map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="m-form-two">
+              <label>
+                Preferred area
+                <select value={area} onChange={(event) => setArea(event.target.value)}>
+                  <option value="">Any</option>
+                  {[...new Set([...(area && !areas.includes(area) ? [area] : []), ...areas])].map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Bedrooms
+                <select value={bedrooms} onChange={(event) => setBedrooms(event.target.value)}>
+                  <option value="">Any</option>
+                  {[...new Set([...(bedrooms && !BEDROOM_OPTIONS.includes(bedrooms) ? [bedrooms] : []), ...BEDROOM_OPTIONS])].map(
+                    (item) => (
+                      <option key={item}>{item}</option>
+                    ),
+                  )}
                 </select>
               </label>
             </div>
             <label>
-              Preferred area
-              <select>
-                {areas.map((area) => (
-                  <option key={area}>{area}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Bedrooms
-              <select>
-                <option>Studio</option>
-                <option>1 BR</option>
-                <option>2 BR</option>
-                <option>3 BR</option>
-              </select>
-            </label>
-            <label>
               Campaign or listing reference
-              <input placeholder="Optional source detail" />
+              <input
+                value={sourceDetail}
+                onChange={(event) => setSourceDetail(event.target.value)}
+                placeholder="Optional"
+              />
             </label>
             <label className="m-check-row">
-              <input type="checkbox" /> Interested in Golden Visa
+              <input type="checkbox" checked={goldenVisa} onChange={(event) => setGoldenVisa(event.target.checked)} />{' '}
+              Interested in Golden Visa
             </label>
           </div>
         )}
-        <button className="m-primary m-save-call" disabled={!online}>
-          {online ? 'Add lead' : 'Reconnect to save'}
-        </button>
-      </form>
-    </BottomSheet>
-  )
-}
-
-function EditLeadSheet({
-  lead,
-  online,
-  onClose,
-  onSave,
-}: {
-  lead: Lead
-  online: boolean
-  onClose: () => void
-  onSave: (lead: Lead) => void
-}) {
-  const [name, setName] = useState(lead.name)
-  const [phone, setPhone] = useState(lead.phone)
-  const [email, setEmail] = useState(lead.email)
-  const [budget, setBudget] = useState(String(lead.budget))
-  const [purpose, setPurpose] = useState<Lead['purpose']>(lead.purpose)
-  return (
-    <BottomSheet title="Edit lead" onClose={onClose} full>
-      <form
-        className="m-quick-lead"
-        onSubmit={(event) => {
-          event.preventDefault()
-          onSave({ ...lead, name, phone, email, budget: Number(budget), purpose })
-        }}
-      >
-        <label>
-          Full name
-          <input value={name} onChange={(event) => setName(event.target.value)} required />
-        </label>
-        <label>
-          Phone
-          <input
-            type="tel"
-            inputMode="tel"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-            required
-          />
-        </label>
-        <label>
-          Email
-          <input
-            type="email"
-            inputMode="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </label>
-        <label>
-          Budget
-          <input
-            type="number"
-            inputMode="numeric"
-            value={budget}
-            onChange={(event) => setBudget(event.target.value)}
-          />
-        </label>
-        <label>
-          Purpose
-          <select
-            value={purpose}
-            onChange={(event) => setPurpose(event.target.value as Lead['purpose'])}
-          >
-            <option>Investment</option>
-            <option>End-use</option>
-            <option>Both</option>
-          </select>
-        </label>
-        <button className="m-primary" disabled={!online}>
-          Save changes
+        {error && <p className="text-sm text-red-700">{error}</p>}
+        <button className="m-primary m-save-call" disabled={!online || saving}>
+          {!online ? 'Reconnect to save' : saving ? 'Saving…' : lead ? 'Save changes' : 'Add lead'}
         </button>
       </form>
     </BottomSheet>
@@ -2007,43 +2150,65 @@ function EditLeadSheet({
 
 export default function MobileApp({
   leads,
-  setLeads,
+  tasks,
+  setTasks,
   role,
+  userId,
   userName,
   userEmail,
   teamMembers,
-  tasks: initialTaskList,
+  activityDaily,
+  alerts,
+  readIds,
+  onReadAlerts,
   onAddUser,
   onUpdateTeamMember,
   onPersistLead,
+  onLocalLeadUpdate,
+  onArchived,
+  onRefresh,
   onLogout,
 }: MobileAppProps) {
   const [page, setPage] = useState<MobilePage>('home')
   const [sheet, setSheet] = useState<Sheet>(null)
-  const [selected, setSelected] = useState<Lead | null>(null)
+  const [logType, setLogType] = useState<ActivityKind>('call')
+  const [selectedId, setSelectedId] = useState<string | number | null>(null)
   const [actionLead, setActionLead] = useState<Lead | null>(null)
-  const [activities, setActivities] = useState<Record<string, ActivityEntry[]>>({})
   const [toast, setToast] = useState('')
-  const [online, setOnline] = useState(navigator.onLine)
+  const [online, setOnline] = useState(true)
   const [feature, setFeature] = useState<FeatureKey | null>(null)
-  const [checkedIn, setCheckedIn] = useState(false)
-  const [tasks, setTasks] = useState<TaskItem[]>(initialTaskList)
   const [sheetDue, setSheetDue] = useState<DueValue>({ date: '', time: '' })
+  const [sheetLeadId, setSheetLeadId] = useState('')
+  const [sheetText, setSheetText] = useState('')
   const [sheetSaving, setSheetSaving] = useState(false)
-  useEffect(() => {
-    if (sheet === 'task') setSheetDue({ date: dateKey(new Date()), time: '17:00' })
-  }, [sheet])
   const [filters, setFilters] = useState<LeadFilters>({
     stage: 'All stages',
     source: 'All sources',
-    agent: 'All agents',
+    agentId: '',
     overdue: false,
   })
+  const toastTimer = useRef<number | undefined>(undefined)
+  const { pins, toggle: togglePin } = usePinnedLeads(userId)
+  const selected = selectedId != null ? (leads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
+  const unreadAlerts = alerts.filter((alert) => !readIds.has(alert.id)).length
+
+  useEffect(() => {
+    if (sheet === 'task') setSheetDue({ date: dubaiDayKey(), time: '17:00' })
+    if (sheet === 'task' || sheet === 'note') {
+      setSheetText('')
+      setSheetLeadId(actionLead ? String(actionLead.id) : '')
+    }
+  }, [sheet, actionLead])
+
+  // Each screen starts at the top (opening or leaving a lead or tool).
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [feature, selectedId])
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
-    document.documentElement.dataset.mobileTheme =
-      localStorage.getItem('svish-theme')?.toLowerCase() || 'system'
+    update()
+    document.documentElement.dataset.mobileTheme = localStorage.getItem('svish-theme')?.toLowerCase() || 'system'
     window.addEventListener('online', update)
     window.addEventListener('offline', update)
     return () => {
@@ -2052,123 +2217,62 @@ export default function MobileApp({
     }
   }, [])
 
-  const visibleLeads = useMemo(
-    () => (role === 'Agent' ? leads.filter((lead) => lead.agent === userName) : leads),
-    [leads, role, userName],
-  )
   const notify = (message: string) => {
     setToast(message)
-    window.setTimeout(() => setToast(''), 2400)
+    window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 2600)
   }
-  const updateLead = (next: Lead) => {
-    void onPersistLead(next, 'Lead details updated').then((saved) => {
-      if (saved) setSelected(next)
-    })
+  const persist = async (next: Lead, message: string) => {
+    const saved = await onPersistLead(next, message)
+    if (saved) notify(message)
+    return saved
   }
-  const saveActivity = (
-    lead: Lead,
-    type: ActivityEntry['type'],
-    note: string,
-    followup: string,
-  ) => {
-    const when = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit' }).format(
-      new Date(),
+  const openLeadById = (id: string | number) => {
+    if (leads.some((lead) => sameId(lead.id, id))) {
+      setFeature(null)
+      setSelectedId(id)
+    } else notify('This lead is no longer available to you')
+  }
+  const toggleTask = async (task: TaskItem) => {
+    setTasks((items) =>
+      regroupTasks(items.map((item) => (sameId(item.id, task.id) ? { ...item, done: !task.done } : item))),
     )
-    setActivities((current) => ({
-      ...current,
-      [String(lead.id)]: [
-        { type, note, when: `Today, ${when}` },
-        ...(current[String(lead.id)] ?? []),
-      ],
-    }))
-    const followupDate = new Date()
-    followupDate.setDate(
-      followupDate.getDate() + (followup === 'Tomorrow' ? 1 : followup === 'In 3 days' ? 3 : 7),
-    )
-    void saveActivityAction(lead.id, type, note, followupDate.toISOString()).then((result) => {
-      if (!result.ok) {
-        notify(result.error)
-        return
-      }
-      const next = {
-        ...lead,
-        lastContacted: 'Just now',
-        nextFollowUp: followup,
-        nextFollowUpISO: followupDate.toISOString(),
-        overdue: false,
-      }
-      setLeads((items) => items.map((item) => (item.id === lead.id ? next : item)))
-      if (selected?.id === lead.id) setSelected(next)
-      setSheet(null)
-      notify(`${type} logged and follow-up updated`)
-    })
-  }
-  const saveLead = (
-    name: string,
-    phone: string,
-    nationality: string,
-    source: string,
-    purpose: Lead['purpose'],
-    budget: number,
-    residence: string,
-  ) => {
-    const seed = leads[0] ?? initialLeads[0]
-    const flag =
-      nationality === 'Indian'
-        ? '🇮🇳'
-        : nationality === 'Sri Lankan'
-          ? '🇱🇰'
-          : nationality === 'British'
-            ? '🇬🇧'
-            : nationality === 'Russian'
-              ? '🇷🇺'
-              : '🇦🇪'
-    const next: Lead = {
-        ...seed,
-        // Don't copy another client's contact details or follow-up date into a new lead.
-        email: '',
-        agentId: null,
-        nextFollowUpISO: null,
-        sourceDetail: '',
-        id: `new-${crypto.randomUUID()}`,
-        name,
-        phone,
-        nationality,
-        flag,
-        residence,
-        source,
-        purpose,
-        budget,
-        currency: 'AED',
-        stage: 'New',
-        agent: role === 'Agent' ? userName : 'Unassigned',
-        nextFollowUp: 'Tomorrow',
-        lastContacted: 'Just now',
-        overdue: false,
-      }
-    void onPersistLead(next, 'Lead added successfully').then((saved) => {
-      if (saved) setSheet(null)
-    })
+    const result = await setTaskStatusAction(task.id, !task.done)
+    if (!result.ok) {
+      notify(result.error)
+      setTasks((items) => items.map((item) => (sameId(item.id, task.id) ? task : item)))
+    } else notify(task.done ? 'Task reopened' : 'Task completed')
   }
   const navigate = (next: MobilePage) => {
     setPage(next)
-    setSelected(null)
+    setSelectedId(null)
     setSheet(null)
     window.scrollTo({ top: 0 })
   }
+  const offline = !online && <OfflineBanner onRetry={() => void onRefresh()} />
 
   if (feature) {
     return (
       <div className="mobile-app">
-        {!online && <OfflineBanner onRetry={() => window.location.reload()} />}
+        {offline}
         <FeaturePage
           feature={feature}
           role={role}
-          leads={visibleLeads}
+          leads={leads}
+          tasks={tasks}
+          activityDaily={activityDaily}
+          alerts={alerts}
+          readIds={readIds}
+          onRead={onReadAlerts}
+          openLead={openLeadById}
+          onToggleTask={(task) => void toggleTask(task)}
           onBack={() => setFeature(null)}
-          notify={notify}
         />
-        {toast && <div className="m-toast">{toast}</div>}
+        {toast && (
+          <div className="m-toast" role="status">
+            {toast}
+          </div>
+        )}
       </div>
     )
   }
@@ -2176,65 +2280,41 @@ export default function MobileApp({
   if (selected) {
     return (
       <div className="mobile-app">
-        {!online && <OfflineBanner onRetry={() => window.location.reload()} />}
+        {offline}
         <MobileLeadDetail
+          key={String(selected.id)}
           lead={selected}
+          leads={leads}
           role={role}
           agents={teamMembers}
-          tasks={tasks.filter((task) => task.lead === selected.name)}
-          onBack={() => setSelected(null)}
-          onUpdate={updateLead}
-          onAssignment={(agent) => {
-            const next = { ...selected, agent }
-            void onPersistLead(
-              next,
-              agent === 'Unassigned'
-                ? `Agent access revoked for ${selected.name}`
-                : `${selected.name} assigned to ${agent}`,
-            ).then((saved) => {
-              if (saved) setSelected(next)
-            })
+          tasks={tasks}
+          setTasks={setTasks}
+          currentUserId={userId}
+          pinned={pins.includes(String(selected.id))}
+          onTogglePin={() => togglePin(selected.id)}
+          onBack={() => setSelectedId(null)}
+          onSaveLead={persist}
+          onLocalUpdate={onLocalLeadUpdate}
+          onArchived={(lead) => {
+            onArchived(lead)
+            setSelectedId(null)
+            notify(`${lead.name} archived`)
           }}
-          activities={activities[String(selected.id)] ?? []}
-          openActivity={(type) =>
-            setSheet(type === 'Call' ? 'call' : type === 'Email' ? 'email' : 'meeting')
-          }
           online={online}
           notify={notify}
-          onEdit={() => setSheet('edit')}
         />
-        {(['call', 'email', 'meeting'] as const).includes(
-          sheet as 'call' | 'email' | 'meeting',
-        ) && (
-          <LogActivitySheet
-            type={sheet === 'email' ? 'Email' : sheet === 'meeting' ? 'Meeting' : 'Call'}
-            leads={visibleLeads}
-            selectedLead={selected}
-            online={online}
-            onClose={() => setSheet(null)}
-            onSave={saveActivity}
-          />
+        {toast && (
+          <div className="m-toast" role="status">
+            {toast}
+          </div>
         )}
-        {sheet === 'edit' && (
-          <EditLeadSheet
-            lead={selected}
-            online={online}
-            onClose={() => setSheet(null)}
-            onSave={(lead) => {
-              updateLead(lead)
-              setSheet(null)
-              notify('Lead details updated')
-            }}
-          />
-        )}
-        {toast && <div className="m-toast">{toast}</div>}
       </div>
     )
   }
 
   return (
     <div className="mobile-app">
-      {!online && <OfflineBanner onRetry={() => window.location.reload()} />}
+      {offline}
       <header className={`m-topbar ${page === 'home' ? 'm-topbar-home' : ''}`}>
         <div className="m-topbar-title">
           {page === 'home' ? (
@@ -2252,82 +2332,88 @@ export default function MobileApp({
           )}
           {page !== 'home' && <h1>{titles[page]}</h1>}
         </div>
-        {page === 'home' && (
-          <button aria-label="Open lead search" onClick={() => navigate('leads')}>
-            <Icon name="search" />
+        {page === 'more' && (
+          <button aria-label="Settings" onClick={() => navigate('settings')}>
+            <Icon name="settings" />
           </button>
+        )}
+        {page === 'home' && (
+          <div className="flex items-center gap-1">
+            <button aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`} onClick={() => setFeature('notifications')}>
+              <Icon name="bell" />
+              {unreadAlerts > 0 && <span className="sr-only">{unreadAlerts} unread</span>}
+            </button>
+            <button aria-label="Search leads" onClick={() => navigate('leads')}>
+              <Icon name="search" />
+            </button>
+          </div>
         )}
       </header>
       <main className="m-main">
         {page === 'home' && (
           <MobileHome
-            leads={visibleLeads}
+            leads={leads}
             role={role}
             agents={teamMembers}
-            openLead={setSelected}
-            onAssign={(lead, agent) => {
-              void onPersistLead(
-                { ...lead, agent },
-                agent === 'Unassigned'
-                  ? `${lead.name} access revoked`
-                  : `${lead.name} assigned to ${agent}`,
-              )
-            }}
+            pins={pins}
+            openLead={(lead) => setSelectedId(lead.id)}
+            onAssign={(lead, agent) =>
+              void persist(withAgent(lead, agent), agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`)
+            }
+            goTo={navigate}
           />
         )}
         {page === 'leads' && (
           <MobileLeads
-            leads={visibleLeads}
+            leads={leads}
+            tasks={tasks}
             role={role}
-            currentUserName={userName}
+            currentUserId={userId}
             filters={filters}
-            openLead={setSelected}
+            openLead={(lead) => setSelectedId(lead.id)}
             openFilters={() => setSheet('filters')}
             openActions={(lead) => {
               setActionLead(lead)
               setSheet('actions')
             }}
-            moveLead={(lead, stage) => {
-              void onPersistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
+            moveLead={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
+            onRefresh={async () => {
+              const ok = await onRefresh()
+              notify(ok ? 'Up to date' : 'Could not refresh. Check your connection.')
+              return ok
             }}
           />
         )}
-        {page === 'tasks' && <MobileTasks tasks={tasks} setTasks={setTasks} />}
+        {page === 'tasks' && <MobileTasks tasks={tasks} onToggle={(task) => void toggleTask(task)} openLead={openLeadById} />}
         {page === 'pipeline' && (
           <MobilePipeline
-            leads={visibleLeads}
+            leads={leads}
             agents={teamMembers}
-            openLead={setSelected}
-            onMove={(lead, stage) => {
-              void onPersistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
-            }}
+            role={role}
+            openLead={(lead) => setSelectedId(lead.id)}
+            onMove={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
           />
         )}
         {page === 'team' && role !== 'Agent' && (
           <MobileTeam
             role={role}
             members={teamMembers}
+            openTasks={openTasksByAssignee(tasks)}
             onAddUser={onAddUser}
             onUpdateMember={onUpdateTeamMember}
             notify={notify}
           />
         )}
-        {page === 'settings' && (
-          <MobileSettings role={role} userEmail={userEmail} notify={notify} />
-        )}
+        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} />}
         {page === 'more' && (
           <MobileMore
             role={role}
             userName={userName}
-            checkedIn={checkedIn}
+            unreadAlerts={unreadAlerts}
             openFeature={setFeature}
             openProfile={() => navigate('profile')}
             openTeam={() => navigate('team')}
-            openSettings={() => navigate('settings')}
-            onCheckIn={() => {
-              setCheckedIn(!checkedIn)
-              notify(checkedIn ? 'Checked out for the day' : 'Checked in for the day')
-            }}
+            openPipeline={() => navigate('pipeline')}
             onLogout={onLogout}
           />
         )}
@@ -2339,7 +2425,7 @@ export default function MobileApp({
             <p>{userEmail}</p>
             <div className="m-profile-session">
               <Icon name="lock" />
-              <span>This session is signed in with {role.toLowerCase()} permissions.</span>
+              <span>Signed in with {role.toLowerCase()} permissions.</span>
             </div>
           </div>
         )}
@@ -2363,15 +2449,12 @@ export default function MobileApp({
         >
           <Icon name="plus" size={26} />
         </button>
-        <button
-          className={page === 'pipeline' ? 'active' : ''}
-          onClick={() => navigate('pipeline')}
-        >
-          <Icon name="pipeline" />
-          <span>Pipeline</span>
+        <button className={page === 'tasks' ? 'active' : ''} onClick={() => navigate('tasks')}>
+          <Icon name="check" />
+          <span>Tasks</span>
         </button>
         <button
-          className={['more', 'team', 'settings', 'profile'].includes(page) ? 'active' : ''}
+          className={['more', 'team', 'settings', 'profile', 'pipeline'].includes(page) ? 'active' : ''}
           onClick={() => navigate('more')}
         >
           <Icon name="more" />
@@ -2380,7 +2463,12 @@ export default function MobileApp({
       </nav>
       {sheet === 'quick' && (
         <BottomSheet title="Quick actions" onClose={() => setSheet(null)}>
-          <QuickActions choose={setSheet} />
+          <QuickActions
+            choose={(next, type) => {
+              if (type) setLogType(type)
+              setSheet(next)
+            }}
+          />
         </BottomSheet>
       )}
       {sheet === 'filters' && (
@@ -2388,40 +2476,40 @@ export default function MobileApp({
           <div className="m-filter-sheet">
             <label>
               Stage
-              <select
-                value={filters.stage}
-                onChange={(event) => setFilters({ ...filters, stage: event.target.value })}
-              >
+              <select value={filters.stage} onChange={(event) => setFilters({ ...filters, stage: event.target.value })}>
                 <option>All stages</option>
-                {Object.keys(stageColors).map((stage) => (
+                {ALL_STAGES.map((stage) => (
                   <option key={stage}>{stage}</option>
                 ))}
               </select>
             </label>
             <label>
               Source
-              <select
-                value={filters.source}
-                onChange={(event) => setFilters({ ...filters, source: event.target.value })}
-              >
+              <select value={filters.source} onChange={(event) => setFilters({ ...filters, source: event.target.value })}>
                 <option>All sources</option>
                 {sources.map((source) => (
                   <option key={source}>{source}</option>
                 ))}
               </select>
             </label>
-            <label>
-              Assigned agent
-              <select
-                value={filters.agent}
-                onChange={(event) => setFilters({ ...filters, agent: event.target.value })}
-              >
-                <option>All agents</option>
-                {teamMembers.map((member) => (
-                  <option key={member.id}>{member.name}</option>
-                ))}
-              </select>
-            </label>
+            {role !== 'Agent' && (
+              <label>
+                Assigned agent
+                <select
+                  value={filters.agentId}
+                  onChange={(event) => setFilters({ ...filters, agentId: event.target.value })}
+                >
+                  <option value="">All agents</option>
+                  {teamMembers
+                    .filter((member) => member.role === 'Agent')
+                    .map((member) => (
+                      <option value={String(member.id)} key={member.id}>
+                        {member.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
             <label className="m-check-row">
               <input
                 type="checkbox"
@@ -2433,119 +2521,169 @@ export default function MobileApp({
             <button className="m-primary" onClick={() => setSheet(null)}>
               Show results
             </button>
+            <button
+              className="m-secondary"
+              onClick={() => setFilters({ stage: 'All stages', source: 'All sources', agentId: '', overdue: false })}
+            >
+              Clear filters
+            </button>
           </div>
         </BottomSheet>
       )}
       {sheet === 'actions' && actionLead && (
         <BottomSheet title={actionLead.name} onClose={() => setSheet(null)}>
           <div className="m-action-menu">
-            <a href={`https://wa.me/${actionLead.phone.replace(/\D/g, '')}`} target="_blank">
+            <a href={whatsappLink(actionLead)} target="_blank" rel="noopener noreferrer">
               <Icon name="message" /> WhatsApp
             </a>
-            <button onClick={() => setSheet('call')}>
+            <button
+              onClick={() => {
+                setLogType('call')
+                setSheet('log')
+              }}
+            >
               <Icon name="phone" /> Log a call
             </button>
-            <button onClick={() => setSheet('email')}>
-              <Icon name="message" /> Log an email
-            </button>
-            <button onClick={() => setSheet('meeting')}>
-              <Icon name="calendar" /> Log a meeting
+            <button
+              onClick={() => {
+                setLogType('viewing')
+                setSheet('log')
+              }}
+            >
+              <Icon name="calendar" /> Log a viewing
             </button>
             <label>
               <Icon name="pipeline" />
               <select
                 value=""
-                onChange={(event) => {
-                  setLeads((items) =>
-                    items.map((item) =>
-                      item.id === actionLead.id
-                        ? { ...item, stage: event.target.value as Stage }
-                        : item,
-                    ),
-                  )
+                aria-label="Change stage"
+                onChange={async (event) => {
+                  const stage = event.target.value as Stage
                   setSheet(null)
+                  if (stage === 'Lost') {
+                    setSelectedId(actionLead.id)
+                    return
+                  }
+                  await persist({ ...actionLead, stage }, `Moved ${actionLead.name} to ${stage}`)
                 }}
               >
                 <option value="" disabled>
                   Change stage
                 </option>
-                {Object.keys(stageColors).map((stage) => (
+                {ALL_STAGES.filter((stage) => stage !== actionLead.stage).map((stage) => (
                   <option key={stage}>{stage}</option>
                 ))}
               </select>
             </label>
             <button
-              onClick={() => {
-                setLeads((items) =>
-                  items.map((item) =>
-                    item.id === actionLead.id
-                      ? { ...item, nextFollowUp: 'Tomorrow', overdue: false }
-                      : item,
-                  ),
-                )
+              onClick={async () => {
                 setSheet(null)
-                notify('Follow-up snoozed until tomorrow')
+                const iso = tomorrowMorning()
+                await persist(
+                  { ...actionLead, nextFollowUpISO: iso, nextFollowUp: formatDateTime(iso), overdue: false },
+                  'Follow-up moved to tomorrow, 10:00 AM',
+                )
               }}
             >
-              <Icon name="calendar" /> Snooze follow-up
+              <Icon name="calendar" /> Snooze follow-up to tomorrow
             </button>
           </div>
         </BottomSheet>
       )}
-      {(['call', 'email', 'meeting'] as const).includes(sheet as 'call' | 'email' | 'meeting') && (
+      {sheet === 'log' && (
         <LogActivitySheet
-          type={sheet === 'email' ? 'Email' : sheet === 'meeting' ? 'Meeting' : 'Call'}
-          leads={visibleLeads}
-          selectedLead={actionLead}
+          initialType={logType}
+          leads={leads}
+          fixedLead={actionLead}
           online={online}
           onClose={() => setSheet(null)}
-          onSave={saveActivity}
+          onSaved={(activity, lead, nextISO) => {
+            onLocalLeadUpdate({
+              ...lead,
+              lastContactedISO: activity.occurredAt,
+              lastContacted: formatRelative(activity.occurredAt),
+              ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+            })
+            setSheet(null)
+            notify(`${ACTIVITY_LABELS[activity.type]} logged for ${lead.name}`)
+          }}
         />
       )}
       {sheet === 'lead' && (
-        <QuickLeadSheet online={online} onClose={() => setSheet(null)} onSave={saveLead} />
+        <LeadFormSheet
+          lead={null}
+          role={role}
+          agents={teamMembers}
+          currentUserId={userId}
+          online={online}
+          onClose={() => setSheet(null)}
+          onSave={async (lead) => {
+            const saved = await persist(lead, `${lead.name} added`)
+            if (saved) setSheet(null)
+            return saved ? null : 'The lead could not be saved.'
+          }}
+        />
       )}
       {(sheet === 'task' || sheet === 'note') && (
-        <BottomSheet
-          title={sheet === 'task' ? 'Add task' : 'Add note'}
-          onClose={() => setSheet(null)}
-        >
+        <BottomSheet title={sheet === 'task' ? 'Add task' : 'Add note'} onClose={() => setSheet(null)}>
           <form
             className="m-simple-form"
             onSubmit={async (event) => {
               event.preventDefault()
-              const form = new FormData(event.currentTarget)
+              const text = sheetText.trim()
               if (sheet === 'task') {
+                if (!text) return notify('Write the task first')
                 if (!sheetDue.date) return notify('Pick a due date')
-                const title = String(form.get('entry') || '').trim() || 'New task'
                 const dueAt = dueToISO(sheetDue)
+                const leadId = sheetLeadId || null
                 setSheetSaving(true)
-                const result = await saveTaskAction(null, title, dueAt)
+                const result = await saveTaskAction(leadId, text, dueAt)
                 setSheetSaving(false)
                 if (!result.ok) return notify(result.error)
-                setTasks([
-                  ...tasks,
-                  {
-                    id: result.data,
-                    title,
-                    lead: 'General',
-                    group: groupForDue(sheetDue),
-                    due: formatDueLabel(sheetDue),
-                    dueAt,
-                    done: false,
-                  },
-                ])
+                const lead = leads.find((item) => sameId(item.id, leadId))
+                setTasks((items) =>
+                  regroupTasks([
+                    ...items,
+                    {
+                      id: result.data,
+                      title: text,
+                      lead: lead?.name ?? 'General',
+                      leadId: lead?.id ?? null,
+                      assigneeId: userId,
+                      group: groupForDue(sheetDue),
+                      due: formatDueLabel(sheetDue),
+                      dueAt,
+                      done: false,
+                    },
+                  ]),
+                )
+                setSheet(null)
+                notify('Task added')
+              } else {
+                const lead = leads.find((item) => String(item.id) === sheetLeadId)
+                if (!lead) return notify('Choose the lead this note is about')
+                if (!text) return notify('Write the note first')
+                setSheetSaving(true)
+                const result = await saveActivityAction(lead.id, 'note', text)
+                setSheetSaving(false)
+                if (!result.ok) return notify(result.error)
+                setSheet(null)
+                notify(`Note saved to ${lead.name}’s timeline`)
               }
-              setSheet(null)
-              notify(sheet === 'task' ? 'Task added' : 'Note saved')
             }}
           >
             <label>
+              {sheet === 'task' ? 'Related lead (optional)' : 'Lead'}
+              <LeadSelect leads={leads} value={sheetLeadId} onChange={setSheetLeadId} allowNone={sheet === 'task'} />
+            </label>
+            <label>
               {sheet === 'task' ? 'Task' : 'Note'}
-              <input
-                name="entry"
+              <textarea
+                value={sheetText}
+                onChange={(event) => setSheetText(event.target.value)}
+                rows={sheet === 'note' ? 4 : 2}
                 autoFocus
-                placeholder={sheet === 'task' ? 'What needs to be done?' : 'Write a quick note…'}
+                placeholder={sheet === 'task' ? 'What needs to be done?' : 'Write a quick note (visible to your team)…'}
               />
             </label>
             {sheet === 'task' && (
@@ -2555,12 +2693,16 @@ export default function MobileApp({
               </label>
             )}
             <button className="m-primary" disabled={!online || sheetSaving}>
-              Save
+              {sheetSaving ? 'Saving…' : 'Save'}
             </button>
           </form>
         </BottomSheet>
       )}
-      {toast && <div className="m-toast">{toast}</div>}
+      {toast && (
+        <div className="m-toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   )
 }

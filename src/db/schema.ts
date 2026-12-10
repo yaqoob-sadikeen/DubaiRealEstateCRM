@@ -111,6 +111,8 @@ export const leads = mysqlTable(
     id: id(),
     name: varchar({ length: 120 }).notNull(),
     phone: varchar({ length: 40 }).notNull(),
+    /** Only when different from `phone`. */
+    whatsapp: varchar({ length: 40 }),
     email: varchar({ length: 254 }),
     nationality: varchar({ length: 80 }),
     residence: varchar({ length: 80 }),
@@ -118,14 +120,21 @@ export const leads = mysqlTable(
     source: mysqlEnum(LEAD_SOURCES).notNull(),
     sourceDetail: varchar({ length: 200 }),
     stage: mysqlEnum(LEAD_STAGES).notNull().default('new'),
+    /** Minimum budget (optional); `budget` is the maximum. */
+    budgetMin: decimal({ precision: 15, scale: 2, mode: 'number' }),
     budget: decimal({ precision: 15, scale: 2, mode: 'number' }),
     currency: mysqlEnum(LEAD_CURRENCIES).notNull().default('AED'),
     purpose: mysqlEnum(PURPOSES),
-    area: varchar({ length: 120 }),
+    /** Preferred areas, comma-separated. */
+    area: varchar({ length: 255 }),
     bedrooms: varchar({ length: 40 }),
     financing: mysqlEnum(FINANCING),
     goldenVisa: boolean().notNull().default(false),
     nextFollowUp: datetime({ mode: 'date', fsp: 3 }),
+    /** Why the lead was lost (set when the stage is Lost). */
+    lostReason: varchar({ length: 200 }),
+    /** Archived leads are hidden from every list but kept for records. */
+    archivedAt: datetime({ mode: 'date', fsp: 3 }),
     assignedAgentId: ref().references(() => users.id, { onDelete: 'set null' }),
     teamId: ref()
       .notNull()
@@ -141,6 +150,24 @@ export const leads = mysqlTable(
     index('leads_agent_idx').on(t.assignedAgentId),
     index('leads_team_idx').on(t.teamId),
   ],
+)
+
+/** Properties or projects a lead is interested in. */
+export const leadProperties = mysqlTable(
+  'lead_properties',
+  {
+    id: id(),
+    leadId: ref()
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    name: varchar({ length: 160 }).notNull(),
+    detail: varchar({ length: 200 }),
+    price: varchar({ length: 80 }),
+    createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('lead_properties_lead_idx').on(t.leadId)],
 )
 
 export const activities = mysqlTable(

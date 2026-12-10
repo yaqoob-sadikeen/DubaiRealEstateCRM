@@ -5819,19 +5819,6 @@
     font-size: 11px;
   }
 
-  .m-settings-shortcut {
-    position: absolute;
-    top: -58px;
-    right: 14px;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    color: var(--m-text);
-    background: var(--m-card);
-  }
 
   .m-more-team-link {
     width: 100%;
@@ -7097,11 +7084,17 @@
   padding: 4px 8px;
 }
 .agent-picker input,
-.m-agent-picker input {
+.m-agent-picker input,
+.agent-picker select,
+.m-agent-picker select {
   min-width: 0;
   flex: 1;
+  height: auto !important;
+  padding: 2px 0 !important;
   border: 0 !important;
-  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: inherit;
   outline: 0;
 }
 .agent-picker button,
