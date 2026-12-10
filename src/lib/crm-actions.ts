@@ -9,7 +9,7 @@
 
 import * as server from '@/app/(frontend)/actions'
 import type { TeamMember } from '@/data/mockData'
-import type { LeadDetailData } from '@/lib/crm-types'
+import type { LeadDetailData, ViewingItem } from '@/lib/crm-types'
 
 let demoMode = false
 let demoUserName = 'You'
@@ -195,3 +195,84 @@ export const updateStaffAction: typeof server.updateStaffAction = async (id, rol
 
 export const loadAuditLogAction: typeof server.loadAuditLogAction = async (input) =>
   demoMode ? { ok: true, data: { items: [], next: null } } : server.loadAuditLogAction(input)
+
+// --- Phase 2 -------------------------------------------------------------------
+
+export const findDuplicatesAction: typeof server.findDuplicatesAction = async (input) =>
+  demoMode ? { ok: true, data: [] } : server.findDuplicatesAction(input)
+
+export const savePropertyAction: typeof server.savePropertyAction = async (input) =>
+  demoMode
+    ? {
+        ok: true,
+        data: {
+          developer: '',
+          project: '',
+          propertyType: 'apartment',
+          bedrooms: 1,
+          bathrooms: null,
+          sizeSqft: null,
+          market: 'ready',
+          status: 'available',
+          handover: '',
+          paymentPlan: '',
+          permitNumber: '',
+          description: '',
+          ...input,
+          id: input.id ?? localId(),
+          createdById: null,
+          createdBy: demoUserName,
+        },
+      }
+    : server.savePropertyAction(input)
+
+export const deletePropertyAction: typeof server.deletePropertyAction = async (id) =>
+  demoMode ? { ok: true, data: undefined } : server.deletePropertyAction(id)
+
+export const scheduleViewingAction: typeof server.scheduleViewingAction = async (input) =>
+  demoMode
+    ? {
+        ok: true,
+        data: {
+          viewing: {
+            id: localId(),
+            leadId: String(input.leadId),
+            leadName: '',
+            propertyId: input.propertyId ?? null,
+            propertyTitle: '',
+            location: input.location ?? '',
+            scheduledAt: input.scheduledAt,
+            agentId: '',
+            agentName: demoUserName,
+            status: 'scheduled',
+            outcome: '',
+          },
+          lead: null,
+        },
+      }
+    : server.scheduleViewingAction(input)
+
+export const updateViewingAction: typeof server.updateViewingAction = async (id, input) =>
+  demoMode
+    ? // Only the changed fields; the screen merges them into the viewing it shows.
+      { ok: true, data: { id, ...input } as ViewingItem }
+    : server.updateViewingAction(id, input)
+
+export const saveTemplatesAction: typeof server.saveTemplatesAction = async (input) =>
+  demoMode
+    ? { ok: true, data: input.map((item, index) => ({ id: `demo-template-${index}`, ...item })) }
+    : server.saveTemplatesAction(input)
+
+export const setAssignmentModeAction: typeof server.setAssignmentModeAction = async (teamId, mode) =>
+  demoMode ? { ok: true, data: undefined } : server.setAssignmentModeAction(teamId, mode)
+
+const needsAccount = { ok: false as const, error: 'Lead capture needs a real account; demo data stays in this browser.' }
+
+export const listIntegrationKeysAction: typeof server.listIntegrationKeysAction = async () =>
+  demoMode ? { ok: true, data: [] } : server.listIntegrationKeysAction()
+
+export const createIntegrationKeyAction: typeof server.createIntegrationKeyAction = async (input) =>
+  demoMode ? needsAccount : server.createIntegrationKeyAction(input)
+
+export const revokeIntegrationKeyAction: typeof server.revokeIntegrationKeyAction = async (id) =>
+  demoMode ? needsAccount : server.revokeIntegrationKeyAction(id)

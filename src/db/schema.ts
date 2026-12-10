@@ -56,6 +56,11 @@ export const ANNOUNCEMENT_AUDIENCES = ['company', 'team'] as const
 export const PAYMENT_CURRENCIES = ['AED', 'USD', 'INR', 'LKR'] as const
 export const PAYMENT_STATUSES = ['pending', 'received'] as const
 export const PROJECT_STATUSES = ['active', 'sold-out', 'archived'] as const
+export const ASSIGNMENT_MODES = ['off', 'round-robin', 'least-busy'] as const
+export const PROPERTY_TYPES = ['apartment', 'villa', 'townhouse', 'penthouse', 'office', 'retail', 'plot'] as const
+export const PROPERTY_STATUSES = ['available', 'reserved', 'sold', 'off-market'] as const
+export const PROPERTY_MARKETS = ['off-plan', 'ready', 'resale'] as const
+export const VIEWING_STATUSES = ['scheduled', 'completed', 'cancelled', 'no-show'] as const
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -78,6 +83,10 @@ const updatedAt = () =>
 export const teams = mysqlTable('teams', {
   id: id(),
   name: varchar({ length: 120 }).notNull(),
+  /** How new portal/inbound leads are given to agents. */
+  assignmentMode: mysqlEnum(ASSIGNMENT_MODES).notNull().default('off'),
+  /** Round-robin position: the agent who received the last lead. */
+  lastAssignedUserId: varchar({ length: 36 }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 })
@@ -111,6 +120,8 @@ export const leads = mysqlTable(
     id: id(),
     name: varchar({ length: 120 }).notNull(),
     phone: varchar({ length: 40 }).notNull(),
+    /** Last 9 digits of the phone, for duplicate detection ("050 123 4567" = "+971 50 123 4567"). */
+    phoneKey: varchar({ length: 20 }),
     /** Only when different from `phone`. */
     whatsapp: varchar({ length: 40 }),
     email: varchar({ length: 254 }),
@@ -145,6 +156,8 @@ export const leads = mysqlTable(
   (t) => [
     index('leads_name_idx').on(t.name),
     index('leads_phone_idx').on(t.phone),
+    index('leads_phone_key_idx').on(t.phoneKey),
+    index('leads_email_idx').on(t.email),
     index('leads_stage_idx').on(t.stage),
     index('leads_follow_up_idx').on(t.nextFollowUp),
     index('leads_agent_idx').on(t.assignedAgentId),
@@ -160,6 +173,8 @@ export const leadProperties = mysqlTable(
     leadId: ref()
       .notNull()
       .references(() => leads.id, { onDelete: 'cascade' }),
+    /** Set when the property comes from the inventory. */
+    propertyId: ref().references((): AnyMySqlColumn => properties.id, { onDelete: 'set null' }),
     name: varchar({ length: 160 }).notNull(),
     detail: varchar({ length: 200 }),
     price: varchar({ length: 80 }),
@@ -181,9 +196,8 @@ export const activities = mysqlTable(
     leadId: ref()
       .notNull()
       .references(() => leads.id, { onDelete: 'cascade' }),
-    authorId: ref()
-      .notNull()
-      .references(() => users.id, { onDelete: 'restrict' }),
+    /** Empty for automatic entries (e.g. an enquiry from a portal). */
+    authorId: ref().references(() => users.id, { onDelete: 'restrict' }),
     teamId: ref()
       .notNull()
       .references(() => teams.id, { onDelete: 'restrict' }),
@@ -333,6 +347,107 @@ export const protectedDocuments = mysqlTable(
   },
   (t) => [index('protected_documents_lead_idx').on(t.leadId), index('protected_documents_team_idx').on(t.teamId)],
 )
+
+// ---------------------------------------------------------------------------
+// Property inventory, viewings, WhatsApp templates, integrations (Phase 2)
+// ---------------------------------------------------------------------------
+
+/** Listings and off-plan units the brokerage can offer. Visible to all staff. */
+export const properties = mysqlTable(
+  'properties',
+  {
+    id: id(),
+    title: varchar({ length: 160 }).notNull(),
+    developer: varchar({ length: 120 }),
+    project: varchar({ length: 160 }),
+    /** Community, e.g. Dubai Marina. */
+    area: varchar({ length: 120 }).notNull(),
+    propertyType: mysqlEnum(PROPERTY_TYPES).notNull().default('apartment'),
+    /** 0 = studio. */
+    bedrooms: int().notNull().default(1),
+    bathrooms: int(),
+    sizeSqft: int(),
+    priceAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
+    market: mysqlEnum(PROPERTY_MARKETS).notNull().default('ready'),
+    status: mysqlEnum(PROPERTY_STATUSES).notNull().default('available'),
+    /** e.g. "Q4 2027" for off-plan. */
+    handover: varchar({ length: 40 }),
+    paymentPlan: varchar({ length: 120 }),
+    /** DLD / Trakheesi advertising permit number. */
+    permitNumber: varchar({ length: 40 }),
+    description: text(),
+    createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('properties_area_idx').on(t.area),
+    index('properties_status_idx').on(t.status),
+    index('properties_price_idx').on(t.priceAED),
+  ],
+)
+
+/** Property viewings with a lead. */
+export const viewings = mysqlTable(
+  'viewings',
+  {
+    id: id(),
+    leadId: ref()
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    propertyId: ref().references(() => properties.id, { onDelete: 'set null' }),
+    /** Free-text place when not an inventory property. */
+    location: varchar({ length: 200 }),
+    scheduledAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    agentId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    teamId: ref()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'restrict' }),
+    status: mysqlEnum(VIEWING_STATUSES).notNull().default('scheduled'),
+    /** Client feedback after the viewing. */
+    outcome: text(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('viewings_lead_idx').on(t.leadId),
+    index('viewings_team_idx').on(t.teamId),
+    index('viewings_agent_idx').on(t.agentId),
+    index('viewings_scheduled_idx').on(t.scheduledAt),
+  ],
+)
+
+/** WhatsApp message templates (admins edit; everyone uses). */
+export const messageTemplates = mysqlTable('message_templates', {
+  id: id(),
+  name: varchar({ length: 80 }).notNull(),
+  /** Text with placeholders like {client}, {agent}, {property}, {date}. */
+  body: text().notNull(),
+  sortOrder: int().notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+})
+
+/** Keys that let a portal or Zapier send leads to /api/leads/inbound. */
+export const integrationKeys = mysqlTable('integration_keys', {
+  id: id(),
+  name: varchar({ length: 80 }).notNull(),
+  /** Lead source recorded on leads that arrive with this key. */
+  source: mysqlEnum(LEAD_SOURCES).notNull(),
+  teamId: ref()
+    .notNull()
+    .references(() => teams.id, { onDelete: 'cascade' }),
+  /** SHA-256 of the key; the key itself is shown only once. */
+  keyHash: varchar({ length: 64 }).notNull().unique(),
+  /** First characters, to recognise the key in the list. */
+  keyPrefix: varchar({ length: 12 }).notNull(),
+  active: boolean().notNull().default(true),
+  lastUsedAt: datetime({ mode: 'date', fsp: 3 }),
+  createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+})
 
 // ---------------------------------------------------------------------------
 // Audit log: who did what, when (append-only; never stores note or file contents)

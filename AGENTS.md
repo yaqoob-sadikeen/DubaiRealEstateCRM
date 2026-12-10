@@ -29,6 +29,16 @@ Figma Make; do not reintroduce either.
 - `src/lib/log.ts` – `logError`/`logWarn`: JSON log lines with ids only, never client data.
 - `src/lib/dubai-time.ts`, `src/lib/money.ts`, `src/lib/crm-insights.ts` – shared
   date (always Asia/Dubai), currency and dashboard logic used by every screen.
+- `src/lib/lead-validation.ts` – `validateLead()` shared by the save action,
+  CSV import and the inbound API (also sets `phoneKey`, the last 9 digits used
+  for duplicate checks: `src/lib/phone.ts`).
+- `src/lib/matching.ts` (lead ↔ property), `src/lib/templates.ts` (WhatsApp),
+  `src/lib/assignment.ts` (round-robin / least-busy routing).
+- `src/app/(frontend)/api/leads/inbound` – inbound-lead API for portals/Zapier,
+  authenticated by `integration_keys` (only SHA-256 hashes are stored).
+- `src/components/realestate/` – Properties, viewings, WhatsApp composer,
+  duplicate warning and admin settings, shared by desktop and mobile. Wrap new
+  shared UI in `ui-scope` and use the `--ui-*` colour tokens so it follows the theme.
 - `src/components/CRMApp.tsx` (desktop) and `src/mobile/` (mobile) – the UI.
   `src/lib/crm-actions.ts` wraps the Server Actions so demo logins stay in the
   browser.

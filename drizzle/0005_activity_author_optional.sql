@@ -1,0 +1,1 @@
+ALTER TABLE `activities` MODIFY COLUMN `author_id` varchar(36);

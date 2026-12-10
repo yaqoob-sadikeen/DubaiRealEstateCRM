@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
+import { LeadCaptureSettings, TemplatesEditor } from '../components/realestate/AdminSettings'
+import { PropertiesView } from '../components/realestate/PropertiesView'
 import { Icon } from '../components/Icon'
 import { Lead, Role, Stage, stageColors, sources, TaskItem } from '../data/mockData'
 import {
@@ -14,18 +16,29 @@ import {
   shiftMonth,
   type Alert,
 } from '@/lib/crm-insights'
-import type { DailyCount } from '@/lib/crm-types'
+import type { DailyCount, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
 import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime, weekStartKey } from '@/lib/dubai-time'
 import { formatMoney, toAED } from '@/lib/money'
 
-export type FeatureKey = 'work' | 'calendar' | 'notifications' | 'reports' | 'audit'
+export type FeatureKey =
+  | 'work'
+  | 'calendar'
+  | 'notifications'
+  | 'reports'
+  | 'properties'
+  | 'audit'
+  | 'templates'
+  | 'leadcapture'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
   calendar: 'Calendar',
   notifications: 'Notifications',
   reports: 'Reports',
+  properties: 'Properties',
   audit: 'Audit log',
+  templates: 'WhatsApp templates',
+  leadcapture: 'Lead capture',
 }
 
 export function MobileMore({
@@ -54,11 +67,21 @@ export function MobileMore({
         ['work', "Today's work", 'check'],
         ['calendar', 'Calendar', 'calendar'],
         ['notifications', 'Notifications', 'bell'],
+        ['properties', 'Properties', 'building'],
       ],
     },
     { title: 'PERFORMANCE', items: [['reports', 'Reports', 'pipeline']] },
     ...(role === 'Admin'
-      ? [{ title: 'ADMIN', items: [['audit', 'Audit log', 'lock']] as Array<[FeatureKey, string, string]> }]
+      ? [
+          {
+            title: 'ADMIN',
+            items: [
+              ['templates', 'WhatsApp templates', 'message'],
+              ['leadcapture', 'Lead capture', 'upload'],
+              ['audit', 'Audit log', 'lock'],
+            ] as Array<[FeatureKey, string, string]>,
+          },
+        ]
       : []),
   ]
 
@@ -110,6 +133,19 @@ export function MobileMore({
   )
 }
 
+export type FeatureContext = {
+  properties: PropertyItem[]
+  setProperties: React.Dispatch<React.SetStateAction<PropertyItem[]>>
+  viewings: ViewingItem[]
+  templates: TemplateItem[]
+  setTemplates: (templates: TemplateItem[]) => void
+  teams: TeamItem[]
+  setTeams: (teams: TeamItem[]) => void
+  userId: string | number
+  userName: string
+  notify: (message: string) => void
+}
+
 export function FeaturePage({
   feature,
   role,
@@ -122,6 +158,7 @@ export function FeaturePage({
   openLead,
   onToggleTask,
   onBack,
+  context,
 }: {
   feature: FeatureKey
   role: Role
@@ -134,6 +171,7 @@ export function FeaturePage({
   openLead: (leadId: string | number) => void
   onToggleTask: (task: TaskItem) => void
   onBack: () => void
+  context: FeatureContext
 }) {
   return (
     <div className="m-feature">
@@ -149,13 +187,44 @@ export function FeaturePage({
           <Notifications alerts={alerts} readIds={readIds} onRead={onRead} openLead={openLead} />
         )}
         {feature === 'work' && (
-          <TodaysWork leads={leads} tasks={tasks} openLead={openLead} onToggleTask={onToggleTask} />
+          <TodaysWork
+            leads={leads}
+            tasks={tasks}
+            viewings={context.viewings}
+            openLead={openLead}
+            onToggleTask={onToggleTask}
+          />
         )}
-        {feature === 'calendar' && <CalendarView leads={leads} tasks={tasks} openLead={openLead} />}
+        {feature === 'calendar' && (
+          <CalendarView leads={leads} tasks={tasks} viewings={context.viewings} openLead={openLead} />
+        )}
         {feature === 'reports' && <Reports leads={leads} activityDaily={activityDaily} role={role} />}
+        {feature === 'properties' && (
+          <PropertiesView
+            properties={context.properties}
+            setProperties={context.setProperties}
+            leads={leads}
+            role={role}
+            userId={context.userId}
+            userName={context.userName}
+            templates={context.templates}
+            onOpenLead={openLead}
+            notify={context.notify}
+          />
+        )}
         {feature === 'audit' && role === 'Admin' && (
           <section className="m-card p-4">
             <AuditLog />
+          </section>
+        )}
+        {feature === 'templates' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <TemplatesEditor templates={context.templates} onSaved={context.setTemplates} />
+          </section>
+        )}
+        {feature === 'leadcapture' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <LeadCaptureSettings teams={context.teams} onTeamsChanged={context.setTeams} />
           </section>
         )}
       </main>
@@ -216,16 +285,21 @@ function Notifications({
 function TodaysWork({
   leads,
   tasks,
+  viewings,
   openLead,
   onToggleTask,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
+  viewings: ViewingItem[]
   openLead: (leadId: string | number) => void
   onToggleTask: (task: TaskItem) => void
 }) {
   const followUps = followUpsDue(leads)
   const dueTasks = tasks.filter((task) => task.group === 'Overdue' || task.group === 'Today')
+  const todaysViewings = viewings
+    .filter((v) => v.status === 'scheduled' && dubaiDayKey(new Date(v.scheduledAt)) === dubaiDayKey())
+    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
   const doneToday = tasks.filter(
     (task) => task.done && task.dueAt && dubaiDayKey(new Date(task.dueAt)) === dubaiDayKey(),
   ).length
@@ -234,7 +308,7 @@ function TodaysWork({
     <>
       <div className="m-work-summary">
         <article>
-          <strong>{followUps.length + dueTasks.length}</strong>
+          <strong>{followUps.length + dueTasks.length + todaysViewings.length}</strong>
           <span>To do</span>
         </article>
         <article>
@@ -246,7 +320,26 @@ function TodaysWork({
           <span>Overdue</span>
         </article>
       </div>
-      {followUps.length + dueTasks.length === 0 && <Empty text="Nothing due today. Enjoy the calm!" />}
+      {followUps.length + dueTasks.length + todaysViewings.length === 0 && (
+        <Empty text="Nothing due today. Enjoy the calm!" />
+      )}
+      {todaysViewings.length > 0 && <h3 className="m-feature-label">VIEWINGS TODAY</h3>}
+      <section className="m-feature-list">
+        {todaysViewings.map((viewing) => (
+          <button onClick={() => openLead(viewing.leadId)} key={viewing.id}>
+            <span className="m-feature-icon">
+              <Icon name="calendar" />
+            </span>
+            <span>
+              <strong>Viewing · {viewing.leadName}</strong>
+              <small>
+                {formatDateTime(viewing.scheduledAt)} · {viewing.propertyTitle || viewing.location}
+              </small>
+            </span>
+            <Icon name="chevron" />
+          </button>
+        ))}
+      </section>
       {followUps.length > 0 && <h3 className="m-feature-label">FOLLOW-UPS</h3>}
       <section className="m-feature-list">
         {followUps.map((lead) => (
@@ -290,17 +383,19 @@ function TodaysWork({
 export function CalendarView({
   leads,
   tasks,
+  viewings = [],
   openLead,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
+  viewings?: ViewingItem[]
   openLead: (leadId: string | number) => void
 }) {
   const today = dubaiDayKey()
   const [month, setMonth] = useState(today.slice(0, 7))
   const [selected, setSelected] = useState(today)
   const [view, setView] = useState<'Month' | 'Agenda'>('Month')
-  const items = useMemo(() => calendarItems(leads, tasks), [leads, tasks])
+  const items = useMemo(() => calendarItems(leads, tasks, viewings), [leads, tasks, viewings])
   const byDay = useMemo(() => {
     const map = new Map<string, number>()
     for (const item of items) map.set(item.dayKey, (map.get(item.dayKey) ?? 0) + 1)
@@ -365,7 +460,7 @@ export function CalendarView({
             key={item.id}
           >
             <span className="m-feature-icon">
-              <Icon name={item.kind === 'task' ? 'check' : 'phone'} />
+              <Icon name={item.kind === 'task' ? 'check' : item.kind === 'viewing' ? 'calendar' : 'phone'} />
             </span>
             <span>
               <strong>{item.title}</strong>

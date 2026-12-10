@@ -22,6 +22,13 @@ export function Icon({ name, size = 18, className = '' }: IconProps) {
         <path d="M4 6h5v12H4zM10 9h5v9h-5zM16 3h5v15h-5z" />
       </>
     ),
+    building: (
+      <>
+        <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" />
+        <path d="M16 9h2a2 2 0 0 1 2 2v10M2 21h20" />
+        <path d="M8 7h4M8 11h4M8 15h4" />
+      </>
+    ),
     check: (
       <>
         <path d="M9 11l3 3L22 4" />

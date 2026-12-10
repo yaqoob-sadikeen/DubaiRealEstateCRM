@@ -52,9 +52,21 @@ import {
   stageCounts,
   type Alert,
 } from '@/lib/crm-insights'
-import type { ActivityKind, DailyCount, LeadActivity, LeadProperty } from '@/lib/crm-types'
+import type {
+  ActivityKind,
+  DailyCount,
+  LeadActivity,
+  LeadProperty,
+  PropertyItem,
+  TeamItem,
+  TemplateItem,
+  ViewingItem,
+} from '@/lib/crm-types'
+import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/DuplicateNotice'
+import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
+import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
-import { addDaysToKey, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
+import { addDaysToKey, defaultTaskDue, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
 import { formatBudget, formatMoney, toAED } from '@/lib/money'
 import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
 
@@ -82,6 +94,14 @@ type MobileAppProps = {
   onArchived: (lead: Lead) => void
   onRefresh: () => Promise<boolean>
   onLogout: () => void
+  properties: PropertyItem[]
+  setProperties: React.Dispatch<React.SetStateAction<PropertyItem[]>>
+  viewings: ViewingItem[]
+  setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
+  templates: TemplateItem[]
+  setTemplates: (templates: TemplateItem[]) => void
+  teams: TeamItem[]
+  setTeams: (teams: TeamItem[]) => void
 }
 
 const titles: Record<MobilePage, string> = {
@@ -292,6 +312,7 @@ function InstallBanner() {
 
 function MobileHome({
   leads,
+  viewings,
   role,
   agents,
   pins,
@@ -300,6 +321,7 @@ function MobileHome({
   goTo,
 }: {
   leads: Lead[]
+  viewings: ViewingItem[]
   role: Role
   agents: TeamMember[]
   pins: string[]
@@ -307,7 +329,7 @@ function MobileHome({
   onAssign: (lead: Lead, agent: TeamMember | null) => void
   goTo: (page: MobilePage) => void
 }) {
-  const stats = dashboardStats(leads)
+  const stats = dashboardStats(leads, new Date(), viewings)
   const followups = followUpsDue(leads).slice(0, 8)
   const stages = stageCounts(leads, ALL_STAGES.filter((stage) => stage !== 'Lost'))
   const maxStage = Math.max(1, ...stages.map((s) => s.count))
@@ -368,7 +390,7 @@ function MobileHome({
           [
             ['New this week', stats.newThisWeek, 'users'],
             ['Overdue', stats.overdue, 'phone'],
-            ['Viewing', stats.viewingStage, 'calendar'],
+            ['Viewings this week', stats.viewingsThisWeek, 'calendar'],
             ['Negotiating', stats.negotiating, 'briefcase'],
           ] as const
         ).map(([label, value, icon]) => (
@@ -555,6 +577,7 @@ function SwipeLeadCard({
 function MobileLeads({
   leads,
   tasks,
+  viewings,
   role,
   currentUserId,
   filters,
@@ -566,6 +589,7 @@ function MobileLeads({
 }: {
   leads: Lead[]
   tasks: TaskItem[]
+  viewings: ViewingItem[]
   role: Role
   currentUserId: string | number
   filters: LeadFilters
@@ -649,6 +673,7 @@ function MobileLeads({
           <CalendarView
             leads={filtered}
             tasks={tasks}
+            viewings={viewings}
             openLead={(id) => {
               const lead = leads.find((item) => sameId(item.id, id))
               if (lead) openLead(lead)
@@ -716,9 +741,19 @@ function MobileLeadDetail({
   onArchived,
   online,
   notify,
+  properties,
+  viewings,
+  setViewings,
+  templates,
+  userName,
 }: {
   lead: Lead
   leads: Lead[]
+  properties: PropertyItem[]
+  viewings: ViewingItem[]
+  setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
+  templates: TemplateItem[]
+  userName: string
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
@@ -735,6 +770,7 @@ function MobileLeadDetail({
 }) {
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Overview')
+  const [composerOpen, setComposerOpen] = useState(false)
   const [sheet, setSheet] = useState<'log' | 'edit' | 'followup' | 'lost' | 'property' | null>(null)
   const [logType, setLogType] = useState<ActivityKind>('call')
   const [property, setProperty] = useState<LeadProperty | null>(null)
@@ -813,13 +849,13 @@ function MobileLeadDetail({
           <a href={telLink(lead)}>
             <Icon name="phone" /> Call
           </a>
-          <a href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer">
+          <button onClick={() => setComposerOpen(true)}>
             <Icon name="message" /> WhatsApp
-          </a>
+          </button>
         </div>
       </header>
       <div className="m-segmented" role="tablist">
-        {['Overview', 'Timeline', 'Tasks', 'Notes', 'Documents'].map((item) => (
+        {['Overview', 'Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((item) => (
           <button
             role="tab"
             aria-selected={tab === item}
@@ -917,7 +953,7 @@ function MobileLeadDetail({
               </header>
               <div>
                 {loading && !detail && <p>Loading…</p>}
-                {detail?.properties.length === 0 && <p>No properties added yet.</p>}
+                {detail?.properties.length === 0 && <p className="m-info-empty">No properties added yet.</p>}
                 {detail?.properties.map((item) => (
                   <p key={item.id}>
                     <span>
@@ -935,6 +971,23 @@ function MobileLeadDetail({
                     </button>
                   </p>
                 ))}
+              </div>
+            </section>
+            <section className="m-card m-info">
+              <header>
+                <h2>Matching properties</h2>
+              </header>
+              <div>
+                <MatchingProperties
+                  lead={lead}
+                  properties={properties}
+                  templates={templates}
+                  userName={userName}
+                  notify={notify}
+                  onAdded={(item) =>
+                    setDetail((current) => (current ? { ...current, properties: [...current.properties, item] } : current))
+                  }
+                />
               </div>
             </section>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -995,6 +1048,20 @@ function MobileLeadDetail({
                 </div>
               </article>
             ))}
+          </section>
+        )}
+        {tab === 'Viewings' && (
+          <section className="m-card p-4">
+            <ViewingsPanel
+              lead={lead}
+              viewings={viewings}
+              setViewings={setViewings}
+              properties={properties}
+              templates={templates}
+              userName={userName}
+              onLeadChanged={onLocalUpdate}
+              notify={notify}
+            />
           </section>
         )}
         {tab === 'Tasks' && (
@@ -1134,6 +1201,18 @@ function MobileLeadDetail({
           </section>
         )}
       </main>
+      {composerOpen && (
+        <WhatsAppComposer
+          lead={lead}
+          templates={templates}
+          agentName={userName}
+          onClose={() => setComposerOpen(false)}
+          onLogged={(activity) => {
+            setDetail((current) => (current ? { ...current, activities: [activity, ...current.activities] } : current))
+            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+          }}
+        />
+      )}
       {sheet === 'log' && (
         <LogActivitySheet
           initialType={logType}
@@ -1879,6 +1958,7 @@ function LeadFormSheet({
   online,
   onClose,
   onSave,
+  onOpenLead,
 }: {
   lead: Lead | null
   role: Role
@@ -1888,6 +1968,8 @@ function LeadFormSheet({
   onClose: () => void
   /** Resolves to an error message, or null when saved. */
   onSave: (lead: Lead) => Promise<string | null>
+  /** Opens an existing lead (from the duplicate warning). */
+  onOpenLead?: (leadId: string) => void
 }) {
   const [more, setMore] = useState(Boolean(lead))
   const [name, setName] = useState(lead?.name ?? '')
@@ -1912,6 +1994,9 @@ function LeadFormSheet({
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const duplicates = useDuplicateCheck(`${countryCode} ${phone}`, email, lead?.id)
+  // Adding a likely duplicate needs a second, deliberate tap.
+  const [duplicateConfirmed, setDuplicateConfirmed] = useState(false)
   const languageOptions = languages.includes(language) ? languages : [language, ...languages]
   return (
     <BottomSheet title={lead ? 'Edit lead' : 'Quick lead capture'} onClose={onClose} full>
@@ -1922,6 +2007,10 @@ function LeadFormSheet({
           if (!name.trim()) return setError('Enter the client’s name.')
           if (phone.replace(/\D/g, '').length < 5) return setError('Enter a valid phone number.')
           if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError('Enter a valid email address.')
+          if (!lead && duplicates.length > 0 && !duplicateConfirmed) {
+            setDuplicateConfirmed(true)
+            return setError('This looks like an existing lead. Tap “Add lead” again to add it anyway.')
+          }
           const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
           const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
           const base: Lead =
@@ -2140,6 +2229,19 @@ function LeadFormSheet({
             </label>
           </div>
         )}
+        {duplicates.length > 0 && (
+          <DuplicateNotice
+            matches={duplicates}
+            onOpen={
+              onOpenLead
+                ? (id) => {
+                    onClose()
+                    onOpenLead(id)
+                  }
+                : undefined
+            }
+          />
+        )}
         {error && <p className="text-sm text-red-700">{error}</p>}
         <button className="m-primary m-save-call" disabled={!online || saving}>
           {!online ? 'Reconnect to save' : saving ? 'Saving…' : lead ? 'Save changes' : 'Add lead'}
@@ -2169,6 +2271,14 @@ export default function MobileApp({
   onArchived,
   onRefresh,
   onLogout,
+  properties,
+  setProperties,
+  viewings,
+  setViewings,
+  templates,
+  setTemplates,
+  teams,
+  setTeams,
 }: MobileAppProps) {
   const [page, setPage] = useState<MobilePage>('home')
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -2194,7 +2304,7 @@ export default function MobileApp({
   const unreadAlerts = alerts.filter((alert) => !readIds.has(alert.id)).length
 
   useEffect(() => {
-    if (sheet === 'task') setSheetDue({ date: dubaiDayKey(), time: '17:00' })
+    if (sheet === 'task') setSheetDue(defaultTaskDue())
     if (sheet === 'task' || sheet === 'note') {
       setSheetText('')
       setSheetLeadId(actionLead ? String(actionLead.id) : '')
@@ -2268,6 +2378,18 @@ export default function MobileApp({
           openLead={openLeadById}
           onToggleTask={(task) => void toggleTask(task)}
           onBack={() => setFeature(null)}
+          context={{
+            properties,
+            setProperties,
+            viewings,
+            templates,
+            setTemplates,
+            teams,
+            setTeams,
+            userId,
+            userName,
+            notify,
+          }}
         />
         {toast && (
           <div className="m-toast" role="status">
@@ -2303,6 +2425,11 @@ export default function MobileApp({
           }}
           online={online}
           notify={notify}
+          properties={properties}
+          viewings={viewings}
+          setViewings={setViewings}
+          templates={templates}
+          userName={userName}
         />
         {toast && (
           <div className="m-toast" role="status">
@@ -2354,6 +2481,7 @@ export default function MobileApp({
         {page === 'home' && (
           <MobileHome
             leads={leads}
+            viewings={viewings}
             role={role}
             agents={teamMembers}
             pins={pins}
@@ -2368,6 +2496,7 @@ export default function MobileApp({
           <MobileLeads
             leads={leads}
             tasks={tasks}
+            viewings={viewings}
             role={role}
             currentUserId={userId}
             filters={filters}
@@ -2612,6 +2741,7 @@ export default function MobileApp({
       )}
       {sheet === 'lead' && (
         <LeadFormSheet
+          onOpenLead={openLeadById}
           lead={null}
           role={role}
           agents={teamMembers}

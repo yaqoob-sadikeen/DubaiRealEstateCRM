@@ -1,7 +1,8 @@
 # Svish Realty CRM
 
 A mobile-first CRM for a Dubai real estate brokerage: leads, follow-ups, tasks,
-pipeline, team and client documents. Built with Next.js 16, React 19,
+pipeline, property inventory, viewings, WhatsApp templates, automatic lead
+capture, team and client documents. Built with Next.js 16, React 19,
 Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 
 ## Run it on your computer
@@ -31,10 +32,34 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 | `npm run db:backup` | Back up the database and uploaded documents |
 | `npm run db:restore -- backups/<folder>` | Restore a backup (asks for confirmation) |
 
+## Real estate features
+
+- **Properties** (sidebar / More → Properties): the brokerage's listings and
+  off-plan units with price, bedrooms, area, handover and permit number. Each
+  property lists the open leads it fits; each lead shows its best-matching
+  properties (budget within 10%, bedrooms, type; preferred area ranks first).
+- **Viewings** (lead → Viewings tab): schedule a viewing of an inventory property
+  or any location, send the confirmation on WhatsApp, then record the result
+  and the client's feedback. Scheduling moves a new lead to the Viewing stage.
+- **WhatsApp templates**: the WhatsApp button opens a ready message (client name,
+  property, viewing time filled in) and logs it on the lead's timeline. Admins
+  edit the templates under Settings → WhatsApp templates.
+- **Duplicate warning**: the lead form warns when the phone (in any format) or
+  email already belongs to a lead. CSV imports skip such rows.
+- **Automatic lead capture** (Settings → Lead capture, admins): create a key for
+  a portal, website form or Zapier. It sends leads to `POST /api/leads/inbound`
+  with `Authorization: Bearer svk_...` and JSON such as
+  `{"name":"Priya Sharma","phone":"+971 50 123 4567","email":"...","message":"...","budget":"2.5M","area":"Dubai Marina"}`.
+  New leads get a follow-up in 15 minutes and, if the team uses round-robin or
+  least-busy assignment, an agent. A repeat enquiry is added to the existing
+  lead instead of creating a duplicate. Only a hash of each key is stored; keys
+  can be revoked. Portals can reach this only once the CRM is hosted.
+
 ## Tests
 
 - **Unit tests** (`tests/unit`) cover Dubai-time handling, money, CSV import,
-  dashboard numbers, reminders and rate limiting.
+  dashboard numbers, reminders, rate limiting, phone matching, property
+  matching and WhatsApp templates.
 - **Integration tests** (`tests/integration`) call the real save actions against
   a real MySQL database and check permissions, validation and the audit log.
   They need `TEST_DATABASE_URL` in `.env.local`, pointing at a separate database

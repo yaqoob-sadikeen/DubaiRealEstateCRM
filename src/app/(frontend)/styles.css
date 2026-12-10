@@ -4931,7 +4931,7 @@
     top: 138px;
     padding: 8px;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     border-bottom: 1px solid var(--m-line);
     background: var(--m-card);
   }
@@ -5025,7 +5025,7 @@
     padding: 5px 14px;
   }
 
-  .m-info p {
+  .m-info p:not(.ui-scope *) {
     min-height: 49px;
     display: grid;
     grid-template-columns: 42% 1fr;
@@ -5033,18 +5033,27 @@
     border-bottom: 1px solid var(--m-line);
   }
 
-  .m-info p:last-child {
+  .m-info p:not(.ui-scope *):last-child {
     border: 0;
   }
 
-  .m-info span {
+  .m-info span:not(.ui-scope *) {
     color: var(--m-muted);
     font-size: 11px;
   }
 
-  .m-info strong {
+  .m-info strong:not(.ui-scope *) {
     font-size: 12px;
     text-align: right;
+  }
+
+  /* A single line, e.g. "No properties added yet." */
+  .m-info p.m-info-empty {
+    display: block;
+    padding: 14px 0;
+    min-height: 0;
+    color: var(--m-muted);
+    font-size: 12px;
   }
 
   .m-mobile-timeline {
@@ -7542,5 +7551,57 @@
   :root:not([data-mobile-theme='light']) .country-sheet .country-option.is-selected,
   :root:not([data-mobile-theme='light']) .country-sheet .country-option > svg {
     color: #f08a9b;
+  }
+}
+
+/* Shared tokens for screens used on both desktop and mobile (properties,
+   viewings, WhatsApp composer, settings sections). */
+:root {
+  --ui-surface: #ffffff;
+  --ui-soft: #f6f4f4;
+  --ui-text: #171719;
+  --ui-muted: var(--muted);
+  --ui-line: var(--line);
+  --ui-accent: #711323;
+}
+:root[data-desktop-theme='dark'] {
+  --ui-surface: #151314;
+  --ui-soft: #1f1b1d;
+  --ui-text: #f7f4f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-desktop-theme='system'] {
+    --ui-surface: #151314;
+    --ui-soft: #1f1b1d;
+    --ui-text: #f7f4f5;
+  }
+}
+.mobile-app {
+  --ui-surface: var(--m-card);
+  --ui-soft: var(--m-bg);
+  --ui-text: var(--m-text);
+  --ui-muted: var(--m-muted);
+  --ui-line: var(--m-line);
+}
+/* Accent text that stays readable on dark backgrounds. */
+:root {
+  --ui-accent-text: #711323;
+}
+:root[data-desktop-theme='dark'] {
+  --ui-accent-text: #f0a9b5;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-desktop-theme='system'] {
+    --ui-accent-text: #f0a9b5;
+  }
+}
+.mobile-app {
+  --ui-accent-text: var(--m-text);
+}
+/* New shared screens: theme-aware text by default (Tailwind utilities still win). */
+@layer base {
+  .ui-scope,
+  .ui-scope * {
+    color: var(--ui-text);
   }
 }

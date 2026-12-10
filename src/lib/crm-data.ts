@@ -8,13 +8,26 @@ import {
   crmTasks,
   leadProperties,
   leads,
+  messageTemplates,
   privateNotes,
+  properties,
   protectedDocuments,
+  teams,
   users,
+  viewings,
   type DbUser,
 } from '@/db/schema'
-import { activityScope, documentScope, leadScope, privateNoteScope, taskScope, userScope } from '@/lib/access'
-import type { DailyCount, LeadDetailData } from '@/lib/crm-types'
+import {
+  activityScope,
+  documentScope,
+  leadScope,
+  privateNoteScope,
+  taskScope,
+  userScope,
+  viewingScope,
+} from '@/lib/access'
+import type { DailyCount, LeadDetailData, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
+import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai-time'
 import { nationalityFlag } from '@/data/countries'
 import { taskGroup, type Lead, type Role, type TaskItem, type TeamMember } from '@/data/mockData'
@@ -40,6 +53,14 @@ export type CRMInitialData = {
   teamMembers: TeamMember[]
   /** Activities per Dubai day for the last 90 days, for reports. */
   activityDaily: DailyCount[]
+  /** Property inventory (shared with all staff). */
+  properties: PropertyItem[]
+  /** Viewings this person may see. */
+  viewings: ViewingItem[]
+  /** WhatsApp templates. */
+  templates: TemplateItem[]
+  /** Teams this person manages (admins: all; managers: their own). */
+  teams: TeamItem[]
 }
 
 export type AppSession = {
@@ -141,7 +162,7 @@ export async function scopedLeads(user: DbUser, extra?: SQL) {
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const [memberRows, leadList, taskRows, dailyRows] = await Promise.all([
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList] = await Promise.all([
     db.select().from(users).where(userScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user),
     db
@@ -162,6 +183,10 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
       .innerJoin(leads, eq(activities.leadId, leads.id))
       .where(and(gte(activities.occurredAt, since), activityScope(user), leadScope(user)))
       .groupBy(sql`day`),
+    loadProperties(),
+    loadViewings(user),
+    loadTemplates(),
+    loadTeams(user),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -198,6 +223,10 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     tasks,
     teamMembers: memberRows.map((member) => toTeamMember(member, openByAgent.get(member.id) || 0)),
     activityDaily,
+    properties: propertyList,
+    viewings: viewingList,
+    templates,
+    teams: teamList,
   }
 }
 
@@ -267,7 +296,8 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       type: row.type,
       notes: row.notes || row.summary,
       occurredAt: row.occurredAt.toISOString(),
-      author: row.author || 'Former staff member',
+      // No author = an automatic entry (e.g. a portal enquiry).
+      author: row.author || 'Lead capture',
     })),
     notes: noteRows.map((row) => ({ id: row.id, body: row.body, createdAt: row.createdAt.toISOString() })),
     documents: documentRows.map((row) => ({
@@ -289,12 +319,101 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
   }
 }
 
-/** Phones already used by leads this person can see (for duplicate checks on import). */
-export async function existingPhones(user: DbUser, phones: string[]) {
-  if (phones.length === 0) return new Set<string>()
+/** Phone keys already used by any active lead in the company (duplicate checks). */
+export async function existingPhoneKeys(keys: string[]) {
+  if (keys.length === 0) return new Set<string>()
   const rows = await db
-    .select({ phone: leads.phone })
+    .select({ key: leads.phoneKey })
     .from(leads)
-    .where(and(inArray(leads.phone, phones), leadScope(user)))
-  return new Set(rows.map((row) => row.phone))
+    .where(and(inArray(leads.phoneKey, keys), isNull(leads.archivedAt)))
+  return new Set(rows.map((row) => row.key).filter((key): key is string => Boolean(key)))
+}
+
+// --- Phase 2 loaders ----------------------------------------------------------
+
+const creatorUser = alias(users, 'creator_user')
+
+type PropertyRow = typeof properties.$inferSelect
+
+export const toProperty = (row: PropertyRow, createdBy: string | null): PropertyItem => ({
+  id: row.id,
+  title: row.title,
+  developer: row.developer ?? '',
+  project: row.project ?? '',
+  area: row.area,
+  propertyType: row.propertyType,
+  bedrooms: row.bedrooms,
+  bathrooms: row.bathrooms,
+  sizeSqft: row.sizeSqft,
+  priceAED: row.priceAED,
+  market: row.market,
+  status: row.status,
+  handover: row.handover ?? '',
+  paymentPlan: row.paymentPlan ?? '',
+  permitNumber: row.permitNumber ?? '',
+  description: row.description ?? '',
+  createdById: row.createdById,
+  createdBy: createdBy ?? '',
+})
+
+/** The whole property inventory (shared with all staff), newest first. */
+export async function loadProperties(): Promise<PropertyItem[]> {
+  const rows = await db
+    .select({ property: properties, createdBy: creatorUser.name })
+    .from(properties)
+    .leftJoin(creatorUser, eq(properties.createdById, creatorUser.id))
+    .orderBy(desc(properties.createdAt))
+    .limit(2000)
+  return rows.map(({ property, createdBy }) => toProperty(property, createdBy))
+}
+
+const viewingAgent = alias(users, 'viewing_agent')
+
+/** Viewings this person may see, with lead, property and agent names. */
+export async function loadViewings(user: DbUser, extra?: SQL): Promise<ViewingItem[]> {
+  const rows = await db
+    .select({
+      viewing: viewings,
+      leadName: leads.name,
+      propertyTitle: properties.title,
+      propertyArea: properties.area,
+      agentName: viewingAgent.name,
+    })
+    .from(viewings)
+    .innerJoin(leads, and(eq(viewings.leadId, leads.id), isNull(leads.archivedAt)))
+    .leftJoin(properties, eq(viewings.propertyId, properties.id))
+    .leftJoin(viewingAgent, eq(viewings.agentId, viewingAgent.id))
+    .where(and(viewingScope(user), extra))
+    .orderBy(asc(viewings.scheduledAt))
+    .limit(2000)
+  return rows.map(({ viewing, leadName, propertyTitle, propertyArea, agentName }) => ({
+    id: viewing.id,
+    leadId: viewing.leadId,
+    leadName,
+    propertyId: viewing.propertyId,
+    propertyTitle: propertyTitle ?? '',
+    location: viewing.location || (propertyTitle ? `${propertyTitle}, ${propertyArea}` : ''),
+    scheduledAt: viewing.scheduledAt.toISOString(),
+    agentId: viewing.agentId,
+    agentName: agentName ?? '',
+    status: viewing.status,
+    outcome: viewing.outcome ?? '',
+  }))
+}
+
+/** The company's WhatsApp templates (the defaults until an admin saves their own). */
+export async function loadTemplates(): Promise<TemplateItem[]> {
+  const rows = await db.select().from(messageTemplates).orderBy(asc(messageTemplates.sortOrder))
+  return rows.length ? rows.map((row) => ({ id: row.id, name: row.name, body: row.body })) : DEFAULT_TEMPLATES
+}
+
+/** Teams this person can manage settings for. */
+export async function loadTeams(user: DbUser): Promise<TeamItem[]> {
+  if (user.role === 'agent') return []
+  const rows = await db
+    .select()
+    .from(teams)
+    .where(user.role === 'admin' ? undefined : eq(teams.id, user.teamId ?? ''))
+    .orderBy(asc(teams.name))
+  return rows.map((row) => ({ id: row.id, name: row.name, assignmentMode: row.assignmentMode }))
 }

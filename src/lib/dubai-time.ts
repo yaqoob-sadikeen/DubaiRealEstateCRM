@@ -149,6 +149,18 @@ export function weekRangeLabel(now: Date = new Date()) {
 /** Dubai hour of day (0–23), for greetings. */
 export const dubaiHour = (now: Date = new Date()) => Number(dubaiParts(now).time.slice(0, 2))
 
+/**
+ * Default due time for a new task: 5 PM today, or a couple of hours from now
+ * once the afternoon has gone, or 9 AM tomorrow late at night. Never in the past.
+ */
+export function defaultTaskDue(now: Date = new Date()): { date: string; time: string } {
+  const today = dubaiDayKey(now)
+  const hour = dubaiHour(now)
+  if (hour < 15) return { date: today, time: '17:00' }
+  if (hour < 22) return { date: today, time: `${String(hour + 2).padStart(2, '0')}:00` }
+  return { date: addDaysToKey(today, 1), time: '09:00' }
+}
+
 /** "Tuesday, 8 December" for today (or the given moment) in Dubai. */
 export const longDayLabel = (now: Date = new Date()) =>
   new Intl.DateTimeFormat('en-GB', {

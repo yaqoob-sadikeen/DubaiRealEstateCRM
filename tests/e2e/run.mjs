@@ -24,7 +24,7 @@ const DEMO = [
   'demo-country-picker.cjs',
 ]
 // Each live suite starts from fresh test accounts.
-const LIVE = ['live-permissions.cjs', 'live-workflows.cjs']
+const LIVE = ['live-permissions.cjs', 'live-workflows.cjs', 'live-realestate.cjs']
 
 function run(file, args = []) {
   return new Promise((resolve) => {

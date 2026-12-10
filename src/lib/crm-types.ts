@@ -57,3 +57,91 @@ export const DOCUMENT_TYPE_LABELS: Record<string, string> = {
 
 /** Activities per Dubai day, for reports. */
 export type DailyCount = { date: string; count: number }
+
+// --- Phase 2: inventory, viewings, templates, integrations ------------------
+
+export type PropertyType = 'apartment' | 'villa' | 'townhouse' | 'penthouse' | 'office' | 'retail' | 'plot'
+export type PropertyStatus = 'available' | 'reserved' | 'sold' | 'off-market'
+export type PropertyMarket = 'off-plan' | 'ready' | 'resale'
+
+export type PropertyItem = {
+  id: string
+  title: string
+  developer: string
+  project: string
+  area: string
+  propertyType: PropertyType
+  /** 0 = studio. */
+  bedrooms: number
+  bathrooms: number | null
+  sizeSqft: number | null
+  priceAED: number
+  market: PropertyMarket
+  status: PropertyStatus
+  handover: string
+  paymentPlan: string
+  permitNumber: string
+  description: string
+  createdById: string | null
+  createdBy: string
+}
+
+export type ViewingStatus = 'scheduled' | 'completed' | 'cancelled' | 'no-show'
+
+export type ViewingItem = {
+  id: string
+  leadId: string
+  leadName: string
+  propertyId: string | null
+  propertyTitle: string
+  location: string
+  scheduledAt: string
+  agentId: string
+  agentName: string
+  status: ViewingStatus
+  outcome: string
+}
+
+export type TemplateItem = { id: string; name: string; body: string }
+
+export type IntegrationKeyItem = {
+  id: string
+  name: string
+  source: string
+  teamId: string
+  teamName: string
+  keyPrefix: string
+  active: boolean
+  lastUsedAt: string | null
+  createdAt: string
+}
+
+export type AssignmentMode = 'off' | 'round-robin' | 'least-busy'
+export type TeamItem = { id: string; name: string; assignmentMode: AssignmentMode }
+
+export const PROPERTY_TYPE_LABELS: Record<PropertyType, string> = {
+  apartment: 'Apartment',
+  villa: 'Villa',
+  townhouse: 'Townhouse',
+  penthouse: 'Penthouse',
+  office: 'Office',
+  retail: 'Retail',
+  plot: 'Plot',
+}
+export const PROPERTY_STATUS_LABELS: Record<PropertyStatus, string> = {
+  available: 'Available',
+  reserved: 'Reserved',
+  sold: 'Sold',
+  'off-market': 'Off market',
+}
+export const PROPERTY_MARKET_LABELS: Record<PropertyMarket, string> = {
+  'off-plan': 'Off-plan',
+  ready: 'Ready',
+  resale: 'Resale',
+}
+export const VIEWING_STATUS_LABELS: Record<ViewingStatus, string> = {
+  scheduled: 'Scheduled',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  'no-show': 'No-show',
+}

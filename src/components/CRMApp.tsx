@@ -51,7 +51,9 @@ import MobileApp from '../mobile/MobileApp'
 import {
   areas,
   demoLeads,
+  demoProperties,
   demoTasks,
+  demoViewings,
   languages,
   Lead,
   Role,
@@ -77,6 +79,7 @@ import {
   type Alert,
 } from '@/lib/crm-insights'
 import {
+  defaultTaskDue,
   dubaiDayKey,
   dubaiHour,
   formatDateTime,
@@ -90,11 +93,21 @@ import {
   DOCUMENT_TYPE_LABELS,
   type ActivityKind,
   type LeadProperty,
+  type PropertyItem,
+  type TeamItem,
+  type TemplateItem,
+  type ViewingItem,
 } from '@/lib/crm-types'
 import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
+import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { useLeadDetail } from '@/lib/use-lead-detail'
+import { LeadCaptureSettings, TemplatesEditor } from './realestate/AdminSettings'
+import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
+import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
+import { PropertiesView } from './realestate/PropertiesView'
+import { WhatsAppComposer } from './realestate/WhatsAppComposer'
 
-type Page = 'dashboard' | 'leads' | 'pipeline' | 'tasks' | 'team' | 'settings'
+type Page = 'dashboard' | 'leads' | 'pipeline' | 'properties' | 'tasks' | 'team' | 'settings'
 
 /** Response from the sign-in API route. */
 type SignInResult =
@@ -519,6 +532,7 @@ function Sidebar({
     ['dashboard', 'Dashboard', 'grid'],
     ['leads', 'Leads', 'users'],
     ['pipeline', 'Pipeline', 'pipeline'],
+    ['properties', 'Properties', 'building'],
     ['tasks', 'Tasks', 'check'],
     ...(role !== 'Agent' ? [['team', 'Team', 'briefcase'] as [Page, string, string]] : []),
     ['settings', 'Settings', 'settings'],
@@ -727,6 +741,7 @@ function Dashboard({
   role,
   userName,
   leads,
+  viewings,
   agents,
   onOpenLead,
   onAssign,
@@ -736,6 +751,7 @@ function Dashboard({
   role: Role
   userName: string
   leads: Lead[]
+  viewings: ViewingItem[]
   agents: TeamMember[]
   onOpenLead: (lead: Lead) => void
   onAssign: (lead: Lead, agent: TeamMember | null) => void
@@ -743,7 +759,7 @@ function Dashboard({
   onAddLead: () => void
 }) {
   const greeting = useGreeting()
-  const stats = dashboardStats(leads)
+  const stats = dashboardStats(leads, new Date(), viewings)
   const followups = followUpsDue(leads).slice(0, 6)
   const bySource = sourceCounts(leads, sources)
   const maxSource = Math.max(1, ...bySource.bySource.map((item) => item.count))
@@ -769,7 +785,13 @@ function Dashboard({
       'phone',
       stats.overdue ? 'red' : 'navy',
     ],
-    ['In viewing stage', String(stats.viewingStage), 'Leads viewing properties', 'calendar', 'gold'],
+    [
+      'Viewings this week',
+      String(stats.viewingsThisWeek),
+      stats.viewingsToday ? `${stats.viewingsToday} today` : `${stats.viewingStage} leads in viewing stage`,
+      'calendar',
+      'gold',
+    ],
     [
       'In negotiation',
       String(stats.negotiating),
@@ -1440,6 +1462,7 @@ function LeadDrawer({
   agents,
   onClose,
   onSave,
+  onOpenLead,
 }: {
   lead?: Lead
   role: Role
@@ -1448,6 +1471,8 @@ function LeadDrawer({
   onClose: () => void
   /** Resolves to an error message, or null when saved. */
   onSave: (lead: Lead) => Promise<string | null>
+  /** Opens an existing lead (from the duplicate warning). */
+  onOpenLead: (leadId: string) => void
 }) {
   const [name, setName] = useState(lead?.name ?? '')
   const {
@@ -1484,6 +1509,9 @@ function LeadDrawer({
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const duplicates = useDuplicateCheck(`${countryCode} ${phone}`, email, lead?.id)
+  // Adding a likely duplicate needs a second, deliberate click.
+  const [duplicateConfirmed, setDuplicateConfirmed] = useState(false)
   const languageOptions = languages.includes(language) ? languages : [language, ...languages]
   const areaOptions = [...new Set([...areas, ...selectedAreas])]
 
@@ -1498,6 +1526,10 @@ function LeadDrawer({
     }
     if ((min !== null && !(min >= 0)) || !(max >= 0)) return setError('Budgets must be positive numbers.')
     if (min && max && min > max) return setError('The minimum budget is higher than the maximum.')
+    if (!lead && duplicates.length > 0 && !duplicateConfirmed) {
+      setDuplicateConfirmed(true)
+      return setError('This looks like an existing lead (see above). Press “Add lead” again to add it anyway.')
+    }
     const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
     const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
     const base: Lead =
@@ -1773,6 +1805,15 @@ function LeadDrawer({
               </div>
             )}
           </FormSection>
+          {duplicates.length > 0 && (
+            <DuplicateNotice
+              matches={duplicates}
+              onOpen={(id) => {
+                onClose()
+                onOpenLead(id)
+              }}
+            />
+          )}
         </div>
         <div className="drawer-footer">
           {error && (
@@ -1840,11 +1881,21 @@ function LeadDetail({
   onLocalUpdate,
   onArchived,
   notify,
+  properties,
+  viewings,
+  setViewings,
+  templates,
+  userName,
 }: {
   lead: Lead
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
+  properties: PropertyItem[]
+  viewings: ViewingItem[]
+  setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
+  templates: TemplateItem[]
+  userName: string
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
   currentUserId: string | number
   onBack: () => void
@@ -1858,6 +1909,7 @@ function LeadDetail({
 }) {
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Timeline')
+  const [composerOpen, setComposerOpen] = useState(false)
   // Timeline form
   const [activityType, setActivityType] = useState<ActivityKind>('call')
   const [activityWhen, setActivityWhen] = useState(nowLocalInput)
@@ -2003,9 +2055,9 @@ function LeadDetail({
           <a className="call-btn" href={`tel:${lead.phone.replace(/\s/g, '')}`}>
             <Icon name="phone" /> Call
           </a>
-          <a className="wa-btn" href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer">
+          <button className="wa-btn" onClick={() => setComposerOpen(true)}>
             <Icon name="message" /> WhatsApp
-          </a>
+          </button>
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
               NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red)]">· OVERDUE</b>}
@@ -2065,6 +2117,22 @@ function LeadDetail({
               <Icon name="plus" size={14} /> Add property or project
             </button>
           </InfoCard>
+          <InfoCard title="Matching properties">
+            <div className="col-span-full">
+              <MatchingProperties
+                lead={lead}
+                properties={properties}
+                templates={templates}
+                userName={userName}
+                notify={notify}
+                onAdded={(property) =>
+                  setDetail((current) =>
+                    current ? { ...current, properties: [...current.properties, property] } : current,
+                  )
+                }
+              />
+            </div>
+          </InfoCard>
           <div className="danger-zone">
             {canManage && (
               <button
@@ -2093,7 +2161,7 @@ function LeadDetail({
         </div>
         <section className="panel activity-panel">
           <div className="activity-tabs" role="tablist">
-            {['Timeline', 'Tasks', 'Notes', 'Documents'].map((t) => (
+            {['Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((t) => (
               <button
                 role="tab"
                 aria-selected={tab === t}
@@ -2177,6 +2245,20 @@ function LeadDetail({
                 ))}
               </div>
             </>
+          )}
+          {tab === 'Viewings' && (
+            <div className="tab-content">
+              <ViewingsPanel
+                lead={lead}
+                viewings={viewings}
+                setViewings={setViewings}
+                properties={properties}
+                templates={templates}
+                userName={userName}
+                onLeadChanged={onLocalUpdate}
+                notify={notify}
+              />
+            </div>
           )}
           {tab === 'Tasks' && (
             <div className="tab-content">
@@ -2472,6 +2554,20 @@ function LeadDetail({
           </section>
         </>
       )}
+      {composerOpen && (
+        <WhatsAppComposer
+          lead={lead}
+          templates={templates}
+          agentName={userName}
+          onClose={() => setComposerOpen(false)}
+          onLogged={(activity) => {
+            setDetail((current) =>
+              current ? { ...current, activities: [activity, ...current.activities] } : current,
+            )
+            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+          }}
+        />
+      )}
       {lostOpen && (
         <>
           <button className="modal-scrim" onClick={() => setLostOpen(false)} aria-label="Close" />
@@ -2716,7 +2812,7 @@ function TasksPage({
     setTaskError('')
   }
   const startNew = () => {
-    const due = { date: dubaiDayKey(), time: '17:00' }
+    const due = defaultTaskDue()
     openEditor(
       {
         id: `new-${Date.now()}`,
@@ -3207,7 +3303,21 @@ function TeamPage({
   )
 }
 
-function SettingsPage({ userEmail, role }: { userEmail: string; role: Role }) {
+function SettingsPage({
+  userEmail,
+  role,
+  templates,
+  onTemplatesSaved,
+  teams,
+  onTeamsChanged,
+}: {
+  userEmail: string
+  role: Role
+  templates: TemplateItem[]
+  onTemplatesSaved: (templates: TemplateItem[]) => void
+  teams: TeamItem[]
+  onTeamsChanged: (teams: TeamItem[]) => void
+}) {
   const [settingsTab, setSettingsTab] = useState('General')
   const [passwordNotice, setPasswordNotice] = useState('')
   const [appearance, setAppearance] = useState<DesktopTheme>(readDesktopTheme)
@@ -3217,7 +3327,12 @@ function SettingsPage({ userEmail, role }: { userEmail: string; role: Role }) {
     window.addEventListener(THEME_CHANGE_EVENT, sync)
     return () => window.removeEventListener(THEME_CHANGE_EVENT, sync)
   }, [])
-  const tabs = ['General', 'Pipeline & sources', 'Security', ...(role === 'Admin' ? ['Audit log'] : [])]
+  const tabs = [
+    'General',
+    'Pipeline & sources',
+    'Security',
+    ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Audit log'] : []),
+  ]
   return (
     <>
       <PageHeader title="Settings" description="Your workspace preferences." />
@@ -3240,6 +3355,10 @@ function SettingsPage({ userEmail, role }: { userEmail: string; role: Role }) {
                     ? 'Manage how you sign in.'
                     : settingsTab === 'Audit log'
                       ? 'Who did what, and when.'
+                      : settingsTab === 'WhatsApp templates'
+                        ? 'Ready-made messages your team sends from any lead.'
+                        : settingsTab === 'Lead capture'
+                          ? 'Bring portal and website leads in automatically.'
                     : 'How the CRM looks and works for you.'}
               </p>
             </div>
@@ -3302,6 +3421,12 @@ function SettingsPage({ userEmail, role }: { userEmail: string; role: Role }) {
             </div>
           )}
           {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
+          {settingsTab === 'WhatsApp templates' && role === 'Admin' && (
+            <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
+          )}
+          {settingsTab === 'Lead capture' && role === 'Admin' && (
+            <LeadCaptureSettings teams={teams} onTeamsChanged={onTeamsChanged} />
+          )}
           {settingsTab === 'Security' && (
             <div className="security-settings">
               <form
@@ -3347,6 +3472,10 @@ export default function App({
   const [leads, setLeads] = useState<Lead[]>(initialData?.leads ?? [])
   const [tasks, setTasks] = useState<TaskItem[]>(() => regroupTasks(initialData?.tasks ?? []))
   const [activityDaily, setActivityDaily] = useState(initialData?.activityDaily ?? [])
+  const [properties, setProperties] = useState<PropertyItem[]>(initialData?.properties ?? [])
+  const [viewings, setViewings] = useState<ViewingItem[]>(initialData?.viewings ?? [])
+  const [templates, setTemplates] = useState<TemplateItem[]>(initialData?.templates ?? [])
+  const [teams, setTeams] = useState<TeamItem[]>(initialData?.teams ?? [])
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3393,6 +3522,10 @@ export default function App({
     setTasks(regroupTasks(result.data.tasks))
     setTeamMembers(result.data.teamMembers)
     setActivityDaily(result.data.activityDaily)
+    setProperties(result.data.properties)
+    setViewings(result.data.viewings)
+    setTemplates(result.data.templates)
+    setTeams(result.data.teams)
     return true
   }, [session])
 
@@ -3434,15 +3567,23 @@ export default function App({
       session?.demo && role === 'Agent' ? tasks.filter((task) => sameId(task.assigneeId, session.id)) : tasks,
     [tasks, role, session],
   )
+  // Demo agents only see viewings of their own leads (real data is filtered by the server).
+  const visibleViewings = useMemo(
+    () =>
+      session?.demo && role === 'Agent'
+        ? viewings.filter((v) => visibleLeads.some((lead) => sameId(lead.id, v.leadId)))
+        : viewings,
+    [viewings, visibleLeads, role, session],
+  )
   const selected = selectedId != null ? (visibleLeads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
   const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
   const alerts = useMemo(
-    () => buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }),
+    () => buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLeads, visibleTasks, role, clock],
+    [visibleLeads, visibleTasks, visibleViewings, role, clock],
   )
   const markRead = (ids: string[]) => {
     setReadIds((current) => {
@@ -3540,6 +3681,10 @@ export default function App({
     setLeads(data.leads)
     setTasks(regroupTasks(data.tasks))
     setActivityDaily(data.activityDaily)
+    setProperties(data.properties)
+    setViewings(data.viewings)
+    setTemplates(data.templates)
+    setTeams(data.teams)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3554,6 +3699,11 @@ export default function App({
     setLeads(sampleLeads)
     setTasks(demoTasks(sampleLeads))
     setActivityDaily([])
+    const sampleProperties = demoProperties()
+    setProperties(sampleProperties)
+    setViewings(demoViewings(sampleLeads, sampleProperties))
+    setTemplates(DEFAULT_TEMPLATES)
+    setTeams([{ id: 'demo-team', name: 'Demo team', assignmentMode: 'off' }])
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3564,6 +3714,8 @@ export default function App({
     setLeads([])
     setTasks([])
     setTeamMembers([])
+    setProperties([])
+    setViewings([])
     setSelectedId(null)
     setPage('dashboard')
   }
@@ -3677,6 +3829,14 @@ export default function App({
         onArchived={removeArchived}
         onRefresh={refresh}
         onLogout={logout}
+        properties={properties}
+        setProperties={setProperties}
+        viewings={visibleViewings}
+        setViewings={setViewings}
+        templates={templates}
+        setTemplates={setTemplates}
+        teams={teams}
+        setTeams={setTeams}
       />
     )
   }
@@ -3731,6 +3891,11 @@ export default function App({
               onLocalUpdate={updateLeadLocally}
               onArchived={removeArchived}
               notify={showNotice}
+              properties={properties}
+              viewings={visibleViewings}
+              setViewings={setViewings}
+              templates={templates}
+              userName={session.name}
             />
           ) : (
             <>
@@ -3739,6 +3904,7 @@ export default function App({
                   role={role}
                   userName={session.name}
                   leads={visibleLeads}
+                  viewings={visibleViewings}
                   agents={teamMembers}
                   onOpenLead={(lead) => setSelectedId(lead.id)}
                   onAssign={(lead, agent) => {
@@ -3780,6 +3946,22 @@ export default function App({
                   }}
                 />
               )}
+              {page === 'properties' && (
+                <>
+                  <PageHeader title="Properties" description="Your inventory, matched to the right leads." />
+                  <PropertiesView
+                    properties={properties}
+                    setProperties={setProperties}
+                    leads={visibleLeads}
+                    role={role}
+                    userId={session.id}
+                    userName={session.name}
+                    templates={templates}
+                    onOpenLead={(id) => setSelectedId(id)}
+                    notify={showNotice}
+                  />
+                </>
+              )}
               {page === 'tasks' && (
                 <TasksPage
                   tasks={visibleTasks}
@@ -3801,7 +3983,16 @@ export default function App({
                   onUpdateMember={updateTeamMember}
                 />
               )}
-              {page === 'settings' && <SettingsPage userEmail={session.email} role={role} />}
+              {page === 'settings' && (
+                <SettingsPage
+                  userEmail={session.email}
+                  role={role}
+                  templates={templates}
+                  onTemplatesSaved={setTemplates}
+                  teams={teams}
+                  onTeamsChanged={setTeams}
+                />
+              )}
             </>
           )}
         </main>
@@ -3814,6 +4005,7 @@ export default function App({
           agents={teamMembers}
           lead={drawerLead ?? undefined}
           onClose={() => setDrawer(false)}
+          onOpenLead={(id) => setSelectedId(id)}
           onSave={async (lead) => {
             const result = await saveLeadAction({ ...lead, teamId: lead.teamId ?? session.teamId })
             if (!result.ok) return result.error

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addDaysToKey,
   dayLabel,
+  defaultTaskDue,
   dubaiDayKey,
   dubaiParts,
   formatDateTime,
@@ -72,5 +73,12 @@ describe('Dubai time (UTC+4, no daylight saving)', () => {
   it('prints the Monday–Sunday range', () => {
     expect(weekRangeLabel(at('2026-12-10T10:00:00Z'))).toBe('7 – 13 Dec')
     expect(weekRangeLabel(at('2026-12-30T10:00:00Z'))).toBe('28 Dec – 3 Jan')
+  })
+
+  it('defaults a new task to a due time that is not already past', () => {
+    // 09:00, 16:30 and 23:15 in Dubai.
+    expect(defaultTaskDue(at('2026-12-10T05:00:00Z'))).toEqual({ date: '2026-12-10', time: '17:00' })
+    expect(defaultTaskDue(at('2026-12-10T12:30:00Z'))).toEqual({ date: '2026-12-10', time: '18:00' })
+    expect(defaultTaskDue(at('2026-12-10T19:15:00Z'))).toEqual({ date: '2026-12-11', time: '09:00' })
   })
 })

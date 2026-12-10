@@ -7,8 +7,10 @@ import {
   crmTasks,
   leads,
   privateNotes,
+  properties,
   protectedDocuments,
   users,
+  viewings,
   type DbUser,
 } from '@/db/schema'
 
@@ -79,4 +81,18 @@ export function leadDeleteScope(user: DbUser): SQL | undefined {
   if (isAdmin(user)) return undefined
   if (user.role !== 'manager' || !user.teamId) return NONE
   return eq(leads.teamId, user.teamId)
+}
+
+/** Viewings: admins all; managers their team; agents the viewings they run. */
+export function viewingScope(user: DbUser): SQL | undefined {
+  if (isAdmin(user)) return undefined
+  if (!user.teamId) return NONE
+  if (user.role === 'manager') return eq(viewings.teamId, user.teamId)
+  return and(eq(viewings.teamId, user.teamId), eq(viewings.agentId, user.id))
+}
+
+/** Property inventory is shared with all staff; editing: admins/managers, or whoever added it. */
+export function propertyEditScope(user: DbUser): SQL | undefined {
+  if (isAdminOrManager(user)) return undefined
+  return eq(properties.createdById, user.id)
 }

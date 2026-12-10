@@ -1,44 +1,79 @@
 'use server'
 
-import { and, desc, eq, isNull, like, lt } from 'drizzle-orm'
+import { randomBytes } from 'crypto'
+import { and, desc, eq, inArray, isNull, like, lt, ne, or } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   ACTIVITY_TYPES,
+  ASSIGNMENT_MODES,
   auditLog,
   crmTasks,
   activities,
-  FINANCING,
-  LEAD_CURRENCIES,
   LEAD_SOURCES,
-  LEAD_STAGES,
+  integrationKeys,
   leadProperties,
   leads,
+  messageTemplates,
   privateNotes,
+  properties,
+  PROPERTY_MARKETS,
+  PROPERTY_STATUSES,
+  PROPERTY_TYPES,
   protectedDocuments,
-  PURPOSES,
   ROLES,
+  teams,
   users,
+  viewings,
+  VIEWING_STATUSES,
   type DbUser,
 } from '@/db/schema'
-import { isAdmin, isAdminOrManager, leadDeleteScope, leadScope, taskScope, userScope } from '@/lib/access'
+import {
+  isAdmin,
+  isAdminOrManager,
+  leadDeleteScope,
+  leadScope,
+  propertyEditScope,
+  taskScope,
+  userScope,
+  viewingScope,
+} from '@/lib/access'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import {
-  existingPhones,
+  existingPhoneKeys,
   loadCRMData,
   loadLeadDetail,
+  loadTemplates,
+  loadViewings,
   scopedLeads,
+  toProperty,
   toTeamMember,
   type CRMInitialData,
 } from '@/lib/crm-data'
 import type {
+  IntegrationKeyItem,
   LeadActivity,
   LeadDetailData,
   LeadDocument,
   LeadProperty,
   PrivateNote,
+  PropertyItem,
+  TemplateItem,
+  ViewingItem,
 } from '@/lib/crm-types'
+import { pickAgentForTeam } from '@/lib/assignment'
 import { audit, diff } from '@/lib/audit'
+import {
+  cleanText,
+  isUuid,
+  lowerChoice,
+  oneOf,
+  optionalDate,
+  validateLead,
+  type LeadInput,
+} from '@/lib/lead-validation'
+import { hashKey } from '@/lib/integration-keys'
 import { logError, logWarn } from '@/lib/log'
+import { phoneKey } from '@/lib/phone'
 import { LIMITS, rateLimit } from '@/lib/rate-limit'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
 import type { Lead, Role, TeamMember } from '@/data/mockData'
@@ -56,25 +91,6 @@ const fail = (error: string, fields?: Record<string, string>): ActionResult<neve
 const SESSION_EXPIRED = 'Your session has expired. Please sign in again.'
 const NOT_AVAILABLE = 'This lead is not available to you.'
 
-const cleanText = (value: unknown, max: number) =>
-  typeof value === 'string' ? value.trim().slice(0, max) : ''
-
-const lowerChoice = (value: unknown) => cleanText(value, 40).toLowerCase()
-
-const oneOf = <T extends readonly string[]>(values: T, value: string): value is T[number] =>
-  values.includes(value)
-
-const optionalDate = (value: unknown): Date | null | 'invalid' => {
-  if (value === null || value === undefined || value === '') return null
-  const date = new Date(String(value))
-  return Number.isNaN(date.getTime()) ? 'invalid' : date
-}
-
-const isUuid = (value: unknown): value is string =>
-  typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)
-
-const optionalAmount = (value: unknown) =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
 
 /** Refuses the request when this person is sending far too many (stops runaway scripts). */
 function throttle(user: DbUser) {
@@ -167,77 +183,6 @@ export async function loadLeadDetailAction(leadId: Lead['id']): Promise<ActionRe
 // Leads
 // ---------------------------------------------------------------------------
 
-type LeadInput = {
-  name: string
-  phone: string
-  whatsapp?: string
-  email?: string
-  nationality?: string
-  residence?: string
-  language?: string
-  source: string
-  sourceDetail?: string
-  stage: string
-  budget?: number | null
-  budgetMin?: number | null
-  currency: string
-  purpose: string
-  area?: string
-  bedrooms?: string
-  financing: string
-  goldenVisa?: boolean
-  nextFollowUpISO?: string | null
-  agentId?: string | number | null
-  lostReason?: string | null
-}
-
-/** Checks and normalises lead fields; returns an error message or the row values. */
-function validateLead(input: LeadInput) {
-  const name = cleanText(input.name, 120)
-  const phone = cleanText(input.phone, 40)
-  const source = cleanText(input.source, 40)
-  const stage = lowerChoice(input.stage)
-  const currency = cleanText(input.currency, 8).toUpperCase()
-  const purpose = lowerChoice(input.purpose)
-  const financing = lowerChoice(input.financing || 'unknown')
-  const nextFollowUp = optionalDate(input.nextFollowUpISO)
-  const email = cleanText(input.email, 254).toLowerCase()
-  if (!name) return 'Enter the client’s name.'
-  if (!/\d{5,}/.test(phone.replace(/\D/g, ''))) return 'Enter a valid phone number.'
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Enter a valid email address.'
-  if (!oneOf(LEAD_SOURCES, source)) return 'Choose a valid lead source.'
-  if (!oneOf(LEAD_STAGES, stage)) return 'Choose a valid pipeline stage.'
-  if (!oneOf(LEAD_CURRENCIES, currency)) return 'Choose a valid currency.'
-  if (!oneOf(PURPOSES, purpose)) return 'Choose a valid purpose.'
-  if (!oneOf(FINANCING, financing)) return 'Choose a valid financing option.'
-  if (nextFollowUp === 'invalid') return 'Choose a valid follow-up date.'
-  const budget = optionalAmount(input.budget)
-  const budgetMin = optionalAmount(input.budgetMin)
-  if (budget && budgetMin && budgetMin > budget) return 'The minimum budget is higher than the maximum.'
-  const whatsapp = cleanText(input.whatsapp, 40)
-  return {
-    name,
-    phone,
-    whatsapp: whatsapp && whatsapp !== phone ? whatsapp : null,
-    email: email || null,
-    nationality: cleanText(input.nationality, 80) || null,
-    residence: cleanText(input.residence, 80) || null,
-    language: cleanText(input.language, 50) || null,
-    source,
-    sourceDetail: cleanText(input.sourceDetail, 200) || null,
-    stage,
-    budget,
-    budgetMin,
-    currency,
-    purpose,
-    area: cleanText(input.area, 255) || null,
-    bedrooms: cleanText(input.bedrooms, 40) || null,
-    financing,
-    goldenVisa: Boolean(input.goldenVisa),
-    nextFollowUp,
-    lostReason: stage === 'lost' ? cleanText(input.lostReason, 200) || null : null,
-  }
-}
 
 /** Creates or updates a lead; returns the saved lead as the screens show it. */
 export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
@@ -412,21 +357,28 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
   })
 
   try {
-    const taken = await existingPhones(user, prepared.map((item) => item.values.phone))
+    const taken = await existingPhoneKeys(
+      prepared.map((item) => item.values.phoneKey).filter((key): key is string => Boolean(key)),
+    )
     const seen = new Set<string>()
     const toInsert = prepared.filter(({ values }) => {
-      if (taken.has(values.phone) || seen.has(values.phone)) {
+      const key = values.phoneKey ?? values.phone
+      if (taken.has(key) || seen.has(key)) {
         duplicates.push(`${values.name} (${values.phone})`)
         return false
       }
-      seen.add(values.phone)
+      seen.add(key)
       return true
     })
-    const assignedAgentId = user.role === 'agent' ? user.id : null
     if (toInsert.length > 0) {
+      // Agents keep imported leads; otherwise the team's routing (if on) shares them out.
+      const owners: Array<string | null> = []
+      for (let i = 0; i < toInsert.length; i++) {
+        owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? null))
+      }
       await db.transaction(async (tx) => {
-        for (const { values } of toInsert) {
-          await tx.insert(leads).values({ ...values, assignedAgentId, teamId: team })
+        for (const [index, { values }] of toInsert.entries()) {
+          await tx.insert(leads).values({ ...values, assignedAgentId: owners[index], teamId: team })
         }
       })
     }
@@ -453,7 +405,7 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
 
 export async function saveLeadPropertyAction(
   leadId: Lead['id'],
-  input: { id?: string; name: string; detail?: string; price?: string },
+  input: { id?: string; name: string; detail?: string; price?: string; propertyId?: string | null },
 ): Promise<ActionResult<LeadProperty>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
@@ -475,10 +427,19 @@ export async function saveLeadPropertyAction(
       if (result.affectedRows === 0) return fail('This property could not be found.')
       return { ok: true, data: { id: input.id, name, detail, price } }
     }
+    // Link to the inventory when the property came from there.
+    let propertyId: string | null = null
+    if (input.propertyId) {
+      if (!isUuid(input.propertyId)) return fail('This property could not be found.')
+      const [listing] = await db.select({ id: properties.id }).from(properties).where(eq(properties.id, input.propertyId)).limit(1)
+      if (!listing) return fail('This property could not be found.')
+      propertyId = listing.id
+    }
     const id = crypto.randomUUID()
     await db.insert(leadProperties).values({
       id,
       leadId: lead.id,
+      propertyId,
       name,
       detail: detail || null,
       price: price || null,
@@ -976,5 +937,489 @@ export async function loadAuditLogAction(input: {
   } catch (error) {
     logError('loadAuditLogAction', error, { userId: user.id })
     return fail('The audit log could not be loaded.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Duplicate detection
+// ---------------------------------------------------------------------------
+
+export type DuplicateMatch = {
+  /** Only set when this person may open the existing lead. */
+  id: string | null
+  name: string | null
+  agent: string | null
+  stage: string | null
+  matchedOn: 'phone' | 'email'
+}
+
+/**
+ * Leads that already use this phone (any format) or email. Leads the person may
+ * not see are reported without any client details.
+ */
+export async function findDuplicatesAction(input: {
+  phone?: string
+  email?: string
+  excludeId?: string | number | null
+}): Promise<ActionResult<DuplicateMatch[]>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  const key = phoneKey(cleanText(input.phone, 40))
+  const email = cleanText(input.email, 254).toLowerCase()
+  if (!key && !email) return { ok: true, data: [] }
+  try {
+    const rows = await db
+      .select({ id: leads.id, phoneKey: leads.phoneKey, email: leads.email })
+      .from(leads)
+      .where(
+        and(
+          isNull(leads.archivedAt),
+          or(key ? eq(leads.phoneKey, key) : undefined, email ? eq(leads.email, email) : undefined),
+          isUuid(input.excludeId) ? ne(leads.id, input.excludeId) : undefined,
+        ),
+      )
+      .limit(5)
+    if (rows.length === 0) return { ok: true, data: [] }
+    const visible = await scopedLeads(user, inArray(leads.id, rows.map((row) => row.id)))
+    return {
+      ok: true,
+      data: rows.map((row) => {
+        const seen = visible.find((lead) => lead.id === row.id)
+        return {
+          id: seen ? row.id : null,
+          name: seen?.name ?? null,
+          agent: seen?.agent ?? null,
+          stage: seen?.stage ?? null,
+          matchedOn: key && row.phoneKey === key ? 'phone' : 'email',
+        }
+      }),
+    }
+  } catch (error) {
+    logError('findDuplicatesAction', error, { userId: user.id })
+    return fail('Could not check for duplicates.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Property inventory
+// ---------------------------------------------------------------------------
+
+export type PropertyInput = Partial<Omit<PropertyItem, 'createdById' | 'createdBy'>> & {
+  title: string
+  area: string
+  priceAED: number
+}
+
+const optionalInt = (value: unknown, max: number) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max ? value : null
+
+export async function savePropertyAction(input: PropertyInput): Promise<ActionResult<PropertyItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  const title = cleanText(input.title, 160)
+  const area = cleanText(input.area, 120)
+  const propertyType = cleanText(input.propertyType, 20) || 'apartment'
+  const market = cleanText(input.market, 20) || 'ready'
+  const status = cleanText(input.status, 20) || 'available'
+  const bedrooms = optionalInt(input.bedrooms, 20)
+  if (!title) return fail('Enter a title for the property.')
+  if (!area) return fail('Enter the area or community.')
+  if (!(typeof input.priceAED === 'number' && input.priceAED > 0 && input.priceAED < 1e12)) {
+    return fail('Enter the price in AED.')
+  }
+  if (bedrooms === null) return fail('Enter the number of bedrooms (0 for a studio).')
+  if (!oneOf(PROPERTY_TYPES, propertyType)) return fail('Choose a valid property type.')
+  if (!oneOf(PROPERTY_MARKETS, market)) return fail('Choose off-plan, ready or resale.')
+  if (!oneOf(PROPERTY_STATUSES, status)) return fail('Choose a valid status.')
+  const values = {
+    title,
+    area,
+    propertyType,
+    market,
+    status,
+    bedrooms,
+    bathrooms: optionalInt(input.bathrooms, 20),
+    sizeSqft: optionalInt(input.sizeSqft, 1_000_000),
+    priceAED: Math.round(input.priceAED),
+    developer: cleanText(input.developer, 120) || null,
+    project: cleanText(input.project, 160) || null,
+    handover: cleanText(input.handover, 40) || null,
+    paymentPlan: cleanText(input.paymentPlan, 120) || null,
+    permitNumber: cleanText(input.permitNumber, 40) || null,
+    description: cleanText(input.description, 3000) || null,
+  }
+  try {
+    let id: string
+    if (input.id) {
+      if (!isUuid(input.id)) return fail('This property could not be found.')
+      const [existing] = await db
+        .select()
+        .from(properties)
+        .where(and(eq(properties.id, input.id), propertyEditScope(user)))
+        .limit(1)
+      if (!existing) return fail('Only managers, admins or whoever added this property can change it.')
+      await db.update(properties).set(values).where(eq(properties.id, existing.id))
+      id = existing.id
+      const changes = diff(existing, values, ['title', 'priceAED', 'status', 'area', 'bedrooms'])
+      if (Object.keys(changes).length) {
+        await audit({
+          actor: user,
+          action: 'property.update',
+          entityType: 'property',
+          entityId: id,
+          summary: `Updated property ${title} (${Object.keys(changes).join(', ')})`,
+          changes,
+        })
+      }
+    } else {
+      id = crypto.randomUUID()
+      await db.insert(properties).values({ id, ...values, createdById: user.id })
+      await audit({
+        actor: user,
+        action: 'property.create',
+        entityType: 'property',
+        entityId: id,
+        summary: `Added property ${title} (${area})`,
+      })
+    }
+    const [row] = await db.select().from(properties).where(eq(properties.id, id)).limit(1)
+    const [creator] = row.createdById
+      ? await db.select({ name: users.name }).from(users).where(eq(users.id, row.createdById)).limit(1)
+      : []
+    return { ok: true, data: toProperty(row, creator?.name ?? null) }
+  } catch (error) {
+    logError('savePropertyAction', error, { userId: user.id })
+    return fail('The property could not be saved.')
+  }
+}
+
+export async function deletePropertyAction(propertyId: string): Promise<ActionResult> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can delete properties.')
+  if (!isUuid(propertyId)) return fail('This property could not be found.')
+  try {
+    const [row] = await db.select({ title: properties.title }).from(properties).where(eq(properties.id, propertyId)).limit(1)
+    if (!row) return fail('This property could not be found.')
+    await db.delete(properties).where(eq(properties.id, propertyId))
+    await audit({
+      actor: user,
+      action: 'property.delete',
+      entityType: 'property',
+      entityId: propertyId,
+      summary: `Deleted property ${row.title}`,
+    })
+    return { ok: true, data: undefined }
+  } catch (error) {
+    logError('deletePropertyAction', error, { userId: user.id })
+    return fail('The property could not be deleted.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Viewings
+// ---------------------------------------------------------------------------
+
+const EARLY_STAGES = new Set(['new', 'contacted', 'qualified'])
+
+/** Schedules a viewing; leads in an early stage move to "Viewing". */
+export async function scheduleViewingAction(input: {
+  leadId: Lead['id']
+  propertyId?: string | null
+  location?: string
+  scheduledAt: string
+}): Promise<ActionResult<{ viewing: ViewingItem; lead: Lead | null }>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  const scheduledAt = optionalDate(input.scheduledAt)
+  const location = cleanText(input.location, 200)
+  if (!scheduledAt || scheduledAt === 'invalid') return fail('Choose the date and time of the viewing.')
+  if (!input.propertyId && !location) return fail('Choose a property or enter the location.')
+  try {
+    const lead = await findLeadInScope(user, input.leadId)
+    if (!lead) return fail(NOT_AVAILABLE)
+    let propertyId: string | null = null
+    if (input.propertyId) {
+      if (!isUuid(input.propertyId)) return fail('This property could not be found.')
+      const [property] = await db.select({ id: properties.id }).from(properties).where(eq(properties.id, input.propertyId)).limit(1)
+      if (!property) return fail('This property could not be found.')
+      propertyId = property.id
+    }
+    const id = crypto.randomUUID()
+    // The lead's agent runs the viewing; otherwise whoever schedules it.
+    const agentId = lead.assignedAgentId ?? user.id
+    await db.insert(viewings).values({
+      id,
+      leadId: lead.id,
+      propertyId,
+      location: location || null,
+      scheduledAt,
+      agentId,
+      teamId: lead.teamId,
+    })
+    if (EARLY_STAGES.has(lead.stage)) {
+      await db.update(leads).set({ stage: 'viewing' }).where(eq(leads.id, lead.id))
+      await audit({
+        actor: user,
+        action: 'lead.update',
+        entityType: 'lead',
+        entityId: lead.id,
+        teamId: lead.teamId,
+        summary: `Updated ${lead.name} (stage)`,
+        changes: { stage: [lead.stage, 'viewing'] },
+      })
+    }
+    await audit({
+      actor: user,
+      action: 'viewing.schedule',
+      entityType: 'viewing',
+      entityId: id,
+      teamId: lead.teamId,
+      summary: `Scheduled a viewing for ${lead.name}`,
+    })
+    const [viewing] = await loadViewings(user, eq(viewings.id, id))
+    const [freshLead] = await scopedLeads(user, eq(leads.id, lead.id))
+    if (!viewing) return fail('The viewing was saved but is assigned to another agent.')
+    return { ok: true, data: { viewing, lead: freshLead ?? null } }
+  } catch (error) {
+    logError('scheduleViewingAction', error, { userId: user.id })
+    return fail('The viewing could not be scheduled.')
+  }
+}
+
+/** Reschedules a viewing or records its result (completed with feedback, cancelled, no-show). */
+export async function updateViewingAction(
+  viewingId: string,
+  input: { status?: string; outcome?: string; scheduledAt?: string },
+): Promise<ActionResult<ViewingItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isUuid(viewingId)) return fail('This viewing could not be found.')
+  const statusText = input.status ? cleanText(input.status, 20) : undefined
+  const status = statusText && oneOf(VIEWING_STATUSES, statusText) ? statusText : undefined
+  const outcome = cleanText(input.outcome, 3000)
+  const scheduledAt = optionalDate(input.scheduledAt)
+  if (statusText && !status) return fail('Choose a valid status.')
+  if (scheduledAt === 'invalid') return fail('Choose a valid date and time.')
+  try {
+    const [current] = await loadViewings(user, eq(viewings.id, viewingId))
+    if (!current) return fail('This viewing could not be found.')
+    await db
+      .update(viewings)
+      .set({
+        ...(status ? { status } : {}),
+        ...(outcome ? { outcome } : {}),
+        ...(scheduledAt ? { scheduledAt } : {}),
+      })
+      .where(and(eq(viewings.id, viewingId), viewingScope(user)))
+    const [lead] = await db.select({ teamId: leads.teamId }).from(leads).where(eq(leads.id, current.leadId)).limit(1)
+    if (status && status !== current.status && (status === 'completed' || status === 'no-show') && lead) {
+      // The result goes on the lead's timeline too.
+      await db.insert(activities).values({
+        summary: status === 'completed' ? 'Viewing completed' : 'Viewing no-show',
+        type: 'viewing',
+        notes:
+          status === 'completed'
+            ? `Viewing of ${current.propertyTitle || current.location}${outcome ? ` — ${outcome}` : ''}`
+            : `Client did not attend the viewing of ${current.propertyTitle || current.location}`,
+        occurredAt: new Date(),
+        leadId: current.leadId,
+        authorId: user.id,
+        teamId: lead.teamId,
+      })
+    }
+    if (status && status !== current.status) {
+      await audit({
+        actor: user,
+        action: 'viewing.update',
+        entityType: 'viewing',
+        entityId: viewingId,
+        summary: `Viewing for ${current.leadName} marked ${status}`,
+        changes: { status: [current.status, status] },
+      })
+    }
+    const [updated] = await loadViewings(user, eq(viewings.id, viewingId))
+    return { ok: true, data: updated }
+  } catch (error) {
+    logError('updateViewingAction', error, { userId: user.id })
+    return fail('The viewing could not be updated.')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp templates, lead routing and integration keys (admins)
+// ---------------------------------------------------------------------------
+
+export async function saveTemplatesAction(
+  input: Array<{ name: string; body: string }>,
+): Promise<ActionResult<TemplateItem[]>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdmin(user)) return fail('Only administrators can change message templates.')
+  if (!Array.isArray(input) || input.length > 30) return fail('Keep it to 30 templates or fewer.')
+  const rows = input.map((item, index) => ({
+    id: crypto.randomUUID(),
+    name: cleanText(item.name, 80),
+    body: cleanText(item.body, 1000),
+    sortOrder: index,
+  }))
+  if (rows.some((row) => !row.name || !row.body)) return fail('Every template needs a name and a message.')
+  try {
+    await db.transaction(async (tx) => {
+      await tx.delete(messageTemplates)
+      if (rows.length) await tx.insert(messageTemplates).values(rows)
+    })
+    await audit({
+      actor: user,
+      action: 'settings.templates',
+      entityType: 'settings',
+      summary: `Saved ${rows.length} WhatsApp template${rows.length === 1 ? '' : 's'}`,
+    })
+    return { ok: true, data: await loadTemplates() }
+  } catch (error) {
+    logError('saveTemplatesAction', error, { userId: user.id })
+    return fail('The templates could not be saved.')
+  }
+}
+
+export async function setAssignmentModeAction(teamId: string, mode: string): Promise<ActionResult> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdmin(user)) return fail('Only administrators can change lead routing.')
+  if (!isUuid(teamId)) return fail('This team could not be found.')
+  if (!oneOf(ASSIGNMENT_MODES, mode)) return fail('Choose a valid routing option.')
+  try {
+    const [team] = await db.select().from(teams).where(eq(teams.id, teamId)).limit(1)
+    if (!team) return fail('This team could not be found.')
+    await db.update(teams).set({ assignmentMode: mode }).where(eq(teams.id, teamId))
+    await audit({
+      actor: user,
+      action: 'settings.routing',
+      entityType: 'team',
+      entityId: teamId,
+      teamId,
+      summary: `Lead routing for ${team.name} set to ${mode}`,
+      changes: { assignmentMode: [team.assignmentMode, mode] },
+    })
+    return { ok: true, data: undefined }
+  } catch (error) {
+    logError('setAssignmentModeAction', error, { userId: user.id })
+    return fail('Lead routing could not be changed.')
+  }
+}
+
+export async function listIntegrationKeysAction(): Promise<ActionResult<IntegrationKeyItem[]>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdmin(user)) return fail('Only administrators can manage integrations.')
+  try {
+    const rows = await db
+      .select({ key: integrationKeys, teamName: teams.name })
+      .from(integrationKeys)
+      .innerJoin(teams, eq(integrationKeys.teamId, teams.id))
+      .orderBy(desc(integrationKeys.createdAt))
+    return {
+      ok: true,
+      data: rows.map(({ key, teamName }) => ({
+        id: key.id,
+        name: key.name,
+        source: key.source,
+        teamId: key.teamId,
+        teamName,
+        keyPrefix: key.keyPrefix,
+        active: key.active,
+        lastUsedAt: key.lastUsedAt ? key.lastUsedAt.toISOString() : null,
+        createdAt: key.createdAt.toISOString(),
+      })),
+    }
+  } catch (error) {
+    logError('listIntegrationKeysAction', error, { userId: user.id })
+    return fail('Integrations could not be loaded.')
+  }
+}
+
+/** Creates a key for the inbound-lead API. The key is returned once and only its hash is stored. */
+export async function createIntegrationKeyAction(input: {
+  name: string
+  source: string
+  teamId: string
+}): Promise<ActionResult<{ key: string }>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdmin(user)) return fail('Only administrators can manage integrations.')
+  const name = cleanText(input.name, 80)
+  const source = cleanText(input.source, 40)
+  if (!name) return fail('Give the connection a name, e.g. “Bayut via Zapier”.')
+  if (!oneOf(LEAD_SOURCES, source)) return fail('Choose the lead source.')
+  if (!isUuid(input.teamId)) return fail('Choose the team that receives these leads.')
+  try {
+    const [team] = await db.select({ id: teams.id }).from(teams).where(eq(teams.id, input.teamId)).limit(1)
+    if (!team) return fail('Choose the team that receives these leads.')
+    const key = `svk_${randomBytes(24).toString('base64url')}`
+    const id = crypto.randomUUID()
+    await db.insert(integrationKeys).values({
+      id,
+      name,
+      source,
+      teamId: team.id,
+      keyHash: hashKey(key),
+      keyPrefix: key.slice(0, 10),
+      createdById: user.id,
+    })
+    await audit({
+      actor: user,
+      action: 'settings.integration_create',
+      entityType: 'integration',
+      entityId: id,
+      teamId: team.id,
+      summary: `Created integration key “${name}” (${source})`,
+    })
+    return { ok: true, data: { key } }
+  } catch (error) {
+    logError('createIntegrationKeyAction', error, { userId: user.id })
+    return fail('The key could not be created.')
+  }
+}
+
+export async function revokeIntegrationKeyAction(keyId: string): Promise<ActionResult> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdmin(user)) return fail('Only administrators can manage integrations.')
+  if (!isUuid(keyId)) return fail('This key could not be found.')
+  try {
+    const [key] = await db.select({ name: integrationKeys.name }).from(integrationKeys).where(eq(integrationKeys.id, keyId)).limit(1)
+    if (!key) return fail('This key could not be found.')
+    await db.update(integrationKeys).set({ active: false }).where(eq(integrationKeys.id, keyId))
+    await audit({
+      actor: user,
+      action: 'settings.integration_revoke',
+      entityType: 'integration',
+      entityId: keyId,
+      summary: `Revoked integration key “${key.name}”`,
+    })
+    return { ok: true, data: undefined }
+  } catch (error) {
+    logError('revokeIntegrationKeyAction', error, { userId: user.id })
+    return fail('The key could not be revoked.')
   }
 }

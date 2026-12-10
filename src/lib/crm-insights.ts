@@ -11,6 +11,7 @@ import {
   weekStartKey,
 } from '@/lib/dubai-time'
 import { toAED } from '@/lib/money'
+import type { ViewingItem } from '@/lib/crm-types'
 
 const OPEN_STAGES: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation']
 
@@ -33,7 +34,7 @@ const createdBetween = (lead: Lead, startKey: string, endKey: string) => {
 const change = (current: number, previous: number) =>
   previous === 0 ? null : Math.round(((current - previous) / previous) * 100)
 
-export function dashboardStats(leads: Lead[], now = new Date()) {
+export function dashboardStats(leads: Lead[], now = new Date(), viewings: ViewingItem[] = []) {
   const today = dubaiDayKey(now)
   const weekStart = weekStartKey(today)
   const lastWeekStart = addDaysToKey(weekStart, -7)
@@ -44,6 +45,12 @@ export function dashboardStats(leads: Lead[], now = new Date()) {
   const dueToday = leads.filter((lead) => followUpDueToday(lead, now))
   const overdue = leads.filter((lead) => followUpOverdue(lead, now))
   const viewing = leads.filter((lead) => lead.stage === 'Viewing')
+  const activeViewings = viewings.filter((v) => v.status !== 'cancelled')
+  const viewingsThisWeek = activeViewings.filter((v) => {
+    const key = dubaiDayKey(new Date(v.scheduledAt))
+    return key >= weekStart && key <= addDaysToKey(weekStart, 6)
+  }).length
+  const viewingsToday = activeViewings.filter((v) => isToday(v.scheduledAt, now)).length
   const negotiating = leads.filter((lead) => lead.stage === 'Negotiation')
   return {
     newThisWeek,
@@ -51,6 +58,8 @@ export function dashboardStats(leads: Lead[], now = new Date()) {
     dueToday: dueToday.length,
     overdue: overdue.length,
     viewingStage: viewing.length,
+    viewingsThisWeek,
+    viewingsToday,
     negotiating: negotiating.length,
     negotiatingValueAED: negotiating.reduce((sum, lead) => sum + toAED(lead.budget, lead.currency), 0),
   }
@@ -127,7 +136,14 @@ export const openTasksByAssignee = (tasks: TaskItem[]) => {
 export type Alert = {
   /** Stable per item and day, so "read" survives refreshes. */
   id: string
-  kind: 'overdue-followup' | 'followup-today' | 'overdue-task' | 'task-today' | 'unassigned'
+  kind:
+    | 'overdue-followup'
+    | 'followup-today'
+    | 'overdue-task'
+    | 'task-today'
+    | 'viewing-today'
+    | 'viewing-result'
+    | 'unassigned'
   title: string
   detail: string
   when: string
@@ -140,6 +156,7 @@ export function buildAlerts(
   tasks: TaskItem[],
   options: { canAssign: boolean },
   now = new Date(),
+  viewings: ViewingItem[] = [],
 ): Alert[] {
   const today = dubaiDayKey(now)
   const alerts: Alert[] = []
@@ -187,6 +204,29 @@ export function buildAlerts(
       })
     }
   }
+  for (const viewing of viewings) {
+    if (viewing.status !== 'scheduled') continue
+    const place = viewing.propertyTitle || viewing.location
+    if (isPast(viewing.scheduledAt, now)) {
+      alerts.push({
+        id: `viewing-result:${viewing.id}`,
+        kind: 'viewing-result',
+        title: 'Viewing result needed',
+        detail: `How did ${viewing.leadName}’s viewing go? (${place})`,
+        when: formatDateTime(viewing.scheduledAt),
+        leadId: viewing.leadId,
+      })
+    } else if (isToday(viewing.scheduledAt, now)) {
+      alerts.push({
+        id: `viewing-today:${viewing.id}:${viewing.scheduledAt}`,
+        kind: 'viewing-today',
+        title: 'Viewing today',
+        detail: `${viewing.leadName} · ${place}`,
+        when: formatDateTime(viewing.scheduledAt),
+        leadId: viewing.leadId,
+      })
+    }
+  }
   if (options.canAssign) {
     const unassigned = leads.filter((lead) => isOpenLead(lead) && isUnassigned(lead))
     if (unassigned.length > 0) {
@@ -199,7 +239,15 @@ export function buildAlerts(
       })
     }
   }
-  const order: Alert['kind'][] = ['overdue-followup', 'overdue-task', 'followup-today', 'task-today', 'unassigned']
+  const order: Alert['kind'][] = [
+    'overdue-followup',
+    'overdue-task',
+    'viewing-result',
+    'viewing-today',
+    'followup-today',
+    'task-today',
+    'unassigned',
+  ]
   return alerts.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
 }
 
@@ -229,7 +277,7 @@ export function saveReadAlertIds(userKey: string, ids: Set<string>) {
 
 export type CalendarItem = {
   id: string
-  kind: 'followup' | 'task'
+  kind: 'followup' | 'task' | 'viewing'
   title: string
   subtitle: string
   at: string
@@ -239,7 +287,7 @@ export type CalendarItem = {
 }
 
 /** Follow-ups and tasks as dated calendar entries. */
-export function calendarItems(leads: Lead[], tasks: TaskItem[]): CalendarItem[] {
+export function calendarItems(leads: Lead[], tasks: TaskItem[], viewings: ViewingItem[] = []): CalendarItem[] {
   const items: CalendarItem[] = []
   for (const lead of leads) {
     if (!lead.nextFollowUpISO || !isOpenLead(lead)) continue
@@ -264,6 +312,19 @@ export function calendarItems(leads: Lead[], tasks: TaskItem[]): CalendarItem[] 
       dayKey: dubaiDayKey(new Date(task.dueAt)),
       done: task.done,
       leadId: task.leadId,
+    })
+  }
+  for (const viewing of viewings) {
+    if (viewing.status === 'cancelled') continue
+    items.push({
+      id: `viewing:${viewing.id}`,
+      kind: 'viewing',
+      title: `Viewing · ${viewing.leadName}`,
+      subtitle: viewing.propertyTitle || viewing.location,
+      at: viewing.scheduledAt,
+      dayKey: dubaiDayKey(new Date(viewing.scheduledAt)),
+      done: viewing.status !== 'scheduled',
+      leadId: viewing.leadId,
     })
   }
   return items.sort((a, b) => a.at.localeCompare(b.at))

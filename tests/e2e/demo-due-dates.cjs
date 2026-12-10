@@ -30,9 +30,13 @@ const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
   await modal.waitFor()
 
   const dateBtn = modal.getByRole('button', { name: /Due date|Pick a due date/ })
-  check('default due date is today', /Today/.test(await dateBtn.textContent()), await dateBtn.textContent())
+  // Same rule as defaultTaskDue(): 5 PM, or two hours ahead in the evening, or 9 AM tomorrow.
+  const dubaiHour = (new Date().getUTCHours() + 4) % 24
+  const defaultDay = dubaiHour >= 22 ? /Tomorrow/ : /Today/
+  const expectedTime = dubaiHour < 15 ? '5:00 PM' : dubaiHour < 22 ? `${dubaiHour + 2 - 12}:00 PM` : '9:00 AM'
+  check('default due date is today (tomorrow late at night)', defaultDay.test(await dateBtn.textContent()), await dateBtn.textContent())
   const timeInput = modal.getByRole('combobox', { name: 'Due time' })
-  check('default due time is 5:00 PM', (await timeInput.inputValue()) === '5:00 PM', await timeInput.inputValue())
+  check(`default due time is ${expectedTime} (never already past)`, (await timeInput.inputValue()) === expectedTime, await timeInput.inputValue())
 
   // Open the calendar and pick a date 3 days from now
   await dateBtn.click()

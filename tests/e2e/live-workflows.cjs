@@ -56,6 +56,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
       ],
     )
   }
+  await db.query("UPDATE leads SET phone_key = IF(CHAR_LENGTH(REGEXP_REPLACE(phone, '[^0-9]', '')) >= 5, RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 9), NULL) WHERE team_id IN (?)", [teamA])
   const overdueLead = 'Test Bulk 00'
 
   const browser = await launchBrowser()
@@ -270,7 +271,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('.task-editor').getByRole('button', { name: 'Save task' }).click()
   const task = await poll("SELECT t.id, l.name FROM crm_tasks t LEFT JOIN leads l ON l.id = t.lead_id WHERE t.title = 'Phase0 task today'")
   check('task linked to the chosen lead by id', task && task.name === 'Test Bulk 05', JSON.stringify(task))
-  check('task due today appears under "Today"', (await page.locator('.task-group', { hasText: 'Today' }).innerText()).includes('Phase0 task today'))
+  // New tasks default to later today (or tomorrow morning after 22:00 Dubai time).
+  const lateNight = (new Date().getUTCHours() + 4) % 24 >= 22
+  const taskGroup = lateNight ? /^Upcoming$/ : /^Today$/
+  check(`new task appears under "${lateNight ? 'Upcoming' : 'Today'}", not Overdue`, (await page.locator('.task-group', { has: page.locator('h2', { hasText: taskGroup }) }).innerText()).includes('Phase0 task today'))
 
   // --- Team and Settings -----------------------------------------------------------------
   await page.locator('.sidebar nav button', { hasText: 'Team' }).click()

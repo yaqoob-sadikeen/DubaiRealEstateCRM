@@ -684,3 +684,59 @@ export const languages = [
   'German',
   'Persian',
 ]
+
+/** Sample inventory for the demo logins. */
+export function demoProperties(): import('@/lib/crm-types').PropertyItem[] {
+  const base = {
+    bathrooms: null,
+    handover: '',
+    paymentPlan: '',
+    permitNumber: '',
+    description: '',
+    createdById: null,
+    createdBy: 'Demo admin',
+    developer: '',
+    project: '',
+  }
+  return [
+    { ...base, id: 'p1', title: 'Marina Vista · Tower 2', developer: 'Emaar', project: 'Marina Vista', area: 'Dubai Marina', propertyType: 'apartment', bedrooms: 2, sizeSqft: 1148, priceAED: 2480000, market: 'off-plan', status: 'available', handover: 'Q4 2027', paymentPlan: '80/20' },
+    { ...base, id: 'p2', title: 'Burj Royale 1BR', developer: 'Emaar', project: 'Burj Royale', area: 'Downtown', propertyType: 'apartment', bedrooms: 1, sizeSqft: 760, priceAED: 1850000, market: 'ready', status: 'available' },
+    { ...base, id: 'p3', title: 'Sobha Hartland Villa', developer: 'Sobha', project: 'Hartland Greens', area: 'Sobha Hartland', propertyType: 'villa', bedrooms: 4, sizeSqft: 4200, priceAED: 7900000, market: 'ready', status: 'available' },
+    { ...base, id: 'p4', title: 'Creek Beach · Savanna', developer: 'Emaar', project: 'Creek Beach', area: 'Dubai Creek Harbour', propertyType: 'apartment', bedrooms: 3, sizeSqft: 1690, priceAED: 4100000, market: 'off-plan', status: 'available', handover: 'Q2 2028', paymentPlan: '60/40' },
+    { ...base, id: 'p5', title: 'JVC Studio', developer: 'Binghatti', project: 'Binghatti Corner', area: 'JVC', propertyType: 'apartment', bedrooms: 0, sizeSqft: 420, priceAED: 690000, market: 'off-plan', status: 'available', handover: 'Q1 2027' },
+    { ...base, id: 'p6', title: 'Business Bay 2BR', developer: 'DAMAC', project: 'Paramount Tower', area: 'Business Bay', propertyType: 'apartment', bedrooms: 2, sizeSqft: 1210, priceAED: 2900000, market: 'resale', status: 'available' },
+    { ...base, id: 'p7', title: 'Palm Jumeirah Penthouse', developer: 'Nakheel', project: 'Palm Tower', area: 'Palm Jumeirah', propertyType: 'penthouse', bedrooms: 4, sizeSqft: 5100, priceAED: 22000000, market: 'ready', status: 'reserved' },
+    { ...base, id: 'p8', title: 'Dubai Hills Townhouse', developer: 'Emaar', project: 'Maple', area: 'Dubai Hills', propertyType: 'townhouse', bedrooms: 3, sizeSqft: 2400, priceAED: 3600000, market: 'resale', status: 'available' },
+  ]
+}
+
+/** Sample viewings for the demo logins. */
+export function demoViewings(
+  leads: Lead[],
+  properties: import('@/lib/crm-types').PropertyItem[],
+  now: Date = new Date(),
+): import('@/lib/crm-types').ViewingItem[] {
+  const hour = 60 * 60 * 1000
+  const plan: Array<[number, number, number, import('@/lib/crm-types').ViewingStatus]> = [
+    [0, 0, 3, 'scheduled'],
+    [3, 1, 26, 'scheduled'],
+    [5, 5, -30, 'completed'],
+  ]
+  return plan.map(([leadIndex, propertyIndex, offset, status], index) => {
+    const lead = leads[leadIndex]
+    const property = properties[propertyIndex]
+    return {
+      id: `v${index + 1}`,
+      leadId: String(lead?.id ?? ''),
+      leadName: lead?.name ?? '',
+      propertyId: property?.id ?? null,
+      propertyTitle: property?.title ?? '',
+      location: property ? `${property.title}, ${property.area}` : '',
+      scheduledAt: new Date(now.getTime() + offset * hour).toISOString(),
+      agentId: String(lead?.agentId ?? ''),
+      agentName: lead?.agent ?? '',
+      status,
+      outcome: status === 'completed' ? 'Liked the layout; wants a higher floor.' : '',
+    }
+  })
+}

@@ -44,7 +44,7 @@ async function teardown() {
   const [users] = await db.query('SELECT id FROM users WHERE email LIKE ?', [`%@${DOMAIN}`])
   const userIds = users.map((u) => u.id)
   if (teamIds.length) {
-    for (const table of ['crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
+    for (const table of ['viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
       await db.query(`DELETE FROM ${table} WHERE team_id IN (?)`, [teamIds])
     }
     await db.query('DELETE FROM private_notes WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
@@ -54,6 +54,7 @@ async function teardown() {
     await db.query('DELETE FROM crm_tasks WHERE assignee_id IN (?)', [userIds])
     await db.query('DELETE FROM users WHERE id IN (?)', [userIds])
   }
+  await db.query("DELETE FROM properties WHERE title LIKE 'E2E Property %'")
   if (teamIds.length) await db.query('DELETE FROM teams WHERE id IN (?)', [teamIds])
   await db.end()
   const list = await auth.listUsers(1000)
@@ -94,6 +95,8 @@ async function setup() {
       "INSERT INTO crm_tasks (id, title, lead_id, assignee_id, team_id, due_at, status) VALUES (?, ?, ?, ?, ?, NOW(3) + INTERVAL 1 DAY, 'open')",
       [randomUUID(), title, leadId, ids[assignee], team[teamKey]],
     )
+  // Same duplicate key the app stores (see drizzle/0004).
+  await db.query("UPDATE leads SET phone_key = IF(CHAR_LENGTH(REGEXP_REPLACE(phone, '[^0-9]', '')) >= 5, RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 9), NULL) WHERE team_id IN (?)", [[team.A, team.B]])
   await task('Test Task A1', 'A', 'agentA1', leads.L1)
   await task('Test Task A2', 'A', 'agentA2', leads.L2)
   await task('Test Task B', 'B', 'agentB', leads.L4)
