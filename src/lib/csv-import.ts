@@ -74,7 +74,7 @@ export function parseLeadsCsv(text: string): ParsedImport {
   if (!header) return { rows: [], missingColumns: ['name', 'phone'] }
   const columns = header.map(normalise)
   const indexOf = (field: keyof ImportRow) =>
-    columns.findIndex((column) => HEADERS[field].includes(column))
+    columns.findIndex((column) => HEADERS[field].some((alias) => normalise(alias) === column))
   const map = Object.fromEntries(
     (Object.keys(HEADERS) as (keyof ImportRow)[]).map((field) => [field, indexOf(field)]),
   ) as Record<keyof ImportRow, number>

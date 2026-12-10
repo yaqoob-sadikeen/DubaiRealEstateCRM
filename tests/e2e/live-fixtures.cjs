@@ -1,0 +1,118 @@
+// Test fixtures for the MySQL backend: `setup` or `teardown`.
+// Run from the project folder with: node --env-file=.env.local <this file> setup
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
+assertLocalDatabase()
+const path = require('path')
+const { randomUUID } = require('crypto')
+const mysql = require('mysql2/promise')
+const { cert, initializeApp } = require('firebase-admin/app')
+const { getAuth } = require('firebase-admin/auth')
+
+const PASSWORD = 'Test-Passw0rd-' + 'svish'
+const DOMAIN = 'svish-test.example.com'
+const people = {
+  admin: { role: 'admin', team: 'A' },
+  managerA: { role: 'manager', team: 'A' },
+  agentA1: { role: 'agent', team: 'A' },
+  agentA2: { role: 'agent', team: 'A' },
+  managerB: { role: 'manager', team: 'B' },
+  agentB: { role: 'agent', team: 'B' },
+  inactive: { role: 'agent', team: 'A', active: false },
+}
+const emailOf = (key) => `${key.toLowerCase()}@${DOMAIN}`
+const firebaseOnly = { pending: true, unverified: false } // Firebase accounts not in MySQL
+
+const auth = getAuth(
+  initializeApp({
+    credential: cert({
+      projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    }),
+  }),
+)
+
+async function connect() {
+  const url = new URL(process.env.DATABASE_URL)
+  return mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, timezone: 'Z' })
+}
+
+async function teardown() {
+  const db = await connect()
+  const [teams] = await db.query("SELECT id FROM teams WHERE name LIKE 'Test Team %'")
+  const teamIds = teams.map((t) => t.id)
+  const [users] = await db.query('SELECT id FROM users WHERE email LIKE ?', [`%@${DOMAIN}`])
+  const userIds = users.map((u) => u.id)
+  if (teamIds.length) {
+    for (const table of ['crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
+      await db.query(`DELETE FROM ${table} WHERE team_id IN (?)`, [teamIds])
+    }
+    await db.query('DELETE FROM private_notes WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
+    await db.query('DELETE FROM leads WHERE team_id IN (?)', [teamIds])
+  }
+  if (userIds.length) {
+    await db.query('DELETE FROM crm_tasks WHERE assignee_id IN (?)', [userIds])
+    await db.query('DELETE FROM users WHERE id IN (?)', [userIds])
+  }
+  if (teamIds.length) await db.query('DELETE FROM teams WHERE id IN (?)', [teamIds])
+  await db.end()
+  const list = await auth.listUsers(1000)
+  const testUids = list.users.filter((u) => u.email?.endsWith('@' + DOMAIN)).map((u) => u.uid)
+  if (testUids.length) await auth.deleteUsers(testUids)
+  console.log(`teardown: removed ${userIds.length} staff rows, ${teamIds.length} teams, ${testUids.length} Firebase users`)
+}
+
+async function setup() {
+  await teardown()
+  const db = await connect()
+  const team = { A: randomUUID(), B: randomUUID() }
+  await db.query('INSERT INTO teams (id, name) VALUES (?, ?), (?, ?)', [team.A, 'Test Team A', team.B, 'Test Team B'])
+  const ids = {}
+  for (const [key, p] of Object.entries(people)) {
+    ids[key] = randomUUID()
+    await db.query(
+      'INSERT INTO users (id, email, name, role, team_id, active, languages) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [ids[key], emailOf(key), `Test ${key}`, p.role, team[p.team], p.active !== false, '["English"]'],
+    )
+  }
+  const lead = async (name, teamKey, agentKey) => {
+    const id = randomUUID()
+    await db.query(
+      "INSERT INTO leads (id, name, phone, source, stage, currency, team_id, assigned_agent_id) VALUES (?, ?, '+971 500000000', 'Bayut', 'new', 'AED', ?, ?)",
+      [id, name, team[teamKey], agentKey ? ids[agentKey] : null],
+    )
+    return id
+  }
+  const leads = {
+    L1: await lead('Test Lead A1', 'A', 'agentA1'),
+    L2: await lead('Test Lead A2', 'A', 'agentA2'),
+    L3: await lead('Test Lead A-unassigned', 'A', null),
+    L4: await lead('Test Lead B', 'B', 'agentB'),
+  }
+  const task = (title, teamKey, assignee, leadId) =>
+    db.query(
+      "INSERT INTO crm_tasks (id, title, lead_id, assignee_id, team_id, due_at, status) VALUES (?, ?, ?, ?, ?, NOW(3) + INTERVAL 1 DAY, 'open')",
+      [randomUUID(), title, leadId, ids[assignee], team[teamKey]],
+    )
+  await task('Test Task A1', 'A', 'agentA1', leads.L1)
+  await task('Test Task A2', 'A', 'agentA2', leads.L2)
+  await task('Test Task B', 'B', 'agentB', leads.L4)
+  // Agent A1 has a task on a lead they can't see: its name must not leak.
+  await task('Test Task A1 on A2 lead', 'A', 'agentA1', leads.L2)
+  await db.end()
+
+  for (const key of Object.keys(people)) {
+    await auth.createUser({ email: emailOf(key), password: PASSWORD, emailVerified: true })
+  }
+  await auth.createUser({ email: emailOf('pending'), password: PASSWORD, emailVerified: true, displayName: 'Test Pending' })
+  await auth.createUser({ email: emailOf('unverified'), password: PASSWORD, emailVerified: false })
+  console.log('setup: done')
+}
+
+const command = process.argv[2]
+;(command === 'setup' ? setup() : teardown())
+  .then(() => process.exit(0))
+  .catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })

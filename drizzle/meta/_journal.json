@@ -22,6 +22,13 @@
       "when": 1796889502096,
       "tag": "0002_phase0_lead_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796895425091,
+      "tag": "0003_audit_log",
+      "breakpoints": true
     }
   ]
 }

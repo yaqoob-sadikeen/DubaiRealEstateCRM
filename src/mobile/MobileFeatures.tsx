@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { AuditLog } from '../components/AuditLog'
 import { Icon } from '../components/Icon'
 import { Lead, Role, Stage, stageColors, sources, TaskItem } from '../data/mockData'
 import {
@@ -17,13 +18,14 @@ import type { DailyCount } from '@/lib/crm-types'
 import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime, weekStartKey } from '@/lib/dubai-time'
 import { formatMoney, toAED } from '@/lib/money'
 
-export type FeatureKey = 'work' | 'calendar' | 'notifications' | 'reports'
+export type FeatureKey = 'work' | 'calendar' | 'notifications' | 'reports' | 'audit'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
   calendar: 'Calendar',
   notifications: 'Notifications',
   reports: 'Reports',
+  audit: 'Audit log',
 }
 
 export function MobileMore({
@@ -55,6 +57,9 @@ export function MobileMore({
       ],
     },
     { title: 'PERFORMANCE', items: [['reports', 'Reports', 'pipeline']] },
+    ...(role === 'Admin'
+      ? [{ title: 'ADMIN', items: [['audit', 'Audit log', 'lock']] as Array<[FeatureKey, string, string]> }]
+      : []),
   ]
 
   return (
@@ -148,6 +153,11 @@ export function FeaturePage({
         )}
         {feature === 'calendar' && <CalendarView leads={leads} tasks={tasks} openLead={openLead} />}
         {feature === 'reports' && <Reports leads={leads} activityDaily={activityDaily} role={role} />}
+        {feature === 'audit' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <AuditLog />
+          </section>
+        )}
       </main>
     </div>
   )

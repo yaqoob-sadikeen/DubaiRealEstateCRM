@@ -12,7 +12,14 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "db:make-admin": "node --env-file=.env.local scripts/make-admin.mjs"
+    "db:make-admin": "node --env-file=.env.local scripts/make-admin.mjs",
+    "db:backup": "node --env-file=.env.local scripts/backup.mjs",
+    "db:restore": "node --env-file=.env.local scripts/restore.mjs",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test:e2e:live": "node --env-file=.env.local tests/e2e/run.mjs --live"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -32,9 +39,11 @@
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "oxfmt": "^0.73.0",
+    "playwright": "^1.65.2",
     "postcss": "^8.5.0",
     "tailwindcss": "^4.0.0",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",

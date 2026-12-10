@@ -17,3 +17,9 @@ logs/
 # Uploaded client documents (private; never commit)
 /storage/
 !.env.example
+
+# Local backups (database + documents). Never commit.
+/backups/
+
+# Browser test screenshots and temp files
+/tests/e2e/.output/

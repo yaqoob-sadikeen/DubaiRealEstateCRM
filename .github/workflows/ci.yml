@@ -1,0 +1,79 @@
+# Automatic checks on every push and pull request: tests, type check + build,
+# and the browser test suites (demo mode). A failing check marks the commit red.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # Throwaway MySQL for the integration tests (wiped by the tests).
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-password
+          MYSQL_DATABASE: svish_crm_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-only-password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      # CI-only throwaway database; not a real secret.
+      DATABASE_URL: mysql://root:ci-only-password@127.0.0.1:3306/svish_crm_test
+      TEST_DATABASE_URL: mysql://root:ci-only-password@127.0.0.1:3306/svish_crm_test
+      ENABLE_DEMO_LOGIN: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      E2E_BROWSER_CHANNEL: ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unit and integration tests
+        run: pnpm test
+
+      - name: Build (includes the TypeScript check)
+        run: pnpm run build
+
+      - name: Install the test browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Browser tests (demo mode)
+        run: |
+          pnpm start > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3000 > /dev/null && break; sleep 1; done
+          pnpm run test:e2e
+
+      - name: Show the app log if something failed
+        if: failure()
+        run: tail -n 100 app.log || true
+
+      - name: Keep screenshots from failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: tests/e2e/.output/
+          if-no-files-found: ignore

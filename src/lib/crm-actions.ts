@@ -192,3 +192,6 @@ export const updateStaffAction: typeof server.updateStaffAction = async (id, rol
     ? // Only the changed fields; the screen merges them into the existing card.
       { ok: true, data: { id, role, active } as TeamMember }
     : server.updateStaffAction(id, role, active)
+
+export const loadAuditLogAction: typeof server.loadAuditLogAction = async (input) =>
+  demoMode ? { ok: true, data: { items: [], next: null } } : server.loadAuditLogAction(input)

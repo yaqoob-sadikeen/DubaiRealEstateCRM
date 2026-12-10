@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createPendingStaff, findStaffForIdentity, sessionCookieOptions } from '@/lib/app-auth'
+import { audit, requestIp } from '@/lib/audit'
 import { loadCRMData, serializeSession } from '@/lib/crm-data'
 import {
   FIREBASE_SESSION_COOKIE,
@@ -7,12 +8,20 @@ import {
   firebaseAdminAuth,
   isFirebaseServerConfigured,
 } from '@/lib/firebase-admin'
+import { logError, logWarn } from '@/lib/log'
+import { LIMITS, rateLimit, resetRateLimit } from '@/lib/rate-limit'
 
 const fail = (error: string, status: number, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ ok: false, error, ...extra }, { status })
 
 const ALLOWED_PROVIDERS = new Set(['google.com', 'password'])
 const PENDING_MESSAGE = 'Your account is waiting for an administrator to approve it.'
+
+const tooMany = (retryAfterSec: number) =>
+  NextResponse.json(
+    { ok: false, error: `Too many sign-in attempts. Please wait ${Math.ceil(retryAfterSec / 60)} minutes and try again.` },
+    { status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
+  )
 
 /**
  * Exchanges a Firebase sign-in (Google or email/password) for an app session.
@@ -24,12 +33,19 @@ export async function POST(request: Request) {
     return fail('Sign-in is not configured on this server.', 503)
   }
 
+  const ip = (await requestIp()) ?? 'unknown'
+  const ipLimit = rateLimit(`signin-ip:${ip}`, LIMITS.signInPerIp.max, LIMITS.signInPerIp.windowMs)
+  if (!ipLimit.ok) {
+    logWarn('signIn', 'Too many attempts from one address', { ip })
+    return tooMany(ipLimit.retryAfterSec)
+  }
+
   let idToken = ''
   try {
     const body = (await request.json()) as { idToken?: unknown }
-    idToken = typeof body.idToken === 'string' ? body.idToken : ''
+    idToken = typeof body.idToken === 'string' ? body.idToken.slice(0, 5000) : ''
   } catch {
-    // handled below
+    // Not JSON: handled below.
   }
   if (!idToken) return fail('Sign-in failed. Please try again.', 400)
 
@@ -37,8 +53,16 @@ export async function POST(request: Request) {
   let decoded
   try {
     decoded = await auth.verifyIdToken(idToken, true)
-  } catch {
+  } catch (error) {
+    logWarn('signIn', 'Rejected ID token', { ip, reason: error instanceof Error ? error.message.slice(0, 120) : 'unknown' })
     return fail('Your sign-in could not be verified. Please try again.', 401)
+  }
+
+  const accountKey = `signin-account:${decoded.uid}`
+  const accountLimit = rateLimit(accountKey, LIMITS.signInPerAccount.max, LIMITS.signInPerAccount.windowMs)
+  if (!accountLimit.ok) {
+    logWarn('signIn', 'Too many attempts for one account', { uid: decoded.uid })
+    return tooMany(accountLimit.retryAfterSec)
   }
   if (!ALLOWED_PROVIDERS.has(decoded.firebase.sign_in_provider)) {
     return fail('This sign-in method is not supported.', 400)
@@ -57,31 +81,63 @@ export async function POST(request: Request) {
   let lookup
   try {
     lookup = await findStaffForIdentity(decoded.uid, email)
-  } catch {
+  } catch (error) {
+    logError('signIn.lookup', error)
     return fail('Sign-in is temporarily unavailable (database not reachable).', 503)
   }
 
   if (lookup.status === 'conflict') {
+    await audit({
+      actor: { name: email },
+      action: 'auth.denied',
+      entityType: 'user',
+      summary: `Sign-in refused for ${email}: email linked to a different account`,
+    })
     return fail('This email is linked to a different sign-in. Contact an administrator.', 403)
   }
   if (lookup.status === 'none') {
     try {
       await createPendingStaff(decoded.uid, name, email)
-    } catch {
+    } catch (error) {
+      logError('signIn.createPending', error)
       return fail('We could not create your account. Please contact an administrator.', 500)
     }
+    await audit({
+      actor: { name },
+      action: 'auth.signup',
+      entityType: 'user',
+      summary: `New sign-up waiting for approval: ${name} (${email})`,
+    })
     return fail(`Thanks for signing up. ${PENDING_MESSAGE}`, 403, { pending: true })
   }
   const user = lookup.user
-  if (!user.active) return fail(PENDING_MESSAGE, 403, { pending: true })
+  if (!user.active) {
+    await audit({
+      actor: user,
+      action: 'auth.denied',
+      entityType: 'user',
+      entityId: user.id,
+      summary: `Sign-in refused for ${user.name}: account not active`,
+    })
+    return fail(PENDING_MESSAGE, 403, { pending: true })
+  }
 
   let sessionCookie
   try {
     sessionCookie = await auth.createSessionCookie(idToken, { expiresIn: FIREBASE_SESSION_MS })
-  } catch {
+  } catch (error) {
+    logError('signIn.sessionCookie', error, { userId: user.id })
     return fail('Sign-in could not be completed. Please try again.', 401)
   }
 
+  resetRateLimit(accountKey)
+  await audit({
+    actor: user,
+    action: 'auth.sign_in',
+    entityType: 'user',
+    entityId: user.id,
+    summary: `${user.name} signed in with ${decoded.firebase.sign_in_provider === 'google.com' ? 'Google' : 'email'}`,
+  })
   const data = await loadCRMData(user)
   const response = NextResponse.json({ ok: true, data: { session: serializeSession(user), ...data } })
   response.cookies.set(FIREBASE_SESSION_COOKIE, sessionCookie, sessionCookieOptions)

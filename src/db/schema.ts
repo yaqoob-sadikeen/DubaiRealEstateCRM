@@ -334,5 +334,34 @@ export const protectedDocuments = mysqlTable(
   (t) => [index('protected_documents_lead_idx').on(t.leadId), index('protected_documents_team_idx').on(t.teamId)],
 )
 
+// ---------------------------------------------------------------------------
+// Audit log: who did what, when (append-only; never stores note or file contents)
+// ---------------------------------------------------------------------------
+
+export const auditLog = mysqlTable(
+  'audit_log',
+  {
+    id: id(),
+    actorId: ref().references(() => users.id, { onDelete: 'set null' }),
+    /** Name at the time, so the entry stays readable if the account changes. */
+    actorName: varchar({ length: 120 }).notNull(),
+    /** e.g. lead.update, document.download, auth.sign_in */
+    action: varchar({ length: 60 }).notNull(),
+    entityType: varchar({ length: 40 }).notNull(),
+    entityId: varchar({ length: 36 }),
+    summary: varchar({ length: 300 }).notNull(),
+    /** Field changes for updates: { field: [before, after] }. */
+    changes: json().$type<Record<string, [unknown, unknown]>>(),
+    teamId: ref().references(() => teams.id, { onDelete: 'set null' }),
+    ip: varchar({ length: 45 }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('audit_log_created_idx').on(t.createdAt),
+    index('audit_log_entity_idx').on(t.entityType, t.entityId),
+    index('audit_log_actor_idx').on(t.actorId),
+  ],
+)
+
 export type DbUser = typeof users.$inferSelect
 export type Role = (typeof ROLES)[number]

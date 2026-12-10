@@ -21,6 +21,7 @@ import {
   uploadProtectedDocumentAction,
 } from '@/lib/crm-actions'
 import type { AppSession, CRMInitialData } from '@/lib/crm-data'
+import { AuditLog } from './AuditLog'
 import { Icon } from './Icon'
 import {
   DueDateTimePicker,
@@ -3206,7 +3207,7 @@ function TeamPage({
   )
 }
 
-function SettingsPage({ userEmail }: { userEmail: string }) {
+function SettingsPage({ userEmail, role }: { userEmail: string; role: Role }) {
   const [settingsTab, setSettingsTab] = useState('General')
   const [passwordNotice, setPasswordNotice] = useState('')
   const [appearance, setAppearance] = useState<DesktopTheme>(readDesktopTheme)
@@ -3216,7 +3217,7 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
     window.addEventListener(THEME_CHANGE_EVENT, sync)
     return () => window.removeEventListener(THEME_CHANGE_EVENT, sync)
   }, [])
-  const tabs = ['General', 'Pipeline & sources', 'Security']
+  const tabs = ['General', 'Pipeline & sources', 'Security', ...(role === 'Admin' ? ['Audit log'] : [])]
   return (
     <>
       <PageHeader title="Settings" description="Your workspace preferences." />
@@ -3237,6 +3238,8 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
                   ? 'The stages and lead sources your team uses.'
                   : settingsTab === 'Security'
                     ? 'Manage how you sign in.'
+                    : settingsTab === 'Audit log'
+                      ? 'Who did what, and when.'
                     : 'How the CRM looks and works for you.'}
               </p>
             </div>
@@ -3298,6 +3301,7 @@ function SettingsPage({ userEmail }: { userEmail: string }) {
               </p>
             </div>
           )}
+          {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
           {settingsTab === 'Security' && (
             <div className="security-settings">
               <form
@@ -3797,7 +3801,7 @@ export default function App({
                   onUpdateMember={updateTeamMember}
                 />
               )}
-              {page === 'settings' && <SettingsPage userEmail={session.email} />}
+              {page === 'settings' && <SettingsPage userEmail={session.email} role={role} />}
             </>
           )}
         </main>

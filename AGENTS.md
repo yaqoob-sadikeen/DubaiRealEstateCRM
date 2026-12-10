@@ -22,6 +22,13 @@ Figma Make; do not reintroduce either.
 - `src/lib/crm-data.ts` – loads the data the screens need.
 - `src/lib/storage.ts` – private file storage for client documents (local disk
   by default, `STORAGE_DIR`); downloads go through `/api/documents/[id]`.
+- `src/lib/audit.ts` – append-only audit log (`audit()`); record sign-ins, lead
+  changes, assignments, archiving, imports, staff changes and every document
+  upload/opening. Never store note text or file contents.
+- `src/lib/rate-limit.ts` – in-memory limits (sign-in, actions, downloads).
+- `src/lib/log.ts` – `logError`/`logWarn`: JSON log lines with ids only, never client data.
+- `src/lib/dubai-time.ts`, `src/lib/money.ts`, `src/lib/crm-insights.ts` – shared
+  date (always Asia/Dubai), currency and dashboard logic used by every screen.
 - `src/components/CRMApp.tsx` (desktop) and `src/mobile/` (mobile) – the UI.
   `src/lib/crm-actions.ts` wraps the Server Actions so demo logins stay in the
   browser.
@@ -51,10 +58,18 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
 - Required settings: `DATABASE_URL`, `NEXT_PUBLIC_FIREBASE_API_KEY`,
   `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`,
   `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.
-  Optional: `STORAGE_DIR`, `DATABASE_SSL_CA`, `DATABASE_SSL`, `ENABLE_DEMO_LOGIN`.
+  Optional: `STORAGE_DIR`, `DATABASE_SSL_CA`, `DATABASE_SSL`, `ENABLE_DEMO_LOGIN`,
+  `TEST_DATABASE_URL` (integration tests; database name must end in `_test`),
+  `BACKUP_DIR`, `BACKUP_KEEP`, `MYSQLDUMP_PATH`, `MYSQL_PATH`.
 - Use Tailwind utilities for new UI; `styles.css` holds the existing design
   tokens and component styles.
-- Run `npm run typecheck` and `npm run build` before finishing a change.
+- Server Actions: call `throttle(user)` after the session check, log unexpected
+  errors with `logError`, and `audit()` important changes.
+- No sample or hard-coded data in real screens; demo data lives only in
+  `demoLeads()`/`demoTasks()` for the one-click demo logins.
+- Before finishing a change run `npm test`, `npm run build`, and with the app
+  running `npm run test:e2e` (and `npm run test:e2e:live` for data changes).
+  Add tests for new behaviour in `tests/`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

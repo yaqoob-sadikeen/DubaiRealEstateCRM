@@ -1621,7 +1621,8 @@ function MobileSettings({ userEmail, notify }: { userEmail: string; notify: (mes
             <div className="m-terms-copy">
               Client information is visible only to signed-in staff with the right role: agents see their own
               leads, managers their team’s, and admins everything. Client documents can only be opened by managers
-              and the admin. Private notes are visible only to the person who wrote them.
+              and the admin, and every opening is recorded in the audit log. Private notes are visible only to the
+              person who wrote them.
             </div>
           )}
         </div>
