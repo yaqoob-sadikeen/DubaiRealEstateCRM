@@ -1,11 +1,10 @@
 // Test fixtures for the MySQL backend: `setup` or `teardown`.
 // Run from the project folder with: node --env-file=.env.local <this file> setup
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
 const { randomUUID } = require('crypto')
-const mysql = require('mysql2/promise')
 const { cert, initializeApp } = require('firebase-admin/app')
 const { getAuth } = require('firebase-admin/auth')
 
@@ -35,7 +34,7 @@ const auth = getAuth(
 
 async function connect() {
   const url = new URL(process.env.DATABASE_URL)
-  return mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, timezone: 'Z' })
+  return connectDb()
 }
 
 async function teardown() {

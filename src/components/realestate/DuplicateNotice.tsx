@@ -42,16 +42,16 @@ export function DuplicateNotice({
 }) {
   if (matches.length === 0) return null
   return (
-    <div role="status" className="ui-scope rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs">
-      <strong className="block !text-amber-900">Possible duplicate</strong>
+    <div role="status" className="ui-scope rounded-lg border border-[var(--tone-amber-line)] bg-[var(--tone-amber-bg)] p-3 text-xs">
+      <strong className="block !text-[var(--tone-amber-fg)]">Possible duplicate</strong>
       <ul className="mt-1 flex flex-col gap-1">
         {matches.map((match, index) => (
-          <li key={match.id ?? `hidden-${index}`} className="!text-amber-900">
+          <li key={match.id ?? `hidden-${index}`} className="!text-[var(--tone-amber-fg)]">
             {match.id ? (
               <>
-                Same {match.matchedOn} as <b className="!text-amber-900">{match.name}</b> ({match.stage}, {match.agent}).{' '}
+                Same {match.matchedOn} as <b className="!text-[var(--tone-amber-fg)]">{match.name}</b> ({match.stage}, {match.agent}).{' '}
                 {onOpen && (
-                  <button type="button" className="font-semibold !text-amber-900 underline" onClick={() => onOpen(match.id!)}>
+                  <button type="button" className="font-semibold !text-[var(--tone-amber-fg)] underline" onClick={() => onOpen(match.id!)}>
                     Open it
                   </button>
                 )}

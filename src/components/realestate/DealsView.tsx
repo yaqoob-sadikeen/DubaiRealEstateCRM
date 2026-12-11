@@ -88,7 +88,7 @@ export function DealsView(props: DealsShared) {
         <Stat label="Still to receive" value={formatMoney(summary.outstandingCommission)} note={`${formatMoney(summary.receivedCommission)} received`} />
       </div>
       {flagged > 0 && (
-        <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs !text-amber-900">
+        <p role="alert" className="rounded-lg border border-[var(--tone-amber-line)] bg-[var(--tone-amber-bg)] px-3 py-2 text-xs !text-[var(--tone-amber-fg)]">
           {flagged} deal{flagged === 1 ? '' : 's'} may need a goAML Real Estate Activity Report (cash of AED{' '}
           {AML_CASH_THRESHOLD_AED.toLocaleString('en-US')} or more, or virtual assets). Open the deal to record the report reference.
         </p>
@@ -326,16 +326,16 @@ export function DealDetail({
           {error && <ErrorText>{error}</ErrorText>}
 
           {!deal.kycComplete && deal.stage !== 'cancelled' && (
-            <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs !text-amber-900">
+            <p className="rounded-lg border border-[var(--tone-amber-line)] bg-[var(--tone-amber-bg)] px-3 py-2 text-xs !text-[var(--tone-amber-fg)]">
               The client’s KYC checklist isn’t complete.{' '}
-              <button className="font-semibold !text-amber-900 underline" onClick={() => onOpenLead(deal.leadId)}>
+              <button className="font-semibold !text-[var(--tone-amber-fg)] underline" onClick={() => onOpenLead(deal.leadId)}>
                 Open the lead
               </button>{' '}
               to finish it.
             </p>
           )}
           {flagged && (
-            <p className={`rounded-lg border px-3 py-2 text-xs ${deal.amlReportRef ? 'border-emerald-300 bg-emerald-50 !text-emerald-900' : 'border-amber-300 bg-amber-50 !text-amber-900'}`}>
+            <p className={`rounded-lg border px-3 py-2 text-xs ${deal.amlReportRef ? 'border-[var(--tone-green-line)] bg-[var(--tone-green-bg)] !text-[var(--tone-green-fg)]' : 'border-[var(--tone-amber-line)] bg-[var(--tone-amber-bg)] !text-[var(--tone-amber-fg)]'}`}>
               {deal.amlReportRef
                 ? `goAML report recorded: ${deal.amlReportRef}`
                 : `Paid ${deal.paymentMethod === 'virtual-assets' ? 'with virtual assets' : `with AED ${AML_CASH_THRESHOLD_AED.toLocaleString('en-US')} or more in cash`}: a Real Estate Activity Report on goAML may be required. Check with your compliance officer, then record the reference with “Edit deal”.`}
@@ -806,7 +806,7 @@ export function DealForm({
         )}
         {flagged && (
           <div className="md:col-span-3">
-            <p className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs !text-amber-900">
+            <p className="mb-2 rounded-lg border border-[var(--tone-amber-line)] bg-[var(--tone-amber-bg)] px-3 py-2 text-xs !text-[var(--tone-amber-fg)]">
               Cash of AED {AML_CASH_THRESHOLD_AED.toLocaleString('en-US')} or more, or virtual assets: a goAML Real Estate
               Activity Report may be required. Record its reference once filed.
             </p>

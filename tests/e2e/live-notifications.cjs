@@ -9,13 +9,12 @@
 // so on Windows the agent uses Microsoft Edge with its own profile, in a window
 // placed off-screen. Windows may briefly show the test notifications. Elsewhere
 // the real-push checks are skipped.
-const { BASE, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
+const { BASE, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { randomUUID } = require('crypto')
-const mysql = require('mysql2/promise')
 
 const DOMAIN = 'svish-test.example.com'
 const PASSWORD = 'Test-Passw0rd-' + 'svish'
@@ -29,7 +28,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
   if (!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) throw new Error('No push keys: run npm run push:keys and restart the app.')
-  const db = await mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, timezone: 'Z' })
+  const db = await connectDb()
   const one = async (sql, args) => (await db.query(sql, args))[0][0]
   const poll = async (sql, args, ok = (row) => Boolean(row), tries = 40) => {
     let row

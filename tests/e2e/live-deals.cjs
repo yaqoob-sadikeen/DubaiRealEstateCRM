@@ -2,12 +2,11 @@
 // flag, reports, property photos, "add to calendar" and offline mode, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
 const { randomUUID } = require('crypto')
-const mysql = require('mysql2/promise')
 
 const DOMAIN = 'svish-test.example.com'
 const PASSWORD = 'Test-Passw0rd-' + 'svish'
@@ -24,7 +23,7 @@ const check = (name, ok, detail = '') => {
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 ;(async () => {
-  const db = await mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, timezone: 'Z' })
+  const db = await connectDb()
   const one = async (sql, args) => (await db.query(sql, args))[0][0]
   const poll = async (sql, args, ok = (row) => Boolean(row)) => {
     let row

@@ -16,6 +16,18 @@ function launchBrowser() {
   return chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
 }
 
+/**
+ * MySQL connection for test fixtures. Sets the session to UTC like the app does
+ * (src/db/index.ts), so CURRENT_TIMESTAMP defaults are UTC even when the MySQL
+ * server runs in local time; otherwise "created today" rows can land tomorrow.
+ */
+async function connectDb() {
+  const mysql = require('mysql2/promise')
+  const db = await mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, timezone: 'Z' })
+  await db.query("SET time_zone = '+00:00'")
+  return db
+}
+
 /** Live suites create and delete test accounts: never let them near a hosted database. */
 function assertLocalDatabase() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set (run with --env-file=.env.local).')
@@ -25,4 +37,4 @@ function assertLocalDatabase() {
   }
 }
 
-module.exports = { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase }
+module.exports = { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb }

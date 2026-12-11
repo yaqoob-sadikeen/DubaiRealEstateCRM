@@ -226,7 +226,7 @@ function Badge({ stage }: { stage: Stage }) {
   return (
     <span
       className="stage-badge"
-      style={{ color: stageColors[stage], background: `${stageColors[stage]}14` }}
+      style={{ '--stage': stageColors[stage] } as React.CSSProperties}
     >
       <i style={{ background: stageColors[stage] }} />
       {stage}
@@ -234,14 +234,18 @@ function Badge({ stage }: { stage: Stage }) {
   )
 }
 
-function Brand({ compact = false }: { compact?: boolean }) {
+/**
+ * The official logo. On black (sidebar, login panel) it is the reversed
+ * white-and-burgundy artwork; on white cards it is the primary black-and-burgundy one.
+ */
+function Brand({ compact = false, light = false }: { compact?: boolean; light?: boolean }) {
   return (
     <div className={`brand ${compact ? 'brand-compact' : ''}`}>
       <Image
-        src="/svish-realty-logo.png"
+        src={light ? '/brand/svish-realty-primary.svg' : '/brand/svish-realty-reversed.svg'}
         alt="Svish Realty"
-        width={300}
-        height={112}
+        width={612}
+        height={546}
         priority
         unoptimized
       />
@@ -362,7 +366,7 @@ function Login({
           }}
         >
           <div className="mobile-login-brand">
-            <Brand />
+            <Brand light />
           </div>
           <span className="eyebrow">STAFF PORTAL</span>
           <h2>{heading.title}</h2>
@@ -427,7 +431,7 @@ function Login({
           )}
           {error && <p className="login-error">{error}</p>}
           {info && (
-            <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{info}</p>
+            <p className="mt-3 rounded-md bg-[var(--tone-green-bg)] px-3 py-2 text-xs text-[var(--tone-green-fg)]">{info}</p>
           )}
           <button className="primary-btn login-btn" disabled={busy || !accountsEnabled}>
             {mode === 'signup'
@@ -915,7 +919,7 @@ function Dashboard({
                   <i
                     style={{
                       width: `${(item.count / maxSource) * 100}%`,
-                      background: i === 0 ? '#0F1F3D' : i === 1 ? '#B8923A' : '#AAB3C2',
+                      background: 'var(--ui-chart)',
                     }}
                   />
                 </div>
@@ -1832,7 +1836,7 @@ function LeadDrawer({
         </div>
         <div className="drawer-footer">
           {error && (
-            <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+            <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
               {error}
             </p>
           )}
@@ -2077,7 +2081,7 @@ function LeadDetail({
           </button>
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
-              NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red)]">· OVERDUE</b>}
+              NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red-text)]">· OVERDUE</b>}
             </span>
             <DueDateTimePicker value={followUp} onChange={(value) => void saveFollowUp(value)} compact />
           </div>
@@ -2216,7 +2220,7 @@ function LeadDetail({
             ))}
           </div>
           {detailError && (
-            <p role="alert" className="m-3 text-xs text-[var(--red)]">
+            <p role="alert" className="m-3 text-xs text-[var(--red-text)]">
               {detailError}{' '}
               <button className="link-btn" onClick={() => void reload()}>
                 Try again
@@ -2256,7 +2260,7 @@ function LeadDetail({
                   <DueDateTimePicker value={activityFollowUp} onChange={setActivityFollowUp} compact />
                 </div>
                 {activityError && (
-                  <p role="alert" className="text-[11px] font-medium text-[var(--red)]">
+                  <p role="alert" className="text-[11px] font-medium text-[var(--red-text)]">
                     {activityError}
                   </p>
                 )}
@@ -2342,7 +2346,7 @@ function LeadDetail({
                 </button>
               </div>
               {taskError && (
-                <p role="alert" className="-mt-2.5 mb-3 text-[11px] font-medium text-[var(--red)]">
+                <p role="alert" className="-mt-2.5 mb-3 text-[11px] font-medium text-[var(--red-text)]">
                   {taskError}
                 </p>
               )}
@@ -2922,7 +2926,7 @@ function TasksPage({
         </button>
       </PageHeader>
       {listError && (
-        <p role="alert" className="mb-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
+        <p role="alert" className="mb-3 rounded-md bg-[var(--tone-red-bg)] px-3 py-2 text-xs text-[var(--tone-red-fg)]">
           {listError}
         </p>
       )}
@@ -3104,7 +3108,7 @@ function TasksPage({
             </div>
             <div className="desktop-modal-footer">
               {taskError && (
-                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
                   {taskError}
                 </p>
               )}
@@ -3233,7 +3237,7 @@ function TeamPage({
             </div>
             <div className="desktop-modal-footer">
               {inviteError && (
-                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red)]">
+                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
                   {inviteError}
                 </p>
               )}
@@ -4057,7 +4061,7 @@ export default function App({
           }}
         />
         {(!online || pendingChanges > 0) && !session.demo && (
-          <p role="status" className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <p role="status" className="mx-6 mt-3 rounded-md bg-[var(--tone-amber-bg)] px-3 py-2 text-xs text-[var(--tone-amber-fg)]">
             {!online ? 'You’re offline. Calls, notes and task ticks are kept on this device. ' : ''}
             {pendingChanges > 0
               ? `${pendingChanges} change${pendingChanges === 1 ? '' : 's'} waiting to sync.`
@@ -4065,7 +4069,7 @@ export default function App({
           </p>
         )}
         {session.demo && (
-          <p className="mx-6 mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <p className="mx-6 mt-3 rounded-md bg-[var(--tone-amber-bg)] px-3 py-2 text-xs text-[var(--tone-amber-fg)]">
             Demo mode · sample data only, nothing is saved. Sign in with your account for real data.
           </p>
         )}

@@ -887,7 +887,7 @@ function MobileLeadDetail({
       </div>
       <main className="m-detail-body">
         {detailError && (
-          <p role="alert" className="m-card mb-3 p-3 text-sm text-red-700">
+          <p role="alert" className="m-card mb-3 p-3 text-sm text-[var(--tone-red-fg)]">
             {detailError}{' '}
             <button className="underline" onClick={() => void reload()}>
               Try again
@@ -899,7 +899,7 @@ function MobileLeadDetail({
             <section className="m-card mb-3 flex items-center justify-between gap-3 p-4">
               <div>
                 <small className="block text-[11px] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
-                <strong className={lead.overdue ? 'text-red-700' : ''}>
+                <strong className={lead.overdue ? 'text-[var(--tone-red-fg)]' : ''}>
                   {lead.overdue ? 'Overdue · ' : ''}
                   {formatDateTime(lead.nextFollowUpISO)}
                 </strong>
@@ -1120,7 +1120,7 @@ function MobileLeadDetail({
                 <input type="checkbox" checked={task.done} onChange={() => void toggleTask(task)} />
                 <span>
                   <strong>{task.title}</strong>
-                  <small className={task.group === 'Overdue' ? 'text-red-700' : ''}>
+                  <small className={task.group === 'Overdue' ? 'text-[var(--tone-red-fg)]' : ''}>
                     {formatDateTime(task.dueAt, 'No due date')}
                   </small>
                 </span>
@@ -1663,7 +1663,7 @@ function MobileTeam({
                 <option>Admin</option>
               </select>
             </label>
-            {error && <p className="text-sm text-red-700">{error}</p>}
+            {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
             <button className="m-primary">Create user</button>
           </form>
         </BottomSheet>
@@ -1921,7 +1921,7 @@ function LogActivitySheet({
           </div>
           {followup === 'Pick a date' && <DueDateTimePicker value={picked} onChange={setPicked} large />}
         </fieldset>
-        {error && <p className="text-sm text-red-700">{error}</p>}
+        {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
         <button className="m-primary m-save-call" disabled={!online || saving}>
           {!online ? 'Reconnect to save' : saving ? 'Saving…' : `Save ${ACTIVITY_LABELS[type].toLowerCase()}`}
         </button>
@@ -1997,7 +1997,7 @@ function PropertySheet({
           Asking price
           <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="e.g. AED 2,480,000" />
         </label>
-        {error && <p className="text-sm text-red-700">{error}</p>}
+        {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
         <button className="m-primary">{property ? 'Save changes' : 'Add property'}</button>
         {onDelete && (
           <button type="button" className="m-secondary" onClick={onDelete}>
@@ -2304,7 +2304,7 @@ function LeadFormSheet({
             }
           />
         )}
-        {error && <p className="text-sm text-red-700">{error}</p>}
+        {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
         <button className="m-primary m-save-call" disabled={!online || saving}>
           {!online ? 'Reconnect to save' : saving ? 'Saving…' : lead ? 'Save changes' : 'Add lead'}
         </button>
@@ -2536,10 +2536,10 @@ export default function MobileApp({
           {page === 'home' ? (
             <Image
               className="m-top-logo"
-              src="/svish-realty-logo.png"
+              src="/brand/svish-realty-reversed.svg"
               alt="Svish Realty"
-              width={300}
-              height={112}
+              width={612}
+              height={546}
               priority
               unoptimized
             />
@@ -2554,18 +2554,13 @@ export default function MobileApp({
           </button>
         )}
         {page === 'home' && (
-          <div className="flex items-center gap-1">
-            <button aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`} onClick={() => setFeature('notifications')}>
-              <Icon name="bell" />
-              {unreadAlerts > 0 && <span className="sr-only">{unreadAlerts} unread</span>}
-            </button>
-            <button aria-label="Search leads" onClick={() => navigate('leads')}>
-              <Icon name="search" />
-            </button>
-          </div>
+          <button aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`} onClick={() => setFeature('notifications')}>
+            <Icon name="bell" />
+            {unreadAlerts > 0 && <span className="sr-only">{unreadAlerts} unread</span>}
+          </button>
         )}
       </header>
-      <main className="m-main">
+      <main className={`m-main ${page === 'home' ? 'm-main-home' : ''}`}>
         {page === 'home' && (
           <MobileHome
             leads={leads}

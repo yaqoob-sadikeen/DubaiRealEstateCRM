@@ -101,6 +101,16 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   `VAPID_SUBJECT`, `PUSH_REMINDERS=off`.
 - Use Tailwind utilities for new UI; `styles.css` holds the existing design
   tokens and component styles.
+- Never hard-code colours. Dark mode works only through tokens defined once with
+  a light and a dark value: desktop `--page`, `--surface`, `--surface-2`, `--ink`,
+  `--ink-2`, `--muted`, `--line`, `--accent-text` (maroon text; `--navy` is for
+  fills), `--red-text`, `--green-text`; status labels and notices use `--tone-*`
+  (`bg-[var(--tone-amber-bg)]` etc.) on desktop and mobile. `tests/e2e/demo-contrast.cjs`
+  checks text contrast on every desktop screen in light and dark.
+- Logo: only the client's official artwork in `public/brand/`, unchanged and never
+  redrawn. On black (sidebar, phone header, login panel) use
+  `svish-realty-reversed.svg` (white & burgundy, background removed); on white use
+  `svish-realty-primary.svg`. Never put the logo in a white box.
 - Server Actions: call `throttle(user)` after the session check, log unexpected
   errors with `logError`, and `audit()` important changes.
 - No sample or hard-coded data in real screens; demo data lives only in

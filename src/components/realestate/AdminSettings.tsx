@@ -214,10 +214,10 @@ export function LeadCaptureSettings({
         </div>
         {error && <ErrorText>{error}</ErrorText>}
         {newKey && (
-          <div className="flex flex-col gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3">
-            <strong className="text-xs !text-emerald-900">Copy this key now: it won’t be shown again.</strong>
+          <div className="flex flex-col gap-2 rounded-lg border border-[var(--tone-green-line)] bg-[var(--tone-green-bg)] p-3">
+            <strong className="text-xs !text-[var(--tone-green-fg)]">Copy this key now: it won’t be shown again.</strong>
             <div className="flex gap-2">
-              <code className="flex-1 overflow-x-auto rounded bg-white px-2 py-1 text-xs !text-emerald-950">{newKey}</code>
+              <code className="flex-1 overflow-x-auto rounded bg-white px-2 py-1 text-xs !text-[var(--tone-green-fg)]">{newKey}</code>
               <button
                 className={btn.small}
                 onClick={async () => {

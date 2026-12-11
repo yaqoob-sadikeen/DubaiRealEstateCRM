@@ -7,11 +7,11 @@
 //   and in-app data requests (RSC).
 // - Push notifications: shows them, and tapping one opens the lead or screen.
 //   During development (sw.js?dev=1) only this part runs; nothing is cached.
-const VERSION = 'v8'
+const VERSION = 'v9'
 const STATIC_CACHE = `svish-static-${VERSION}`
 const PAGES_CACHE = `svish-pages-${VERSION}`
 const DEV = new URL(self.location.href).searchParams.has('dev')
-const ICONS = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/svish-realty-logo.png', '/favicon.png']
+const ICONS = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/brand/svish-realty-reversed.svg', '/brand/svish-realty-primary.svg', '/favicon.png']
 
 const OFFLINE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Svish Realty CRM</title></head>
 <body style="font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f8f7f7;color:#151517">

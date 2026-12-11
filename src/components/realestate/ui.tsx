@@ -13,11 +13,11 @@ export const btn = {
   small:
     'inline-flex items-center justify-center gap-1 rounded-md border border-[var(--ui-line)] px-2.5 py-1 text-xs font-semibold disabled:opacity-50',
   danger:
-    'inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold !text-red-700 disabled:opacity-50',
+    'inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--tone-red-line)] px-4 py-2 text-sm font-semibold !text-[var(--tone-red-fg)] disabled:opacity-50',
 }
 
 export const inputClass =
-  'w-full rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-3 py-2 text-sm outline-none focus:border-[var(--ui-accent)]'
+  'w-full rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-3 py-2 text-sm font-normal outline-none focus:border-[var(--ui-accent)]'
 
 /** Centered dialog on desktop, bottom sheet on phones. */
 export function Dialog({
@@ -78,7 +78,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export function ErrorText({ children }: { children: React.ReactNode }) {
   return (
-    <p role="alert" className="text-xs font-medium !text-red-700">
+    <p role="alert" className="text-xs font-medium !text-[var(--tone-red-fg)]">
       {children}
     </p>
   )
@@ -87,11 +87,11 @@ export function ErrorText({ children }: { children: React.ReactNode }) {
 /** Coloured pill, e.g. for a status. */
 export function Pill({ tone = 'neutral', children }: { tone?: 'neutral' | 'green' | 'amber' | 'red' | 'blue'; children: React.ReactNode }) {
   const tones = {
-    neutral: 'bg-black/5 !text-[var(--ui-muted)]',
-    green: 'bg-emerald-100 !text-emerald-800',
-    amber: 'bg-amber-100 !text-amber-900',
-    red: 'bg-red-100 !text-red-800',
-    blue: 'bg-blue-100 !text-blue-800',
+    neutral: 'bg-[var(--tone-neutral-bg)] !text-[var(--tone-neutral-fg)]',
+    green: 'bg-[var(--tone-green-bg)] !text-[var(--tone-green-fg)]',
+    amber: 'bg-[var(--tone-amber-bg)] !text-[var(--tone-amber-fg)]',
+    red: 'bg-[var(--tone-red-bg)] !text-[var(--tone-red-fg)]',
+    blue: 'bg-[var(--tone-blue-bg)] !text-[var(--tone-blue-fg)]',
   }
   return <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${tones[tone]}`}>{children}</span>
 }

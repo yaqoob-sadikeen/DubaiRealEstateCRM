@@ -194,7 +194,7 @@ export function NotificationSettings({ demo = false }: { demo?: boolean }) {
       </section>
 
       {status && (
-        <p role="status" className="text-xs font-medium !text-emerald-700">
+        <p role="status" className="text-xs font-medium !text-[var(--tone-green-fg)]">
           {status}
         </p>
       )}
