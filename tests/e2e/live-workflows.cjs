@@ -281,7 +281,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   check('team cards show real open-task counts', (await page.locator('.team-grid').innerText()).includes('Open tasks'))
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
   const settings = await page.locator('.content').innerText()
-  check('settings have no fake notifications, biometrics or idle lock', !/Notifications|fingerprint|Lock app when idle|Company name/.test(settings), settings.slice(0, 200))
+  check('settings have no fake biometrics, idle lock or company fields', !/fingerprint|Lock app when idle|Company name/.test(settings), settings.slice(0, 200))
+  check('settings has the real Notifications tab', (await page.locator('.settings-nav').innerText()).includes('Notifications'))
 
   // --- Live refresh: a change made elsewhere appears without reloading ---------------------
   await db.query("UPDATE leads SET name = 'Test Bulk 06 renamed' WHERE name = 'Test Bulk 06'")
@@ -292,7 +293,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   check('data refreshes when the app regains focus', (await page.locator('.leads-table tbody tr', { hasText: 'renamed' }).count()) === 1)
 
   // --- Audit log ------------------------------------------------------------------
-  const auditRows = await all("SELECT action, summary, changes, ip FROM audit_log WHERE created_at > NOW() - INTERVAL 1 HOUR")
+  // Times are stored in UTC; MySQL's own NOW() may be local time, so pass the cut-off in.
+  const auditRows = await all('SELECT action, summary, changes, ip FROM audit_log WHERE created_at > ?', [new Date(Date.now() - 60 * 60 * 1000)])
   const has = (action, text) => auditRows.some((row) => row.action === action && (!text || row.summary.includes(text)))
   check('audit: sign-in recorded', has('auth.sign_in'))
   check('audit: lead creation recorded', has('lead.create', 'Phase0 Lead'))
