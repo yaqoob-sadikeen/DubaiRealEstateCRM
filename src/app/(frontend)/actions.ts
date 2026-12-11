@@ -70,6 +70,8 @@ import type {
   ViewingItem,
 } from '@/lib/crm-types'
 import { pickAgentForTeam } from '@/lib/assignment'
+import { messages } from '@/lib/notifications'
+import { pushLater, sendPush } from '@/lib/push'
 import { audit, diff } from '@/lib/audit'
 import {
   cleanText,
@@ -226,6 +228,12 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
         summary: `Created lead ${values.name}${agent ? `, assigned to ${agent.name}` : ''}`,
       })
     }
+    // Tell the agent when someone else gives them the lead.
+    const assignee = agent
+    if (assignee && assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
+      const lead = { id, name: values.name, source: values.source }
+      pushLater(() => sendPush([assignee.id], messages.leadAssigned(lead, user.name), { kind: 'assignments' }))
+    }
     // An agent who hands a lead to someone else can no longer read it back.
     const saved = await readLead(user, id)
     return {
@@ -344,9 +352,9 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
       seen.add(key)
       return true
     })
+    // Agents keep imported leads; otherwise the team's routing (if on) shares them out.
+    const owners: Array<string | null> = []
     if (toInsert.length > 0) {
-      // Agents keep imported leads; otherwise the team's routing (if on) shares them out.
-      const owners: Array<string | null> = []
       for (let i = 0; i < toInsert.length; i++) {
         owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? null))
       }
@@ -357,6 +365,13 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
       })
     }
     if (toInsert.length > 0) {
+      const perAgent = new Map<string, number>()
+      for (const owner of owners) {
+        if (owner && owner !== user.id) perAgent.set(owner, (perAgent.get(owner) ?? 0) + 1)
+      }
+      for (const [agentId, total] of perAgent) {
+        pushLater(() => sendPush([agentId], messages.leadsAssigned(total, user.name), { kind: 'assignments' }))
+      }
       await audit({
         actor: user,
         action: 'lead.import',
@@ -1113,6 +1128,13 @@ export async function deletePropertyAction(propertyId: string): Promise<ActionRe
 
 const EARLY_STAGES = new Set(['new', 'contacted', 'qualified'])
 
+const viewingNotice = (viewing: ViewingItem) => ({
+  leadId: viewing.leadId,
+  leadName: viewing.leadName,
+  place: viewing.propertyTitle || viewing.location,
+  at: new Date(viewing.scheduledAt),
+})
+
 /** Schedules a viewing; leads in an early stage move to "Viewing". */
 export async function scheduleViewingAction(input: {
   leadId: Lead['id']
@@ -1173,6 +1195,10 @@ export async function scheduleViewingAction(input: {
     const [viewing] = await loadViewings(user, eq(viewings.id, id))
     const [freshLead] = await scopedLeads(user, eq(leads.id, lead.id))
     if (!viewing) return fail('The viewing was saved but is assigned to another agent.')
+    if (agentId !== user.id) {
+      const booked = viewingNotice(viewing)
+      pushLater(() => sendPush([agentId], messages.viewingBooked(booked, user.name), { kind: 'assignments' }))
+    }
     return { ok: true, data: { viewing, lead: freshLead ?? null } }
   } catch (error) {
     logError('scheduleViewingAction', error, { userId: user.id })
@@ -1234,6 +1260,11 @@ export async function updateViewingAction(
       })
     }
     const [updated] = await loadViewings(user, eq(viewings.id, viewingId))
+    const moved = scheduledAt && scheduledAt.getTime() !== new Date(current.scheduledAt).getTime()
+    if (updated && moved && updated.status === 'scheduled' && updated.agentId !== user.id) {
+      const booked = viewingNotice(updated)
+      pushLater(() => sendPush([updated.agentId], messages.viewingBooked(booked, user.name, true), { kind: 'assignments' }))
+    }
     return { ok: true, data: updated }
   } catch (error) {
     logError('updateViewingAction', error, { userId: user.id })

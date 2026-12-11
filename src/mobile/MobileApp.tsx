@@ -71,6 +71,8 @@ import { formatBudget, formatMoney, toAED } from '@/lib/money'
 import { kycComplete } from '@/lib/compliance'
 import { LeadDeals, type DealsShared } from '../components/realestate/DealsView'
 import { KycPanel } from '../components/realestate/KycPanel'
+import { NotificationSettings } from '../components/realestate/NotificationSettings'
+import type { OpenTarget } from '@/lib/notifications'
 import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
@@ -109,6 +111,11 @@ type MobileAppProps = {
   dealProps: DealsShared
   /** Changes made offline that haven't been sent yet. */
   pendingChanges: number
+  /** Sample-data demo login (no notifications). */
+  demo: boolean
+  /** A lead or screen to open, from a tapped notification. */
+  openTarget: OpenTarget | null
+  onOpenTargetHandled: () => void
 }
 
 const titles: Record<MobilePage, string> = {
@@ -1665,7 +1672,15 @@ function MobileTeam({
   )
 }
 
-function MobileSettings({ userEmail, notify }: { userEmail: string; notify: (message: string) => void }) {
+function MobileSettings({
+  userEmail,
+  notify,
+  demo,
+}: {
+  userEmail: string
+  notify: (message: string) => void
+  demo: boolean
+}) {
   const [theme, setTheme] = useState<'Light' | 'Dark' | 'System'>(
     () => (localStorage.getItem('svish-theme') as 'Light' | 'Dark' | 'System') || 'System',
   )
@@ -1685,6 +1700,12 @@ function MobileSettings({ userEmail, notify }: { userEmail: string; notify: (mes
               {option}
             </button>
           ))}
+        </div>
+      </section>
+      <section className="m-settings-block">
+        <h2>NOTIFICATIONS</h2>
+        <div className="m-settings-card">
+          <NotificationSettings demo={demo} />
         </div>
       </section>
       <section className="m-settings-block">
@@ -2322,6 +2343,9 @@ export default function MobileApp({
   setTeams,
   dealProps: sharedDealProps,
   pendingChanges,
+  demo,
+  openTarget,
+  onOpenTargetHandled,
 }: MobileAppProps) {
   const [page, setPage] = useState<MobilePage>('home')
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -2403,6 +2427,21 @@ export default function MobileApp({
     setSheet(null)
     window.scrollTo({ top: 0 })
   }
+  // A tapped notification: open its lead or screen.
+  useEffect(() => {
+    if (!openTarget) return
+    onOpenTargetHandled()
+    setFeature(null)
+    setSheet(null)
+    if (openTarget.leadId) {
+      if (leads.some((lead) => sameId(lead.id, openTarget.leadId!))) setSelectedId(openTarget.leadId)
+      else notify('This lead is no longer available to you')
+    } else if (openTarget.page) {
+      setPage(openTarget.page)
+      setSelectedId(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTarget])
   const offline = (!online || pendingChanges > 0) && (
     <OfflineBanner online={online} pending={pendingChanges} onRetry={() => void onRefresh()} />
   )
@@ -2583,7 +2622,7 @@ export default function MobileApp({
             notify={notify}
           />
         )}
-        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} />}
+        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} />}
         {page === 'more' && (
           <MobileMore
             role={role}

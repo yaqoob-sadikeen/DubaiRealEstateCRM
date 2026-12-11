@@ -17,9 +17,11 @@ import {
   mysqlEnum,
   mysqlTable,
   text,
+  uniqueIndex,
   varchar,
   type AnyMySqlColumn,
 } from 'drizzle-orm/mysql-core'
+import type { NotificationPrefs } from '../lib/notifications'
 
 // ---------------------------------------------------------------------------
 // Allowed values (shared by the schema and the server-side validation)
@@ -109,6 +111,8 @@ export const users = mysqlTable(
     /** Inactive accounts (including new sign-ups awaiting approval) cannot sign in. */
     active: boolean().notNull().default(false),
     languages: json().$type<string[]>().notNull().default([]),
+    /** Which push notifications the person wants; empty means all of them. */
+    notificationPrefs: json().$type<Partial<NotificationPrefs>>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -547,6 +551,49 @@ export const propertyPhotos = mysqlTable(
     createdAt: createdAt(),
   },
   (t) => [index('property_photos_property_idx').on(t.propertyId)],
+)
+
+// ---------------------------------------------------------------------------
+// Push notifications
+// ---------------------------------------------------------------------------
+
+/** Browsers/phones that agreed to receive push notifications for a staff member. */
+export const pushSubscriptions = mysqlTable(
+  'push_subscriptions',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The push service address (Google, Apple, Mozilla...). */
+    endpoint: text().notNull(),
+    /** SHA-256 of the endpoint, so one device is stored once. */
+    endpointHash: varchar({ length: 64 }).notNull().unique(),
+    p256dh: varchar({ length: 255 }).notNull(),
+    auth: varchar({ length: 255 }).notNull(),
+    /** e.g. "Chrome on Android", shown in Settings. */
+    device: varchar({ length: 120 }),
+    lastSentAt: datetime({ mode: 'date', fsp: 3 }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('push_subscriptions_user_idx').on(t.userId)],
+)
+
+/** Each reminder sent once: the key names the item and its time (e.g. task:<id>:<due>). */
+export const pushDeliveries = mysqlTable(
+  'push_deliveries',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    key: varchar({ length: 160 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('push_deliveries_user_key_idx').on(t.userId, t.key),
+    index('push_deliveries_created_idx').on(t.createdAt),
+  ],
 )
 
 // ---------------------------------------------------------------------------

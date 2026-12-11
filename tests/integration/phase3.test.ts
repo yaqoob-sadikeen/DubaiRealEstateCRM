@@ -75,6 +75,8 @@ describe.skipIf(!enabled)('Phase 3 with a real database', () => {
   beforeEach(async () => {
     await db.execute('SET FOREIGN_KEY_CHECKS = 0')
     for (const table of [
+      'push_deliveries',
+      'push_subscriptions',
       'audit_log',
       'deals',
       'kyc_records',

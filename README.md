@@ -4,7 +4,8 @@ A mobile-first CRM for a Dubai real estate brokerage: leads, follow-ups, tasks,
 pipeline, property inventory, viewings, deals and commission, reports, KYC
 records, WhatsApp templates, automatic lead capture, team and client documents.
 Works offline on the phone for the everyday things (logging calls and notes,
-ticking tasks). Built with Next.js 16, React 19,
+ticking tasks), and sends push notifications for new leads, reminders and a
+morning summary. Built with Next.js 16, React 19,
 Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 
 ## Run it on your computer
@@ -15,7 +16,8 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
    and Firebase keys). Never commit `.env.local`.
 4. Create the tables: `npm run db:migrate`
 5. Make yourself the first admin: `npm run db:make-admin -- you@example.com "Your Name"`
-6. Start: `npm run dev`, then open http://localhost:3000
+6. Create the push notification keys: `npm run push:keys` (adds them to `.env.local`)
+7. Start: `npm run dev`, then open http://localhost:3000
 
 ## Commands
 
@@ -33,6 +35,7 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 | `npm run db:make-admin -- email "Name"` | Make someone an active admin |
 | `npm run db:backup` | Back up the database and uploaded documents |
 | `npm run db:restore -- backups/<folder>` | Restore a backup (asks for confirmation) |
+| `npm run push:keys` | Create the keys for push notifications (once per installation) |
 
 ## Real estate features
 
@@ -81,13 +84,22 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
   on the device and sent automatically when the connection returns. The
   installed app (production build) opens offline with the last data it had;
   signing out removes that copy from the device.
+- **Push notifications** (Settings → Notifications, on each phone or computer):
+  a lead or viewing given to you by someone else (managers also hear about
+  portal leads no agent took), reminders 15 minutes before tasks and follow-ups
+  and 1 hour before viewings, and a morning summary at 08:30 Dubai time. Each
+  person chooses which they want. Works on Android, desktop browsers, and on
+  iPhone/iPad (iOS 16.4+) once the CRM is added to the Home Screen. Needs HTTPS
+  when hosted (localhost works for testing). Reminders come from a timer inside
+  the server, so keep one server running; if you run several, each reminder is
+  still sent once (set `PUSH_REMINDERS=off` on extra ones to save work).
 
 ## Tests
 
 - **Unit tests** (`tests/unit`) cover Dubai-time handling, money, CSV import,
   dashboard numbers, reminders, rate limiting, phone matching, property
-  matching, WhatsApp templates, commission and AML rules, KYC, reports and
-  calendar files.
+  matching, WhatsApp templates, commission and AML rules, KYC, reports,
+  calendar files and notification timing and wording.
 - **Integration tests** (`tests/integration`) call the real save actions against
   a real MySQL database and check permissions, validation and the audit log.
   They need `TEST_DATABASE_URL` in `.env.local`, pointing at a separate database
@@ -95,7 +107,9 @@ Tailwind CSS 4, **MySQL** (Drizzle ORM) and **Firebase Authentication**.
 - **Browser tests** (`tests/e2e`) drive the real screens on desktop and mobile.
   Demo suites need nothing else; live suites (`test:e2e:live`) create temporary
   test accounts in your Firebase project and local database, then delete them.
-  They refuse to run against a non-local database.
+  They refuse to run against a non-local database. The notifications suite uses
+  a real push service through Microsoft Edge on Windows (in a window placed
+  off-screen; Windows may briefly show the test notifications).
 
 Every push to GitHub runs the unit, integration and demo browser tests plus a
 production build (`.github/workflows/ci.yml`).

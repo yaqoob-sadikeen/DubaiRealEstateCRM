@@ -14,13 +14,15 @@
 import { and, eq, isNull, or } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { db } from '@/db'
-import { activities, integrationKeys, leads } from '@/db/schema'
+import { activities, integrationKeys, leads, users } from '@/db/schema'
 import { pickAgentForTeam } from '@/lib/assignment'
 import { audit } from '@/lib/audit'
 import { parseAmount } from '@/lib/csv-import'
 import { hashKey } from '@/lib/integration-keys'
 import { cleanText, validateLead } from '@/lib/lead-validation'
 import { logError, logWarn } from '@/lib/log'
+import { messages } from '@/lib/notifications'
+import { pushLater, sendPush } from '@/lib/push'
 import { rateLimit } from '@/lib/rate-limit'
 
 const FOLLOW_UP_MINUTES = 15
@@ -157,6 +159,24 @@ export async function POST(request: Request) {
       entityId: id,
       teamId: integration.teamId,
       summary: `New lead ${values.name} via ${integration.name}${agent ? `, assigned to ${agent.name}` : ''}`,
+    })
+    const notice = { id, name: values.name, source: values.source }
+    const teamId = integration.teamId
+    pushLater(async () => {
+      if (agent) return sendPush([agent.id], messages.leadAssigned(notice), { kind: 'assignments' })
+      // Nobody took it: tell the team's managers (or the admins when the team has none).
+      const managers = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.teamId, teamId), eq(users.role, 'manager'), eq(users.active, true)))
+      const admins = managers.length
+        ? []
+        : await db.select({ id: users.id }).from(users).where(and(eq(users.role, 'admin'), eq(users.active, true)))
+      return sendPush(
+        [...managers, ...admins].map((person) => person.id),
+        messages.leadWaiting(notice),
+        { kind: 'assignments' },
+      )
     })
     return reply(201, { ok: true, leadId: id, duplicate: false, assignedTo: agent?.name ?? null })
   } catch (error) {

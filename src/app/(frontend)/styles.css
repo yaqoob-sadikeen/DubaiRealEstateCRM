@@ -6812,6 +6812,13 @@
     min-width: 92px;
   }
 
+  .m-settings-card {
+    padding: 16px 14px;
+    border: 1px solid var(--m-line);
+    border-radius: 16px;
+    background: var(--m-card);
+  }
+
   .m-settings-list {
     overflow: hidden;
     border: 1px solid var(--m-line);

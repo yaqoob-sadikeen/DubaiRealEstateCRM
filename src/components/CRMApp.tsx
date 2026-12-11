@@ -110,11 +110,14 @@ import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
 import { KycPanel } from './realestate/KycPanel'
+import { NotificationSettings } from './realestate/NotificationSettings'
 import { PropertiesView } from './realestate/PropertiesView'
 import { ReportsView } from './realestate/ReportsView'
 import { kycComplete } from '@/lib/compliance'
 import { clearQueue, QUEUE_EVENT, readQueue, setQueueOwner } from '@/lib/offline-queue'
 import { clearOfflineCopies, registerServiceWorker } from '@/lib/service-worker'
+import { parseOpenTarget, type OpenTarget } from '@/lib/notifications'
+import { disablePush, refreshPushSubscription } from '@/lib/push-client'
 import { WhatsAppComposer } from './realestate/WhatsAppComposer'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks' | 'reports' | 'team' | 'settings'
@@ -3343,6 +3346,7 @@ function TeamPage({
 
 function SettingsPage({
   userEmail,
+  demo,
   role,
   templates,
   onTemplatesSaved,
@@ -3350,6 +3354,7 @@ function SettingsPage({
   onTeamsChanged,
 }: {
   userEmail: string
+  demo: boolean
   role: Role
   templates: TemplateItem[]
   onTemplatesSaved: (templates: TemplateItem[]) => void
@@ -3367,6 +3372,7 @@ function SettingsPage({
   }, [])
   const tabs = [
     'General',
+    'Notifications',
     'Pipeline & sources',
     'Security',
     ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Audit log'] : []),
@@ -3387,7 +3393,9 @@ function SettingsPage({
             <div>
               <h2>{settingsTab}</h2>
               <p>
-                {settingsTab === 'Pipeline & sources'
+                {settingsTab === 'Notifications'
+                  ? 'Reminders and new leads on your phone or computer.'
+                  : settingsTab === 'Pipeline & sources'
                   ? 'The stages and lead sources your team uses.'
                   : settingsTab === 'Security'
                     ? 'Manage how you sign in.'
@@ -3458,6 +3466,7 @@ function SettingsPage({
               </p>
             </div>
           )}
+          {settingsTab === 'Notifications' && <NotificationSettings demo={demo} />}
           {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
           {settingsTab === 'WhatsApp templates' && role === 'Admin' && (
             <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
@@ -3528,6 +3537,8 @@ export default function App({
   const [clock, setClock] = useState(0)
   const [pendingChanges, setPendingChanges] = useState(0)
   const [online, setOnline] = useState(true)
+  /** A lead or screen to open, from a tapped notification. */
+  const [openTarget, setOpenTarget] = useState<(OpenTarget & { at: number }) | null>(null)
   const noticeTimer = useRef<number | undefined>(undefined)
 
   const role: Role = session?.role ?? 'Agent'
@@ -3607,6 +3618,39 @@ export default function App({
   useEffect(() => {
     if (session && !session.demo) registerServiceWorker()
   }, [session])
+
+  // Push notifications: keep this device linked to whoever is signed in, and open
+  // the lead or screen a tapped notification points to.
+  const sessionKey = session && !session.demo ? String(session.id) : ''
+  useEffect(() => {
+    if (!sessionKey) return
+    void refreshPushSubscription()
+    const fromUrl = parseOpenTarget(window.location.href)
+    if (fromUrl) {
+      setOpenTarget({ ...fromUrl, at: Date.now() })
+      window.history.replaceState(null, '', '/')
+    }
+    const onMessage = async (event: MessageEvent) => {
+      if (event.data?.type !== 'svish-open' || typeof event.data.url !== 'string') return
+      const target = parseOpenTarget(event.data.url)
+      if (!target) return
+      // A brand-new lead may not be on screen yet.
+      await refresh()
+      setOpenTarget({ ...target, at: Date.now() })
+    }
+    navigator.serviceWorker?.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker?.removeEventListener('message', onMessage)
+  }, [sessionKey, refresh])
+
+  useEffect(() => {
+    if (!openTarget || isMobile) return
+    if (openTarget.leadId) setSelectedId(openTarget.leadId)
+    else if (openTarget.page) {
+      setPage(openTarget.page)
+      setSelectedId(null)
+    }
+    setOpenTarget(null)
+  }, [openTarget, isMobile])
 
   // Keep data fresh: when the app comes back into view, and every minute while open.
   useEffect(() => {
@@ -3844,7 +3888,11 @@ export default function App({
     // Don't leave this person's client list on the device.
     void clearOfflineCopies()
     if (session?.demo) setDemoMode(false)
-    else await fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
+    else {
+      // Stop this person's notifications on this device.
+      await disablePush().catch(() => undefined)
+      await fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
+    }
     setSession(null)
     setLeads([])
     setTasks([])
@@ -3975,6 +4023,9 @@ export default function App({
         setTeams={setTeams}
         dealProps={dealProps}
         pendingChanges={pendingChanges}
+        demo={Boolean(session.demo)}
+        openTarget={openTarget}
+        onOpenTargetHandled={() => setOpenTarget(null)}
       />
     )
   }
@@ -4151,6 +4202,7 @@ export default function App({
               {page === 'settings' && (
                 <SettingsPage
                   userEmail={session.email}
+                  demo={Boolean(session.demo)}
                   role={role}
                   templates={templates}
                   onTemplatesSaved={setTemplates}

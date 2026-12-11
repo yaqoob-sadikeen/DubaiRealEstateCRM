@@ -45,8 +45,17 @@ Figma Make; do not reintroduce either.
   server and screens, unit-tested.
 - `src/lib/offline-queue.ts` + `public/sw.js` – offline mode: calls/notes and
   task ticks queue on the device (see `syncOfflineQueue` in crm-actions); the
-  service worker (production only) caches app code and the last page, never
-  `/api/*`; sign-out deletes the cached page.
+  service worker caches app code and the last page in production only, never
+  `/api/*`; sign-out deletes the cached page. It also shows push notifications
+  (in development it runs as `sw.js?dev=1`: push only, no caching).
+- `src/lib/push.ts` (`sendPush`, `pushLater`), `src/lib/push-scheduler.ts` (every-minute
+  reminders and the 08:30 summary, started from `src/instrumentation.ts`),
+  `src/lib/notifications.ts` (wording/timing, client-safe) and `push-actions.ts`
+  (devices, preferences): Web Push with VAPID keys (`npm run push:keys`). Send from
+  actions with `pushLater(() => sendPush(...))` so saving never waits; reminders
+  use a `key` so each goes out once. Notifications show on lock screens: names,
+  times and places only, never notes, budgets or documents. Only real push-service
+  endpoints are accepted (the server POSTs to them).
 - `src/components/realestate/` – Properties (with photos), viewings, deals,
   KYC, reports, WhatsApp composer, duplicate warning and admin settings, shared
   by desktop and mobile. Charts use one hue (`--ui-chart`) with values labelled. Wrap new
@@ -87,7 +96,9 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   `NEXT_PUBLIC_FIREBASE_APP_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`.
   Optional: `STORAGE_DIR`, `DATABASE_SSL_CA`, `DATABASE_SSL`, `ENABLE_DEMO_LOGIN`,
   `TEST_DATABASE_URL` (integration tests; database name must end in `_test`),
-  `BACKUP_DIR`, `BACKUP_KEEP`, `MYSQLDUMP_PATH`, `MYSQL_PATH`.
+  `BACKUP_DIR`, `BACKUP_KEEP`, `MYSQLDUMP_PATH`, `MYSQL_PATH`,
+  `NEXT_PUBLIC_VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (push; private key is secret),
+  `VAPID_SUBJECT`, `PUSH_REMINDERS=off`.
 - Use Tailwind utilities for new UI; `styles.css` holds the existing design
   tokens and component styles.
 - Server Actions: call `throttle(user)` after the session check, log unexpected

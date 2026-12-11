@@ -59,6 +59,8 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
     // Fresh data for every test.
     await db.execute('SET FOREIGN_KEY_CHECKS = 0')
     for (const table of [
+      'push_deliveries',
+      'push_subscriptions',
       'audit_log',
       'deals',
       'kyc_records',

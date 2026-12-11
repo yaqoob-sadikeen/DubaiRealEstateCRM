@@ -5,9 +5,12 @@
 //   It holds the signed-in person's data, so the app deletes it on sign-out.
 // - Never cached: API routes (documents, photos, sign-in), Server Actions (POST)
 //   and in-app data requests (RSC).
+// - Push notifications: shows them, and tapping one opens the lead or screen.
+//   During development (sw.js?dev=1) only this part runs; nothing is cached.
 const VERSION = 'v8'
 const STATIC_CACHE = `svish-static-${VERSION}`
 const PAGES_CACHE = `svish-pages-${VERSION}`
+const DEV = new URL(self.location.href).searchParams.has('dev')
 const ICONS = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/svish-realty-logo.png', '/favicon.png']
 
 const OFFLINE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Svish Realty CRM</title></head>
@@ -17,7 +20,7 @@ const OFFLINE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 <button onclick="location.reload()" style="padding:.6rem 1.2rem;border:0;border-radius:.5rem;background:#711323;color:#fff;font-weight:600">Try again</button></main></body></html>`
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(ICONS)))
+  if (!DEV) event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(ICONS)))
   self.skipWaiting()
 })
 
@@ -32,7 +35,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request
-  if (request.method !== 'GET') return
+  if (DEV || request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
   if (url.pathname.startsWith('/api/')) return
@@ -71,4 +74,51 @@ self.addEventListener('fetch', (event) => {
       ),
     )
   }
+})
+
+// --- Push notifications -------------------------------------------------------
+
+/** Only paths inside the app (a notification never opens another site). */
+const appUrl = (value) => {
+  try {
+    const url = new URL(value || '/', self.location.origin)
+    return url.origin === self.location.origin ? url.href : self.location.origin + '/'
+  } catch {
+    return self.location.origin + '/'
+  }
+}
+
+self.addEventListener('push', (event) => {
+  let data = {}
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch {
+    data = { body: event.data ? event.data.text() : '' }
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'Svish Realty CRM', {
+      body: data.body || '',
+      icon: '/icon-192.png',
+      tag: data.tag || undefined,
+      renotify: Boolean(data.tag),
+      timestamp: Date.now(),
+      data: { url: appUrl(data.url) },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = appUrl(event.notification.data && event.notification.data.url)
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((client) => new URL(client.url).origin === self.location.origin)
+      if (open) {
+        // The app is already open: show the lead there instead of a second copy.
+        open.postMessage({ type: 'svish-open', url })
+        return open.focus()
+      }
+      return self.clients.openWindow(url)
+    }),
+  )
 })
