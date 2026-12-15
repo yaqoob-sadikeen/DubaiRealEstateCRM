@@ -676,7 +676,7 @@ function Topbar({
                 You’re all caught up. Reminders for follow-ups and tasks appear here.
               </p>
             )}
-            <div className="max-h-[60vh] overflow-y-auto">
+            <div className="notification-list max-h-[60vh] overflow-y-auto">
               {alerts.slice(0, 30).map((item) => (
                 <button
                   className={readIds.has(item.id) ? '' : 'unread'}
@@ -3445,7 +3445,7 @@ function SettingsPage({
                 <h3 className="mb-2 text-xs font-semibold">Pipeline stages</h3>
                 <div className="editable-list">
                   {ALL_STAGES.map((stage) => (
-                    <div className="editable-row" key={stage}>
+                    <div className="editable-row stage-row" key={stage}>
                       <span className="h-3 w-3 rounded-full" style={{ background: stageColors[stage] }} />
                       <strong className="text-xs">{stage}</strong>
                       <span className="stage-type">

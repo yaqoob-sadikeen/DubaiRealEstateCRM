@@ -521,7 +521,7 @@
   font-weight: 700;
 }
 
-.desktop-notifications > button {
+.notification-list > button {
   width: 100%;
   min-height: 76px;
   padding: 11px 14px;
@@ -535,11 +535,11 @@
   text-align: left;
 }
 
-.desktop-notifications > button.unread {
+.notification-list > button.unread {
   background: var(--gold-soft);
 }
 
-.desktop-notifications > button > span {
+.notification-list > button > span {
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -2424,6 +2424,10 @@
   border-color: var(--line-strong);
   outline: 0;
 }
+.editable-row.stage-row {
+  grid-template-columns: 12px 1fr auto;
+  gap: 12px;
+}
 .stage-type {
   color: var(--muted);
   font-size: 10px;
@@ -3724,7 +3728,7 @@
 :root[data-desktop-theme='dark'] .settings-panel,
 :root[data-desktop-theme='dark'] .desktop-modal,
 :root[data-desktop-theme='dark'] .desktop-notifications,
-:root[data-desktop-theme='dark'] .desktop-notifications > button {
+:root[data-desktop-theme='dark'] .notification-list > button {
   color: #f7f4f5;
   background: #171719;
 }
@@ -3742,6 +3746,10 @@
 :root[data-desktop-theme='dark'] .desktop-more-groups section > div > button,
 :root[data-desktop-theme='dark'] .desktop-notifications strong {
   color: #ffffff;
+}
+
+:root[data-desktop-theme='dark'] .notification-list > button.unread {
+  background: var(--gold-soft);
 }
 
 :root[data-desktop-theme='dark'] input,
