@@ -27,5 +27,31 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "My day",
+      "short_name": "My day",
+      "description": "Today's viewings, follow-ups and tasks",
+      "url": "/?open=my-day"
+    },
+    {
+      "name": "Add lead",
+      "short_name": "Add lead",
+      "description": "Capture a new enquiry",
+      "url": "/?open=add-lead"
+    },
+    {
+      "name": "Log a call",
+      "short_name": "Log call",
+      "description": "Save call notes and a follow-up",
+      "url": "/?open=log-call"
+    },
+    {
+      "name": "My tasks",
+      "short_name": "Tasks",
+      "description": "Tasks due and overdue",
+      "url": "/?open=tasks"
+    }
   ]
 }

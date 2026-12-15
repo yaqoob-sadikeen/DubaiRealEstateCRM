@@ -322,7 +322,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await m.waitForSelector('.m-bottom-nav', { timeout: 30000 })
   const home = await m.locator('.m-main').innerText()
   check('mobile home: no hard-coded "18 / 7 / 9 / 6" stats', !/New leads\s*18/.test(home))
-  check('mobile home: follow-ups due shows the overdue lead', home.includes(overdueLead))
+  // The admin's own day is empty; "Everyone" shows the agents' overdue follow-ups.
+  await m.locator('.m-my-day').getByRole('radio', { name: 'Everyone' }).click()
+  const overdueGroup = m.locator('.m-day-group', { hasText: 'Overdue' })
+  const showAll = overdueGroup.locator('.m-day-more', { hasText: 'Show all' })
+  if (await showAll.count()) await showAll.click()
+  check('mobile My day (Everyone): overdue shows the overdue lead', (await overdueGroup.innerText().catch(() => '')).includes(overdueLead))
   check('mobile: Tasks is in the bottom bar', (await m.locator('.m-bottom-nav').innerText()).includes('Tasks'))
 
   // Quick lead with extra details: every field saved.

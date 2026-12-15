@@ -199,6 +199,22 @@ export type DealItem = {
 
 export type KycCheckKey = 'id-document' | 'proof-of-address' | 'source-of-funds' | 'pep-screening' | 'sanctions-screening'
 export type RiskLevel = 'low' | 'medium' | 'high'
+export type IdType = 'emirates-id' | 'passport' | 'id-card'
+export const ID_TYPE_LABELS: Record<IdType, string> = {
+  'emirates-id': 'Emirates ID',
+  passport: 'Passport',
+  'id-card': 'Other ID card',
+}
+
+/** The client's ID document, as recorded for KYC. Dates are YYYY-MM-DD. */
+export type KycIdDetails = {
+  idType: IdType | null
+  idNumber: string
+  idExpiry: string
+  dateOfBirth: string
+  /** ISO 3166 alpha-3, e.g. "IND". */
+  idNationality: string
+}
 
 export type KycRecord = {
   checks: Partial<Record<KycCheckKey, { at: string; by: string }>>
@@ -208,7 +224,7 @@ export type KycRecord = {
   sanctionsMatch: boolean
   updatedAt: string | null
   updatedBy: string
-}
+} & KycIdDetails
 
 export type PropertyPhoto = { id: string; url: string }
 

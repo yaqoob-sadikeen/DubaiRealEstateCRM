@@ -7795,3 +7795,238 @@
     color: var(--ui-text);
   }
 }
+
+/* ---- Phone: My day (home) and "How did the call go?" ---- */
+@media (max-width: 767px) {
+  .m-my-day {
+    margin-bottom: 4px;
+  }
+  .m-my-day > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .m-my-day > header span {
+    color: var(--m-gold);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+  }
+  .m-my-day > header h2 {
+    margin-top: 3px;
+    color: var(--m-text);
+    font-size: 21px;
+    letter-spacing: -0.02em;
+  }
+  .m-my-day > header p {
+    margin-top: 3px;
+    color: var(--m-muted);
+    font-size: 13px;
+  }
+  .m-day-scope {
+    flex: none;
+    display: flex;
+    padding: 3px;
+    border: 1px solid var(--m-line);
+    border-radius: 18px;
+    background: var(--m-card);
+  }
+  .m-day-scope button {
+    min-height: 32px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 15px;
+    color: var(--m-muted);
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .m-day-scope button.active {
+    color: #ffffff;
+    background: var(--m-navy);
+  }
+  .m-day-group {
+    margin-bottom: 14px;
+    border: 1px solid var(--m-line);
+    border-radius: 16px;
+    background: var(--m-card);
+    overflow: hidden;
+  }
+  .m-day-group h3 {
+    padding: 11px 14px 9px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--m-text);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .m-day-group h3 span {
+    min-width: 22px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--tone-neutral-fg);
+    background: var(--tone-neutral-bg);
+    font-size: 11px;
+  }
+  .m-day-group h3.is-overdue,
+  .m-day-group h3.is-overdue span {
+    color: var(--tone-red-fg);
+  }
+  .m-day-group h3.is-overdue span {
+    background: var(--tone-red-bg);
+  }
+  .m-day-row {
+    min-height: 64px;
+    padding: 8px 10px 8px 14px;
+    border-top: 1px solid var(--m-line);
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+  }
+  .m-day-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--m-gold);
+    background: var(--m-bg);
+  }
+  .m-day-row.is-overdue .m-day-icon {
+    color: var(--tone-red-fg);
+    background: var(--tone-red-bg);
+  }
+  .m-day-main {
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    color: var(--m-text);
+    background: transparent;
+    text-align: left;
+  }
+  .m-day-main strong {
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-day-main small {
+    overflow: hidden;
+    color: var(--m-muted);
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-day-main time {
+    color: var(--m-text);
+    font-weight: 600;
+  }
+  .m-day-row.is-overdue .m-day-main time {
+    color: var(--tone-red-fg);
+  }
+  .m-day-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .m-day-actions a,
+  .m-day-actions button {
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--m-line);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--m-text);
+    background: var(--m-card);
+  }
+  .m-day-actions a[aria-label^='WhatsApp'] {
+    color: var(--tone-green-fg);
+  }
+  .m-day-more {
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    border-top: 1px solid var(--m-line);
+    color: var(--m-gold);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .m-day-empty {
+    margin-bottom: 14px;
+    padding: 18px;
+    border: 1px dashed var(--m-line);
+    border-radius: 16px;
+    color: var(--m-muted);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .m-call-who {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .m-call-who strong {
+    color: var(--m-text);
+    font-size: 18px;
+  }
+  .m-call-who span {
+    color: var(--m-muted);
+    font-size: 13px;
+  }
+  .m-outcome-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .m-outcome-grid button {
+    min-height: 52px;
+    border: 1px solid var(--m-line);
+    border-radius: 12px;
+    color: var(--m-text);
+    background: var(--m-card);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .m-outcome-grid button.active {
+    border-color: var(--m-navy);
+    color: #ffffff;
+    background: var(--m-navy);
+  }
+  .m-call-outcome textarea {
+    width: 100%;
+    margin-top: 7px;
+    padding: 10px 12px;
+    border: 1px solid var(--m-line);
+    border-radius: 10px;
+    outline: 0;
+    color: var(--m-text);
+    background: var(--m-card);
+    font-size: 16px;
+    font-weight: 400;
+    resize: vertical;
+  }
+  .m-call-buttons {
+    position: sticky;
+    bottom: 0;
+    padding-top: 6px;
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: 10px;
+    background: var(--m-card);
+  }
+}

@@ -145,7 +145,7 @@ const tabCount = async (page, label) =>
 
     await page.locator('.activity-tabs button', { hasText: 'Documents' }).click()
     await page.waitForTimeout(300)
-    const fileInput = page.locator('input[type=file]').first()
+    const fileInput = page.getByLabel('Choose secure client document')
     if (await fileInput.count()) {
       await fileInput.setInputFiles(uploadFile)
       await page.getByRole('button', { name: /Upload securely/ }).click()

@@ -2166,6 +2166,9 @@ function LeadDetail({
                   lead={lead}
                   record={detail.kyc}
                   notify={notify}
+                  onDocumentSaved={(document) =>
+                    setDetail((current) => (current ? { ...current, documents: [document, ...current.documents] } : current))
+                  }
                   onSaved={(record) => {
                     setDetail((current) => (current ? { ...current, kyc: record } : current))
                     dealProps.setDeals((items) =>
@@ -3655,6 +3658,23 @@ export default function App({
     }
     setOpenTarget(null)
   }, [openTarget, isMobile])
+
+  // Shortcuts from the installed app's icon (manifest "shortcuts"): /?open=…
+  // The phone layout handles its own; this is the desktop app.
+  useEffect(() => {
+    if (!session || window.matchMedia('(max-width: 767px)').matches) return
+    const params = new URLSearchParams(window.location.search)
+    const open = params.get('open')
+    if (!open) return
+    params.delete('open')
+    const rest = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+    setSelectedId(null)
+    if (open === 'add-lead') {
+      setDrawerLead(null)
+      setDrawer(true)
+    } else setPage(open === 'tasks' ? 'tasks' : open === 'log-call' ? 'leads' : 'dashboard')
+  }, [session])
 
   // Keep data fresh: when the app comes back into view, and every minute while open.
   useEffect(() => {

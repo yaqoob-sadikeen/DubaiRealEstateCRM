@@ -115,6 +115,38 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await kyc.getByText('KYC complete').waitFor({ timeout: 10000 })
   check('deal no longer shows "KYC incomplete"', (await dealsCard.innerText()).includes(DEAL) && !(await dealsCard.innerText()).includes('KYC incomplete'))
 
+  // The client's ID (typed here; the phone can also read it from a photo: demo-mobile-day.cjs).
+  await kyc.getByLabel('ID type').selectOption('emirates-id')
+  await kyc.getByLabel('ID number').fill('784-1990-12345')
+  await kyc.getByRole('button', { name: 'Save KYC' }).click()
+  await kyc.getByText('An Emirates ID number has 15 digits and starts with 784.').waitFor({ timeout: 10000 })
+  check('a short Emirates ID number is refused by the server', true)
+  const soon = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10)
+  await kyc.getByLabel('ID number').fill('784 1990 1234567 1')
+  await kyc.getByLabel('Expiry date').fill(soon)
+  await kyc.getByLabel('Date of birth').fill('1990-03-15')
+  await kyc.getByLabel('Nationality on ID').fill('ind')
+  await kyc.getByRole('button', { name: 'Save KYC' }).click()
+  const withId = await poll('SELECT * FROM kyc_records WHERE lead_id = ?', [lead.id], (row) => row && row.id_number)
+  check(
+    'ID details saved, Emirates ID number formatted',
+    withId &&
+      withId.id_type === 'emirates-id' &&
+      withId.id_number === '784-1990-1234567-1' &&
+      withId.id_expiry === soon &&
+      withId.date_of_birth === '1990-03-15' &&
+      withId.id_nationality === 'IND',
+    withId && [withId.id_type, withId.id_number, withId.id_expiry, withId.date_of_birth, withId.id_nationality].join(' | '),
+  )
+  check('KYC still complete with the ID added', withId && withId.risk_level === 'low')
+  await kyc.getByText(/ID expires in (19|20) days/).waitFor({ timeout: 10000 })
+  check('an ID expiring soon is flagged', true)
+  const idAudit = await poll(
+    "SELECT summary, changes FROM audit_log WHERE action = 'lead.kyc' AND entity_id = ? AND JSON_EXTRACT(changes, '$.idDetails') IS NOT NULL",
+    [lead.id],
+  )
+  check('audit log records the ID change but never the number or dates', idAudit && !/1234567|1990-03-15/.test(JSON.stringify(idAudit)))
+
   // Add to calendar on the scheduled viewing.
   await agent.locator('.activity-tabs button', { hasText: 'Viewings' }).click()
   const google = await agent.getByRole('link', { name: 'Google Calendar' }).first().getAttribute('href')

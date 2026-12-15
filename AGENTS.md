@@ -56,6 +56,17 @@ Figma Make; do not reintroduce either.
   use a `key` so each goes out once. Notifications show on lock screens: names,
   times and places only, never notes, budgets or documents. Only real push-service
   endpoints are accepted (the server POSTs to them).
+- Phone extras: `src/lib/my-day.ts` (home "My day": overdue, today, uncontacted
+  new leads), `src/lib/call-log.ts` (every Call button calls `rememberCall`; on
+  return the app asks "How did the call go?" and logs a call activity), and
+  manifest `shortcuts` (`/?open=my-day|add-lead|log-call|tasks`, handled in
+  MobileApp and CRMApp).
+- KYC ID scan: `src/lib/mrz.ts` (pure MRZ parser with check digits) and
+  `src/lib/id-scan.ts` (tesseract.js in the browser). The photo is read on the
+  device only; the engine and model are copied from node_modules to `public/ocr/`
+  by `scripts/copy-ocr-assets.mjs` (postinstall/predev/prebuild, git-ignored) and
+  need `'wasm-unsafe-eval'` in the CSP. Never load OCR code or models from a CDN.
+  ID numbers and dates never go into the audit log.
 - `src/components/realestate/` – Properties (with photos), viewings, deals,
   KYC, reports, WhatsApp composer, duplicate warning and admin settings, shared
   by desktop and mobile. Charts use one hue (`--ui-chart`) with values labelled. Wrap new

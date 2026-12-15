@@ -44,7 +44,6 @@ import {
 import { CalendarView, FeatureKey, FeaturePage, LeadBoard, MobileMore } from './MobileFeatures'
 import {
   dashboardStats,
-  followUpsDue,
   isUnassigned,
   openTasksByAssignee,
   regroupTasks,
@@ -66,7 +65,19 @@ import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/Dup
 import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
-import { addDaysToKey, defaultTaskDue, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
+import {
+  addDaysToKey,
+  dayLabel,
+  defaultTaskDue,
+  dubaiDayKey,
+  dubaiHour,
+  dubaiParts,
+  formatClock,
+  formatDateTime,
+  formatRelative,
+  isoFromDubai,
+  longDayLabel,
+} from '@/lib/dubai-time'
 import { formatBudget, formatMoney, toAED } from '@/lib/money'
 import { kycComplete } from '@/lib/compliance'
 import { LeadDeals, type DealsShared } from '../components/realestate/DealsView'
@@ -74,6 +85,19 @@ import { KycPanel } from '../components/realestate/KycPanel'
 import { NotificationSettings } from '../components/realestate/NotificationSettings'
 import type { OpenTarget } from '@/lib/notifications'
 import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
+import {
+  CALL_OUTCOMES,
+  callNotes,
+  callOutcome,
+  readPendingCall,
+  rememberCall,
+  setCallUser,
+  shouldAskAboutCall,
+  writePendingCall,
+  type CallOutcome,
+  type PendingCall,
+} from '@/lib/call-log'
+import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
 type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | null
@@ -326,19 +350,194 @@ function InstallBanner() {
   )
 }
 
-function MobileHome({
+const greeting = (now = new Date()) => {
+  const hour = dubaiHour(now)
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+}
+
+/** "2:30 PM" for today; "Yesterday" or "Tue, 8 Dec" for earlier days; "3 h ago" for new leads. */
+function dayEntryWhen(entry: DayEntry) {
+  if (!entry.at) return ''
+  if (entry.kind === 'new-lead') return formatRelative(entry.at)
+  const { date, time } = dubaiParts(new Date(entry.at))
+  return date === dubaiDayKey() ? formatClock(time) : dayLabel(date)
+}
+
+const DAY_ICONS: Record<DayEntry['kind'], string> = {
+  viewing: 'calendar',
+  followup: 'phone',
+  task: 'check',
+  'new-lead': 'users',
+}
+
+function DayRow({
+  entry,
+  lead,
+  overdue,
+  openLead,
+  onToggleTask,
+}: {
+  entry: DayEntry
+  lead: Lead | undefined
+  overdue?: boolean
+  openLead: (lead: Lead) => void
+  onToggleTask: (task: TaskItem) => void
+}) {
+  return (
+    <li className={`m-day-row ${overdue ? 'is-overdue' : ''}`} data-kind={entry.kind}>
+      <span className="m-day-icon" aria-hidden="true">
+        <Icon name={DAY_ICONS[entry.kind]} size={16} />
+      </span>
+      <button className="m-day-main" onClick={() => lead && openLead(lead)} disabled={!lead}>
+        <strong>{entry.title}</strong>
+        <small>
+          <time>{dayEntryWhen(entry)}</time> · {entry.detail}
+        </small>
+      </button>
+      <div className="m-day-actions">
+        {entry.task && (
+          <button aria-label={`Mark “${entry.task.title}” done`} onClick={() => onToggleTask(entry.task!)}>
+            <Icon name="check" size={18} />
+          </button>
+        )}
+        {lead && !entry.task && (
+          <>
+            <a href={telLink(lead)} aria-label={`Call ${lead.name}`} onClick={() => rememberCall(lead)}>
+              <Icon name="phone" size={18} />
+            </a>
+            <a href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name}`}>
+              <Icon name="message" size={18} />
+            </a>
+          </>
+        )}
+      </div>
+    </li>
+  )
+}
+
+/** Overdue items, today's agenda in time order and uncontacted new leads. */
+function MyDayPanel({
   leads,
+  tasks,
   viewings,
   role,
+  userId,
+  userName,
+  openLead,
+  onToggleTask,
+}: {
+  leads: Lead[]
+  tasks: TaskItem[]
+  viewings: ViewingItem[]
+  role: Role
+  userId: string | number
+  userName: string
+  openLead: (lead: Lead) => void
+  onToggleTask: (task: TaskItem) => void
+}) {
+  const [scope, setScope] = useState<'mine' | 'everyone'>('mine')
+  const [showAll, setShowAll] = useState<Record<string, boolean>>({})
+  // An agent only ever sees their own leads and tasks.
+  const everyone = role === 'Agent' || scope === 'everyone'
+  const day = buildMyDay({ leads, tasks, viewings, userId, everyone })
+  const leadById = new Map(leads.map((lead) => [String(lead.id), lead]))
+  const summary = daySummary(day)
+  const empty = !day.overdue.length && !day.today.length && !day.newLeads.length
+  const group = (key: string, title: string, entries: DayEntry[], limit: number, overdue = false) => {
+    if (!entries.length) return null
+    const shown = showAll[key] ? entries : entries.slice(0, limit)
+    return (
+      <section className="m-day-group" aria-label={title}>
+        <h3 className={overdue ? 'is-overdue' : ''}>
+          {title} <span>{entries.length}</span>
+        </h3>
+        <ul>
+          {shown.map((entry) => (
+            <DayRow
+              key={entry.id}
+              entry={entry}
+              lead={entry.leadId != null ? leadById.get(String(entry.leadId)) : undefined}
+              overdue={overdue}
+              openLead={openLead}
+              onToggleTask={onToggleTask}
+            />
+          ))}
+        </ul>
+        {entries.length > limit && (
+          <button className="m-day-more" onClick={() => setShowAll((s) => ({ ...s, [key]: !s[key] }))}>
+            {showAll[key] ? 'Show less' : `Show all ${entries.length}`}
+          </button>
+        )}
+      </section>
+    )
+  }
+  return (
+    <section className="m-my-day" id="my-day" aria-labelledby="my-day-title">
+      <header>
+        <div>
+          <span>MY DAY</span>
+          <h2 id="my-day-title">
+            {greeting()}, {userName.split(' ')[0]}
+          </h2>
+          <p>
+            {longDayLabel()}
+            {summary ? ` · ${summary}` : ''}
+          </p>
+        </div>
+        {role !== 'Agent' && (
+          <div className="m-day-scope" role="radiogroup" aria-label="Whose day">
+            {(['mine', 'everyone'] as const).map((value) => (
+              <button
+                key={value}
+                role="radio"
+                aria-checked={scope === value}
+                className={scope === value ? 'active' : ''}
+                onClick={() => setScope(value)}
+              >
+                {value === 'mine' ? 'Mine' : 'Everyone'}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+      {empty ? (
+        <p className="m-day-empty">
+          {everyone
+            ? 'Nothing due today and no new leads waiting. All clear.'
+            : 'Nothing assigned to you today. Tap Everyone to see the team’s day.'}
+        </p>
+      ) : (
+        <>
+          {group('overdue', 'Overdue', day.overdue, 4, true)}
+          {group('today', 'Today', day.today, 8)}
+          {group('new', 'New leads to contact', day.newLeads, 4)}
+        </>
+      )}
+    </section>
+  )
+}
+
+function MobileHome({
+  leads,
+  tasks,
+  viewings,
+  role,
+  userId,
+  userName,
   agents,
   pins,
   openLead,
+  onToggleTask,
   onAssign,
   goTo,
 }: {
   leads: Lead[]
+  tasks: TaskItem[]
   viewings: ViewingItem[]
   role: Role
+  userId: string | number
+  userName: string
+  onToggleTask: (task: TaskItem) => void
   agents: TeamMember[]
   pins: string[]
   openLead: (lead: Lead) => void
@@ -346,7 +545,6 @@ function MobileHome({
   goTo: (page: MobilePage) => void
 }) {
   const stats = dashboardStats(leads, new Date(), viewings)
-  const followups = followUpsDue(leads).slice(0, 8)
   const stages = stageCounts(leads, ALL_STAGES.filter((stage) => stage !== 'Lost'))
   const maxStage = Math.max(1, ...stages.map((s) => s.count))
   const bySource = sourceCounts(leads, sources)
@@ -362,45 +560,16 @@ function MobileHome({
           <p className="mt-1 text-sm text-[var(--m-muted)]">Tap the + button below to add your first lead.</p>
         </section>
       )}
-      <section className="m-section-head">
-        <div>
-          <span>TODAY</span>
-          <h2>Follow-ups due</h2>
-        </div>
-        <strong>{stats.dueToday}</strong>
-      </section>
-      {followups.length === 0 ? (
-        <p className="m-empty mb-3 text-sm text-[var(--m-muted)]">Nothing due today.</p>
-      ) : (
-        <div className="m-followup-carousel">
-          {followups.map((lead) => (
-            <article className="m-followup-card" key={lead.id} onClick={() => openLead(lead)}>
-              <div className="m-followup-top">
-                <span className="m-flag">{lead.flag}</span>
-                <MobileBadge stage={lead.stage} />
-              </div>
-              <h3>{lead.name}</h3>
-              <p>
-                {lead.overdue ? 'Overdue · ' : ''}
-                {formatDateTime(lead.nextFollowUpISO)}
-              </p>
-              <div className="m-followup-actions">
-                <a href={telLink(lead)} onClick={(event) => event.stopPropagation()}>
-                  <Icon name="phone" /> Call
-                </a>
-                <a
-                  href={whatsappLink(lead)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <Icon name="message" /> WhatsApp
-                </a>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      <MyDayPanel
+        leads={leads}
+        tasks={tasks}
+        viewings={viewings}
+        role={role}
+        userId={userId}
+        userName={userName}
+        openLead={openLead}
+        onToggleTask={onToggleTask}
+      />
       <div className="m-stat-row">
         {(
           [
@@ -536,7 +705,10 @@ function SwipeLeadCard({
   const touchX = useRef(0)
   const [offset, setOffset] = useState(0)
   const endSwipe = () => {
-    if (offset > 75) window.location.href = telLink(lead)
+    if (offset > 75) {
+      rememberCall(lead)
+      window.location.href = telLink(lead)
+    }
     if (offset < -75) openActions(lead)
     setOffset(0)
   }
@@ -763,10 +935,13 @@ function MobileLeadDetail({
   templates,
   userName,
   dealProps,
+  loggedCall,
 }: {
   lead: Lead
   leads: Lead[]
   dealProps: DealsShared
+  /** A call just logged from the "How did the call go?" sheet. */
+  loggedCall: { leadId: string | number; activity: LeadActivity } | null
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -803,6 +978,20 @@ function MobileLeadDetail({
     setLogType(type)
     setSheet('log')
   }
+  // A call logged from the call sheet while this lead is open: show it in the timeline.
+  useEffect(() => {
+    if (!loggedCall || !sameId(loggedCall.leadId, lead.id)) return
+    setDetail((current) =>
+      current && !current.activities.some((item) => item.id === loggedCall.activity.id)
+        ? {
+            ...current,
+            activities: [loggedCall.activity, ...current.activities].sort((a, b) =>
+              b.occurredAt.localeCompare(a.occurredAt),
+            ),
+          }
+        : current,
+    )
+  }, [loggedCall, lead.id, setDetail])
   const onActivitySaved = (activity: LeadActivity, nextISO: string | null) => {
     setDetail((current) =>
       current
@@ -864,7 +1053,7 @@ function MobileLeadDetail({
           </button>
         </div>
         <div className="m-detail-contact">
-          <a href={telLink(lead)}>
+          <a href={telLink(lead)} onClick={() => rememberCall(lead)}>
             <Icon name="phone" /> Call
           </a>
           <button onClick={() => setComposerOpen(true)}>
@@ -1026,6 +1215,9 @@ function MobileLeadDetail({
                     lead={lead}
                     record={detail.kyc}
                     notify={notify}
+                    onDocumentSaved={(document) =>
+                      setDetail((current) => (current ? { ...current, documents: [document, ...current.documents] } : current))
+                    }
                     onSaved={(record) => {
                       setDetail((current) => (current ? { ...current, kyc: record } : current))
                       dealProps.setDeals((items) =>
@@ -1930,6 +2122,110 @@ function LogActivitySheet({
   )
 }
 
+/** "How did the call go?" — asked when the agent comes back to the app after a call. */
+function CallOutcomeSheet({
+  call,
+  lead,
+  onClose,
+  onSaved,
+}: {
+  call: PendingCall
+  lead: Lead
+  onClose: () => void
+  onSaved: (activity: LeadActivity, nextISO: string | null) => void
+}) {
+  const [outcome, setOutcome] = useState<CallOutcome | null>(null)
+  const [note, setNote] = useState('')
+  const [followup, setFollowup] = useState<FollowUpChoice>('Tomorrow')
+  const [picked, setPicked] = useState<DueValue>({ date: '', time: '10:00' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const choose = (key: CallOutcome) => {
+    setOutcome(key)
+    setFollowup(callOutcome(key).followUp)
+    setError('')
+  }
+  return (
+    <BottomSheet title="How did the call go?" onClose={onClose} full>
+      <form
+        className="m-call-form m-call-outcome"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!outcome) return setError('Choose how the call went.')
+          const nextISO = followUpFromChoice(followup, picked)
+          if (nextISO === '') return setError('Pick the follow-up date.')
+          setSaving(true)
+          const result = await saveActivityAction(
+            lead.id,
+            'call',
+            callNotes(outcome, note),
+            nextISO,
+            new Date(call.startedAt).toISOString(),
+          )
+          setSaving(false)
+          if (!result.ok) return setError(result.error)
+          onSaved(result.data, nextISO)
+        }}
+      >
+        <p className="m-call-who">
+          <strong>{lead.name}</strong>
+          <span>
+            {lead.phone} · called {formatDateTime(new Date(call.startedAt).toISOString())}
+          </span>
+        </p>
+        <div className="m-outcome-grid" role="radiogroup" aria-label="Call outcome">
+          {CALL_OUTCOMES.map((item) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={outcome === item.key}
+              className={outcome === item.key ? 'active' : ''}
+              onClick={() => choose(item.key)}
+              key={item.key}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <label>
+          Call notes <span>Optional · shown in the timeline</span>
+          <textarea
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="What did you talk about? Budget, areas, next steps…"
+            rows={4}
+          />
+        </label>
+        <fieldset>
+          <legend>Next follow-up</legend>
+          <div className="m-followup-chips">
+            {FOLLOW_UP_CHOICES.map((item) => (
+              <button
+                type="button"
+                className={followup === item ? 'active' : ''}
+                onClick={() => setFollowup(item)}
+                key={item}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          {followup === 'Pick a date' && <DueDateTimePicker value={picked} onChange={setPicked} large />}
+        </fieldset>
+        {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
+        <div className="m-call-buttons">
+          <button type="button" className="m-secondary" onClick={onClose}>
+            Skip
+          </button>
+          <button className="m-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save call'}
+          </button>
+        </div>
+      </form>
+    </BottomSheet>
+  )
+}
+
 function FollowUpSheet({
   lead,
   onClose,
@@ -2366,6 +2662,9 @@ export default function MobileApp({
     overdue: false,
   })
   const toastTimer = useRef<number | undefined>(undefined)
+  /** A call to ask about ("How did the call go?"), and the last call logged from it. */
+  const [callPrompt, setCallPrompt] = useState<PendingCall | null>(null)
+  const [loggedCall, setLoggedCall] = useState<{ leadId: string | number; activity: LeadActivity } | null>(null)
   const { pins, toggle: togglePin } = usePinnedLeads(userId)
   const selected = selectedId != null ? (leads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
   const unreadAlerts = alerts.filter((alert) => !readIds.has(alert.id)).length
@@ -2377,6 +2676,47 @@ export default function MobileApp({
       setSheetLeadId(actionLead ? String(actionLead.id) : '')
     }
   }, [sheet, actionLead])
+
+  // After a call from the phone: ask how it went when the agent comes back to the app.
+  useEffect(() => {
+    const uid = String(userId)
+    setCallUser(uid)
+    const atStart = readPendingCall(uid)
+    if (shouldAskAboutCall(atStart, 'started')) setCallPrompt(atStart)
+    else writePendingCall(null)
+    const onVisibility = () => {
+      const call = readPendingCall(uid)
+      if (!call) return
+      if (document.visibilityState === 'hidden') {
+        if (!call.left) writePendingCall({ ...call, left: true })
+      } else if (shouldAskAboutCall(call, 'returned')) setCallPrompt(call)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      setCallUser(null)
+    }
+  }, [userId])
+
+  // Home-screen shortcuts (long-press the app icon): /?open=add-lead and so on.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const open = params.get('open')
+    if (!open) return
+    params.delete('open')
+    const rest = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+    if (open === 'add-lead') setSheet('lead')
+    else if (open === 'log-call') {
+      setActionLead(null)
+      setLogType('call')
+      setSheet('log')
+    } else if (open === 'tasks') setPage('tasks')
+    else if (open === 'my-day') {
+      setPage('home')
+      window.setTimeout(() => document.getElementById('my-day')?.scrollIntoView({ block: 'start' }), 50)
+    }
+  }, [])
 
   // Each screen starts at the top (opening or leaving a lead or tool).
   useEffect(() => {
@@ -2445,6 +2785,34 @@ export default function MobileApp({
   const offline = (!online || pendingChanges > 0) && (
     <OfflineBanner online={online} pending={pendingChanges} onRetry={() => void onRefresh()} />
   )
+  const closeCallPrompt = () => {
+    writePendingCall(null)
+    setCallPrompt(null)
+  }
+  const callLead = callPrompt ? leads.find((lead) => sameId(lead.id, callPrompt.leadId)) : undefined
+  const callSheet = callPrompt && callLead && (
+    <CallOutcomeSheet
+      call={callPrompt}
+      lead={callLead}
+      onClose={closeCallPrompt}
+      onSaved={(activity, nextISO) => {
+        const last =
+          !callLead.lastContactedISO || activity.occurredAt > callLead.lastContactedISO
+            ? activity.occurredAt
+            : callLead.lastContactedISO
+        onLocalLeadUpdate({
+          ...callLead,
+          lastContactedISO: last,
+          lastContacted: formatRelative(last),
+          firstContactISO: callLead.firstContactISO ?? activity.occurredAt,
+          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+        })
+        setLoggedCall({ leadId: callLead.id, activity })
+        closeCallPrompt()
+        notify(`Call logged for ${callLead.name}`)
+      }}
+    />
+  )
   // Deal screens on the phone use the phone's toast and lead navigation.
   const dealProps: DealsShared = { ...sharedDealProps, notify, onOpenLead: (id) => openLeadById(id) }
 
@@ -2478,6 +2846,7 @@ export default function MobileApp({
             deals: dealProps,
           }}
         />
+        {callSheet}
         {toast && (
           <div className="m-toast" role="status">
             {toast}
@@ -2518,7 +2887,9 @@ export default function MobileApp({
           templates={templates}
           userName={userName}
           dealProps={{ ...dealProps, onOpenLead: () => undefined }}
+          loggedCall={loggedCall}
         />
+        {callSheet}
         {toast && (
           <div className="m-toast" role="status">
             {toast}
@@ -2564,11 +2935,15 @@ export default function MobileApp({
         {page === 'home' && (
           <MobileHome
             leads={leads}
+            tasks={tasks}
             viewings={viewings}
             role={role}
+            userId={userId}
+            userName={userName}
             agents={teamMembers}
             pins={pins}
             openLead={(lead) => setSelectedId(lead.id)}
+            onToggleTask={(task) => void toggleTask(task)}
             onAssign={(lead, agent) =>
               void persist(withAgent(lead, agent), agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`)
             }
@@ -2912,6 +3287,7 @@ export default function MobileApp({
           </form>
         </BottomSheet>
       )}
+      {callSheet}
       {toast && (
         <div className="m-toast" role="status">
           {toast}

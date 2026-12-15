@@ -12,7 +12,7 @@ import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
 import type { TeamMember } from '@/data/mockData'
-import { emptyKyc, KYC_KEYS } from '@/lib/compliance'
+import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
 import type { DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
 import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT } from '@/lib/deals'
 import { enqueue, isNetworkError, isOffline, queueOwner, readQueue, removeFromQueue } from '@/lib/offline-queue'
@@ -444,7 +444,10 @@ export const deleteDealPaymentAction: typeof dealServer.deleteDealPaymentAction 
 
 export const saveKycAction: typeof complianceServer.saveKycAction = async (leadId, input) => {
   if (!demoMode) return complianceServer.saveKycAction(leadId, input)
+  const id = input.id ? validateIdDetails(input.id, ['emirates-id', 'passport', 'id-card']) : null
+  if (id && !id.ok) return { ok: false, error: id.error }
   const detail = demoDetail(leadId)
+  const { idType, idNumber, idExpiry, dateOfBirth, idNationality } = detail.kyc
   const now = new Date().toISOString()
   const checks: KycRecord['checks'] = {}
   for (const key of KYC_KEYS) {
@@ -456,6 +459,7 @@ export const saveKycAction: typeof complianceServer.saveKycAction = async (leadI
     sourceOfFunds: input.sourceOfFunds.trim(),
     pepMatch: input.pepMatch,
     sanctionsMatch: input.sanctionsMatch,
+    ...(id?.ok ? id.data : { idType, idNumber, idExpiry, dateOfBirth, idNationality }),
     updatedAt: now,
     updatedBy: demoUserName,
   }

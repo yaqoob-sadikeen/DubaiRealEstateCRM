@@ -11,7 +11,8 @@ const firebaseAuthDomain = process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
 const csp = [
   "default-src 'self'",
   // Next.js inlines small bootstrap scripts; the dev server also needs eval.
-  `script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com${isDev ? " 'unsafe-eval'" : ''}`,
+  // 'wasm-unsafe-eval' lets the on-device ID reader (WebAssembly, /ocr) start; it does not allow eval().
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://www.gstatic.com${isDev ? " 'unsafe-eval'" : ''}`,
   // The Inter font is loaded from Google Fonts (styles.css).
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: blob: https:",

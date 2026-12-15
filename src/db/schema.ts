@@ -68,6 +68,7 @@ export const DEAL_TYPES = ['off-plan', 'secondary', 'rental'] as const
 export const DEAL_STAGES = ['reserved', 'contract', 'transfer', 'completed', 'cancelled'] as const
 export const PAYMENT_METHODS = ['bank-transfer', 'mortgage', 'cheque', 'cash', 'virtual-assets', 'mixed'] as const
 export const RISK_LEVELS = ['low', 'medium', 'high'] as const
+export const ID_TYPES = ['emirates-id', 'passport', 'id-card'] as const
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -530,6 +531,15 @@ export const kycRecords = mysqlTable('kyc_records', {
   /** Politically exposed person, or a sanctions-list hit: needs a manager's review. */
   pepMatch: boolean().notNull().default(false),
   sanctionsMatch: boolean().notNull().default(false),
+  /** The ID document seen (typed in, or read from its machine-readable lines on the phone). */
+  idType: mysqlEnum(ID_TYPES),
+  /** Emirates ID number (784-…) or passport number. */
+  idNumber: varchar({ length: 30 }),
+  /** Calendar dates as YYYY-MM-DD: no time zone, so they never shift a day. */
+  idExpiry: varchar({ length: 10 }),
+  dateOfBirth: varchar({ length: 10 }),
+  /** ISO 3166 alpha-3 code from the ID, e.g. "IND". */
+  idNationality: varchar({ length: 3 }),
   updatedById: ref().references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

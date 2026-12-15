@@ -477,6 +477,11 @@ const toKyc = (row: KycRow, updatedBy: string | null): KycRecord => ({
   sourceOfFunds: row.sourceOfFunds ?? '',
   pepMatch: row.pepMatch,
   sanctionsMatch: row.sanctionsMatch,
+  idType: row.idType ?? null,
+  idNumber: row.idNumber ?? '',
+  idExpiry: row.idExpiry ?? '',
+  dateOfBirth: row.dateOfBirth ?? '',
+  idNationality: row.idNationality ?? '',
   updatedAt: row.updatedAt.toISOString(),
   updatedBy: updatedBy ?? '',
 })
