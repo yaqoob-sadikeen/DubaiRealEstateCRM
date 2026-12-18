@@ -244,7 +244,7 @@ describe.skipIf(!enabled)('Push notifications with a real database', () => {
       expect(to('agentA1')[1].body).toContain('(by Person managerA)')
     })
 
-    it('tells the team’s managers about a portal lead that no agent took', async () => {
+    it('gives a portal lead to the team’s manager when routing is off', async () => {
       await subscribe('managerA')
       await subscribe('managerB')
       await as('admin')
@@ -259,8 +259,10 @@ describe.skipIf(!enabled)('Push notifications with a real database', () => {
       )
       expect(response.status).toBe(201)
       await vi.waitFor(() => expect(to('managerA')).toHaveLength(1))
-      expect(to('managerA')[0]).toMatchObject({ title: 'New lead waiting for an agent', body: 'Omar Haddad · Bayut' })
+      expect(to('managerA')[0]).toMatchObject({ title: 'New lead assigned to you', body: 'Omar Haddad · Bayut' })
       expect(to('managerB')).toHaveLength(0)
+      const [row] = await db.select().from(schema.leads).where(eq(schema.leads.name, 'Omar Haddad'))
+      expect(row.assignedAgentId).toBe(people.managerA.id)
     })
   })
 
@@ -325,7 +327,7 @@ describe.skipIf(!enabled)('Push notifications with a real database', () => {
       expect(await scheduler.runReminderPass(NOW)).toBe(0)
     })
 
-    it('sends one morning summary at 08:30 Dubai time with today’s work and team issues for managers', async () => {
+    it('sends one morning summary at 08:30 Dubai time with today’s work', async () => {
       const morning = new Date('2026-12-14T04:35:00Z') // 08:35 Dubai
       await subscribe('agentA1')
       await subscribe('managerA')
@@ -333,15 +335,17 @@ describe.skipIf(!enabled)('Push notifications with a real database', () => {
       await task('agentA1', 'Today', new Date('2026-12-14T08:00:00Z'))
       await task('agentA1', 'Overdue', new Date('2026-12-13T08:00:00Z'))
       await db.insert(schema.leads).values({
-        name: 'Unassigned client',
+        name: 'Manager’s client',
         phone: '+971 50 111 2233',
         source: 'Bayut',
         teamId: teams.A,
+        assignedAgentId: people.managerA.id,
+        nextFollowUp: new Date('2026-12-13T08:00:00Z'),
       })
       expect(await scheduler.runReminderPass(new Date('2026-12-14T04:20:00Z'))).toBe(0) // 08:20: too early
       expect(await scheduler.runReminderPass(morning)).toBe(2)
       expect(to('agentA1')[0]).toMatchObject({ title: 'Good morning, Person', body: 'Today: 1 task. Overdue: 1 task.' })
-      expect(to('managerA')[0].body).toBe('1 lead waiting for an agent.')
+      expect(to('managerA')[0].body).toBe('Overdue: 1 follow-up.')
       expect(to('agentA2')).toHaveLength(0)
       expect(await scheduler.runReminderPass(new Date('2026-12-14T05:00:00Z'))).toBe(0) // once a day
     })

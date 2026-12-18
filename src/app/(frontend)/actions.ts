@@ -14,7 +14,6 @@ import {
   leadProperties,
   leads,
   messageTemplates,
-  privateNotes,
   properties,
   propertyPhotos,
   PROPERTY_MARKETS,
@@ -64,7 +63,6 @@ import type {
   LeadDetailData,
   LeadDocument,
   LeadProperty,
-  PrivateNote,
   PropertyItem,
   TemplateItem,
   ViewingItem,
@@ -106,12 +104,13 @@ const AUDITED_LEAD_FIELDS = [
 ] as const satisfies readonly (keyof typeof leads.$inferSelect)[]
 
 /** The active agent with this id that the current user is allowed to assign. */
+/** Someone this person may give a lead to: an active colleague they can see (or themselves). */
 async function resolveAgent(user: DbUser, agentId: unknown) {
   if (!isUuid(agentId)) return undefined
   const [agent] = await db
     .select()
     .from(users)
-    .where(and(eq(users.id, agentId), eq(users.role, 'agent'), eq(users.active, true), userScope(user)))
+    .where(and(eq(users.id, agentId), eq(users.active, true), userScope(user)))
     .limit(1)
   return agent
 }
@@ -174,24 +173,27 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const existing = isNew ? undefined : await findLeadInScope(user, input.id)
     if (!isNew && !existing) return fail('This lead no longer exists or you no longer have access to it.')
 
-    let agent: DbUser | undefined
-    if (input.agentId != null && input.agentId !== '') {
-      agent = await resolveAgent(user, input.agentId)
-      if (!agent) return fail('Choose an active agent from your team.')
-    } else if (user.role === 'agent') {
-      // Agents only see leads assigned to them, so their leads stay with them.
-      agent = user
+    // Every lead has an owner: the person chosen, or else whoever saves it.
+    let agent: DbUser = user
+    if (input.agentId != null && input.agentId !== '' && String(input.agentId) !== user.id) {
+      const chosen = await resolveAgent(user, input.agentId)
+      if (!chosen) return fail('Choose an active agent or manager from your team.')
+      agent = chosen
     }
 
     // Admins may file leads under any team (taken from the agent when there is one);
     // everyone else works inside their own team.
     const team = isAdmin(user)
-      ? (agent?.teamId ?? existing?.teamId ?? (isUuid(input.teamId) ? input.teamId : null) ?? user.teamId)
+      ? ((agent.role !== 'admin' ? agent.teamId : null) ??
+        existing?.teamId ??
+        (isUuid(input.teamId) ? input.teamId : null) ??
+        user.teamId)
       : user.teamId
     if (!team) return fail('A lead must belong to a team. Select an agent first.')
-    if (agent && agent.teamId !== team) return fail('That agent belongs to a different team.')
+    // Admins see every team, so an admin may own a lead in any team.
+    if (agent.role !== 'admin' && agent.teamId !== team) return fail('That person belongs to a different team.')
 
-    const data = { ...values, assignedAgentId: agent?.id ?? null, teamId: team }
+    const data = { ...values, assignedAgentId: agent.id, teamId: team }
     let id: string
     if (existing) {
       await db.update(leads).set(data).where(and(eq(leads.id, existing.id), leadScope(user)))
@@ -203,7 +205,7 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
           ? await db.select({ name: users.name }).from(users).where(eq(users.id, existing.assignedAgentId)).limit(1)
           : []
         delete changes.assignedAgentId
-        changes.agent = [previous?.name ?? 'Unassigned', agent?.name ?? 'Unassigned']
+        changes.agent = [previous?.name ?? 'Nobody', agent.name]
       }
       if (Object.keys(changes).length) {
         await audit({
@@ -225,12 +227,12 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
         entityType: 'lead',
         entityId: id,
         teamId: team,
-        summary: `Created lead ${values.name}${agent ? `, assigned to ${agent.name}` : ''}`,
+        summary: `Created lead ${values.name}, assigned to ${agent.id === user.id ? 'themselves' : agent.name}`,
       })
     }
     // Tell the agent when someone else gives them the lead.
     const assignee = agent
-    if (assignee && assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
+    if (assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
       const lead = { id, name: values.name, source: values.source }
       pushLater(() => sendPush([assignee.id], messages.leadAssigned(lead, user.name), { kind: 'assignments' }))
     }
@@ -238,7 +240,7 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const saved = await readLead(user, id)
     return {
       ok: true,
-      data: saved ?? { ...input, id, agent: agent?.name ?? 'Unassigned', agentId: agent?.id ?? null },
+      data: saved ?? { ...input, id, agent: agent.name, agentId: agent.id },
     }
   } catch (error) {
     logError('saveLeadAction', error, { userId: user.id })
@@ -352,11 +354,12 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
       seen.add(key)
       return true
     })
-    // Agents keep imported leads; otherwise the team's routing (if on) shares them out.
-    const owners: Array<string | null> = []
+    // Agents keep imported leads; otherwise the team's routing (if on) shares them out,
+    // and with routing off they stay with whoever imports them.
+    const owners: string[] = []
     if (toInsert.length > 0) {
       for (let i = 0; i < toInsert.length; i++) {
-        owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? null))
+        owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? user.id))
       }
       await db.transaction(async (tx) => {
         for (const [index, { values }] of toInsert.entries()) {
@@ -464,32 +467,8 @@ export async function deleteLeadPropertyAction(
 }
 
 // ---------------------------------------------------------------------------
-// Notes, activities and tasks
+// Activities and tasks
 // ---------------------------------------------------------------------------
-
-export async function savePrivateNoteAction(
-  leadId: Lead['id'],
-  bodyValue: string,
-): Promise<ActionResult<PrivateNote>> {
-  const user = await getCurrentAppUser()
-  if (!user) return fail(SESSION_EXPIRED)
-  const limited = throttle(user)
-  if (limited) return limited
-  const body = cleanText(bodyValue, 5000)
-  if (!body) return fail('Enter a private note before saving.')
-
-  try {
-    const lead = await findLeadInScope(user, leadId)
-    if (!lead) return fail(NOT_AVAILABLE)
-    const id = crypto.randomUUID()
-    const createdAt = new Date()
-    await db.insert(privateNotes).values({ id, body, leadId: lead.id, ownerId: user.id, createdAt })
-    return { ok: true, data: { id, body, createdAt: createdAt.toISOString() } }
-  } catch (error) {
-    logError('savePrivateNoteAction', error, { userId: user.id })
-    return fail('The private note could not be saved.')
-  }
-}
 
 /**
  * Logs a call, WhatsApp, email, meeting, viewing or note on a lead. Optionally

@@ -52,7 +52,6 @@ const demoDetail = (leadId: string | number): LeadDetailData => {
           author: 'Demo agent',
         },
       ],
-      notes: [],
       documents: [],
       properties: [],
       canViewDocuments: true,
@@ -113,14 +112,6 @@ export const deleteLeadPropertyAction: typeof server.deleteLeadPropertyAction = 
   const detail = demoDetail(leadId)
   detail.properties = detail.properties.filter((item) => item.id !== propertyId)
   return { ok: true, data: undefined }
-}
-
-export const savePrivateNoteAction: typeof server.savePrivateNoteAction = async (leadId, body) => {
-  if (!demoMode) return server.savePrivateNoteAction(leadId, body)
-  if (!body.trim()) return { ok: false, error: 'Enter a private note before saving.' }
-  const note = { id: localId(), body: body.trim(), createdAt: new Date().toISOString() }
-  demoDetail(leadId).notes.unshift(note)
-  return { ok: true, data: note }
 }
 
 export const saveActivityAction: typeof server.saveActivityAction = async (

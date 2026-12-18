@@ -899,8 +899,12 @@
   grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
   gap: 15px;
 }
-.pipeline-snapshot {
+.pipeline-snapshot,
+.dashboard-grid > .agent-table {
   grid-column: 1/-1;
+}
+.dashboard-grid > .agent-table .agent-row {
+  grid-template-columns: 30px minmax(130px, 220px) 1fr 28px;
 }
 .followup-row {
   width: 100%;
@@ -1125,39 +1129,8 @@
   font-size: 12.5px;
   font-weight: 700;
 }
-.unassigned-row {
-  min-height: 62px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.unassigned-row:last-child {
-  border-bottom: 0;
-}
 .flag {
   font-size: 18px;
-}
-.unassigned-row div {
-  flex: 1;
-}
-.unassigned-row button > strong,
-.unassigned-row button > span {
-  display: block;
-}
-.unassigned-row strong {
-  font-size: 12.5px;
-}
-.unassigned-row button > span {
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 4px;
-}
-.unassigned-row .outline-btn {
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
 }
 
 .inline-agent-select,
@@ -3425,7 +3398,8 @@
   .dashboard-grid {
     grid-template-columns: 1fr;
   }
-  .pipeline-snapshot {
+  .pipeline-snapshot,
+  .dashboard-grid > .agent-table {
     grid-column: auto;
   }
   .pipeline-legend {
@@ -4363,49 +4337,11 @@
     font-size: 8px;
   }
 
-  .m-manager-mobile-panel {
-    margin-top: 18px;
-    padding: 18px;
-  }
 
-  .m-manager-lead-row {
-    min-height: 64px;
-    border-top: 1px solid var(--m-line);
-    display: grid;
-    grid-template-columns: 34px 1fr auto;
-    gap: 9px;
-    align-items: center;
-  }
 
-  .m-manager-lead-row > button {
-    min-height: 44px;
-    border: 0;
-    color: var(--m-text);
-    background: transparent;
-    text-align: left;
-  }
 
-  .m-manager-lead-row > button strong,
-  .m-manager-lead-row > button small {
-    display: block;
-  }
 
-  .m-manager-lead-row > button small {
-    margin-top: 3px;
-    color: var(--m-muted);
-    font-size: 9px;
-  }
 
-  .m-manager-lead-row > select {
-    max-width: 112px;
-    min-height: 42px;
-    border: 1px solid var(--m-line);
-    border-radius: 8px;
-    color: var(--m-gold);
-    background: var(--m-card);
-    font-size: 11px;
-    font-weight: 700;
-  }
 
   .m-search {
     height: 50px;
@@ -7311,36 +7247,6 @@
   font-size: 11px;
   font-weight: 700;
 }
-.private-notes,
-.m-private-notes {
-  display: grid;
-  gap: 16px;
-}
-.private-notes > div,
-.m-private-notes > div {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-.private-notes span,
-.m-private-notes span {
-  display: grid;
-  gap: 3px;
-}
-.private-notes small,
-.m-private-notes small {
-  color: var(--muted);
-}
-.private-notes textarea,
-.m-private-notes textarea {
-  min-height: 190px;
-  resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 14px;
-  background: transparent;
-  color: inherit;
-}
 .feature-form,
 .developer-folders {
   display: grid;
@@ -8170,4 +8076,14 @@
   height: 88px;
   margin: 0 auto;
   font-size: 24px;
+}
+
+/* Swipe-left actions: "Mark as lost" and the reason prompt. */
+.mobile-app .m-action-menu > button.m-action-danger {
+  color: var(--tone-red-fg);
+}
+.mobile-app .m-sheet-hint {
+  margin: 0 0 4px;
+  color: var(--m-muted);
+  font-size: 13px;
 }

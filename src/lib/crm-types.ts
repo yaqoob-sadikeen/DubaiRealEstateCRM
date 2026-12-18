@@ -10,8 +10,6 @@ export type LeadActivity = {
   author: string
 }
 
-export type PrivateNote = { id: string; body: string; createdAt: string }
-
 export type LeadDocument = {
   id: string
   title: string
@@ -28,7 +26,6 @@ export type LeadProperty = { id: string; name: string; detail: string; price: st
 /** Everything shown on one lead's detail screen beyond the lead itself. */
 export type LeadDetailData = {
   activities: LeadActivity[]
-  notes: PrivateNote[]
   documents: LeadDocument[]
   properties: LeadProperty[]
   /** Whether this person may open documents (admins and managers). */

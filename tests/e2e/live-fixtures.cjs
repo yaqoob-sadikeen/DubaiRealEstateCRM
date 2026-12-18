@@ -95,7 +95,7 @@ async function setup() {
   const leads = {
     L1: await lead('Test Lead A1', 'A', 'agentA1'),
     L2: await lead('Test Lead A2', 'A', 'agentA2'),
-    L3: await lead('Test Lead A-unassigned', 'A', null),
+    L3: await lead('Test Lead A-manager', 'A', 'managerA'),
     L4: await lead('Test Lead B', 'B', 'agentB'),
   }
   const task = (title, teamKey, assignee, leadId) =>

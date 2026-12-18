@@ -106,7 +106,7 @@ describe.skipIf(!enabled)('Phase 2 with a real database', () => {
       currency: 'AED',
       purpose: 'Investment',
       financing: 'Unknown',
-      agent: 'Unassigned',
+      agent: '',
       agentId: null,
       ...over,
     }) as never

@@ -49,3 +49,29 @@ export async function pickAgentForTeam(teamId: string): Promise<DbUser | null> {
     return chosen
   })
 }
+
+/**
+ * Who owns a new lead nobody else took: the team's manager (first by name), or the
+ * first admin when the team has no active manager. Leads are never left unassigned.
+ */
+export async function fallbackOwnerForTeam(teamId: string): Promise<DbUser | null> {
+  const [manager] = await db
+    .select()
+    .from(users)
+    .where(and(eq(users.teamId, teamId), eq(users.role, 'manager'), eq(users.active, true)))
+    .orderBy(asc(users.name), asc(users.id))
+    .limit(1)
+  if (manager) return manager
+  const [admin] = await db
+    .select()
+    .from(users)
+    .where(and(eq(users.role, 'admin'), eq(users.active, true)))
+    .orderBy(asc(users.createdAt), asc(users.id))
+    .limit(1)
+  return admin ?? null
+}
+
+/** The team's routing choice for a new lead, or the team's manager when routing is off. */
+export async function pickOwnerForTeam(teamId: string): Promise<DbUser | null> {
+  return (await pickAgentForTeam(teamId)) ?? (await fallbackOwnerForTeam(teamId))
+}

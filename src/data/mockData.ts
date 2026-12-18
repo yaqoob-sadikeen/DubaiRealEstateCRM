@@ -38,7 +38,7 @@ export type Lead = {
   budgetMin?: number | null
   currency: 'AED' | 'USD' | 'GBP' | 'EUR' | 'INR' | 'LKR'
   purpose: 'End-use' | 'Investment' | 'Both'
-  /** Display name of the assigned agent, or "Unassigned". */
+  /** Display name of the person the lead is assigned to (an agent, manager or admin). */
   agent: string
   agentId?: string | number | null
   teamId?: string | number | null
@@ -301,7 +301,7 @@ const baseLeads: Array<
     2750000,
     'AED',
     'End-use',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Dubai Hills',
     'Hindi',
   ],
@@ -399,7 +399,7 @@ const baseLeads: Array<
     1250000,
     'AED',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'JVC',
     'Gujarati',
   ],
@@ -441,7 +441,7 @@ const baseLeads: Array<
     29000000,
     'INR',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Business Bay',
     'Hindi',
   ],
@@ -483,7 +483,7 @@ const baseLeads: Array<
     145000000,
     'LKR',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Dubai South',
     'Sinhala',
   ],
@@ -511,7 +511,7 @@ const baseLeads: Array<
     5200000,
     'AED',
     'End-use',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Meydan',
     'Arabic',
   ],

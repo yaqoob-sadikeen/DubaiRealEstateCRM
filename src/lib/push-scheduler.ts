@@ -19,7 +19,7 @@ import {
   viewings,
   type DbUser,
 } from '@/db/schema'
-import { dealScope, isAdminOrManager, leadScope } from '@/lib/access'
+import { dealScope } from '@/lib/access'
 import { addDaysToKey, dubaiDayKey, dubaiDayStart } from '@/lib/dubai-time'
 import { logError, logWarn } from '@/lib/log'
 import {
@@ -197,21 +197,6 @@ export async function summaryCounts(user: DbUser, now: Date = new Date()): Promi
           ),
         ),
     ),
-    unassigned: isAdminOrManager(user)
-      ? await number(
-          db
-            .select({ value: count() })
-            .from(leads)
-            .where(
-              and(
-                leadScope(user),
-                isNull(leads.assignedAgentId),
-                isNull(leads.archivedAt),
-                notInArray(leads.stage, [...CLOSED_STAGES]),
-              ),
-            ),
-        )
-      : 0,
   }
 }
 

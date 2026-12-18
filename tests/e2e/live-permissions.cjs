@@ -44,12 +44,12 @@ async function session(key) {
 const expectations = {
   admin: {
     role: 'Admin',
-    leads: ['Test Lead A1', 'Test Lead A2', 'Test Lead A-unassigned', 'Test Lead B'],
+    leads: ['Test Lead A1', 'Test Lead A2', 'Test Lead A-manager', 'Test Lead B'],
     tasks: ['Test Task A1', 'Test Task A2', 'Test Task B', 'Test Task A1 on A2 lead'],
   },
   managerA: {
     role: 'Manager',
-    leads: ['Test Lead A1', 'Test Lead A2', 'Test Lead A-unassigned'],
+    leads: ['Test Lead A1', 'Test Lead A2', 'Test Lead A-manager'],
     tasks: ['Test Task A1', 'Test Task A2', 'Test Task A1 on A2 lead'],
     members: ['Test admin', 'Test managerA', 'Test agentA1', 'Test agentA2', 'Test inactive'],
   },

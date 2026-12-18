@@ -27,6 +27,7 @@ const DEMO = [
   'demo-layout.cjs',
   'demo-mobile-day.cjs',
   'demo-profile.cjs',
+  'demo-ownership.cjs',
 ]
 // Each live suite starts from fresh test accounts.
 const LIVE = ['live-permissions.cjs', 'live-workflows.cjs', 'live-realestate.cjs', 'live-deals.cjs', 'live-notifications.cjs', 'live-profile.cjs']

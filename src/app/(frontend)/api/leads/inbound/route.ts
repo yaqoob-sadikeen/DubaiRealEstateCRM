@@ -14,8 +14,8 @@
 import { and, eq, isNull, or } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { db } from '@/db'
-import { activities, integrationKeys, leads, users } from '@/db/schema'
-import { pickAgentForTeam } from '@/lib/assignment'
+import { activities, integrationKeys, leads } from '@/db/schema'
+import { pickOwnerForTeam } from '@/lib/assignment'
 import { audit } from '@/lib/audit'
 import { parseAmount } from '@/lib/csv-import'
 import { hashKey } from '@/lib/integration-keys'
@@ -140,7 +140,8 @@ export async function POST(request: Request) {
       return reply(200, { ok: true, leadId: existing.id, duplicate: true })
     }
 
-    const agent = await pickAgentForTeam(integration.teamId)
+    // The team's routing picks an agent; with routing off the team's manager owns it.
+    const agent = await pickOwnerForTeam(integration.teamId)
     const id = crypto.randomUUID()
     await db.insert(leads).values({ id, ...values, assignedAgentId: agent?.id ?? null, teamId: integration.teamId })
     await db.insert(activities).values({
@@ -161,23 +162,9 @@ export async function POST(request: Request) {
       summary: `New lead ${values.name} via ${integration.name}${agent ? `, assigned to ${agent.name}` : ''}`,
     })
     const notice = { id, name: values.name, source: values.source }
-    const teamId = integration.teamId
-    pushLater(async () => {
-      if (agent) return sendPush([agent.id], messages.leadAssigned(notice), { kind: 'assignments' })
-      // Nobody took it: tell the team's managers (or the admins when the team has none).
-      const managers = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.teamId, teamId), eq(users.role, 'manager'), eq(users.active, true)))
-      const admins = managers.length
-        ? []
-        : await db.select({ id: users.id }).from(users).where(and(eq(users.role, 'admin'), eq(users.active, true)))
-      return sendPush(
-        [...managers, ...admins].map((person) => person.id),
-        messages.leadWaiting(notice),
-        { kind: 'assignments' },
-      )
-    })
+    if (agent) {
+      pushLater(() => sendPush([agent.id], messages.leadAssigned(notice), { kind: 'assignments' }))
+    }
     return reply(201, { ok: true, leadId: id, duplicate: false, assignedTo: agent?.name ?? null })
   } catch (error) {
     logError('inboundLead', error, { integrationId: integration.id })

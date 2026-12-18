@@ -214,7 +214,7 @@ export function DealRow({ deal, onOpen }: { deal: DealItem; onOpen: () => void }
         {!deal.kycComplete && isOpenDeal(deal) && <Pill tone="amber">KYC incomplete</Pill>}
       </span>
       <span className="text-xs !text-[var(--ui-muted)]">
-        {deal.leadName} · {DEAL_TYPE_LABELS[deal.dealType]} · {deal.agentName || 'Unassigned'}
+        {deal.leadName} · {DEAL_TYPE_LABELS[deal.dealType]} · {deal.agentName || '—'}
       </span>
       <span className="flex flex-wrap gap-x-4 text-xs">
         <span>
@@ -347,7 +347,7 @@ export function DealDetail({
             <Fact label="Commission" value={`${aed(deal.commissionAED)} (${deal.commissionPct}%)`} />
             <Fact label={`Agent share (${deal.agentSharePct}%)`} value={aed(agentCommission(deal))} />
             <Fact label="Commission received" value={aed(deal.commissionReceivedAED)} />
-            <Fact label="Agent" value={deal.agentName || 'Unassigned'} />
+            <Fact label="Agent" value={deal.agentName || '—'} />
             <Fact label="Property" value={deal.propertyTitle || '—'} />
             <Fact label="Payment method" value={deal.paymentMethod ? PAYMENT_METHOD_LABELS[deal.paymentMethod] : '—'} />
             <Fact label="Expected closing" value={dateOnly(deal.expectedCloseAt)} />

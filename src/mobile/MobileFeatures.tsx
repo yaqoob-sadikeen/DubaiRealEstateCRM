@@ -281,7 +281,7 @@ function Notifications({
             key={item.id}
           >
             <span className="m-feature-icon">
-              <Icon name={item.kind.includes('task') ? 'check' : item.kind === 'unassigned' ? 'users' : 'phone'} />
+              <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
             </span>
             <span>
               <strong>{item.title}</strong>

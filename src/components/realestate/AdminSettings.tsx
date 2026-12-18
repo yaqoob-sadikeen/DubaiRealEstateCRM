@@ -101,7 +101,7 @@ export function TemplatesEditor({
 }
 
 const MODES: Array<[AssignmentMode, string, string]> = [
-  ['off', 'Off', 'New portal leads stay unassigned for a manager to assign.'],
+  ['off', 'Off', 'New portal leads go to the team’s manager, who can pass them to an agent.'],
   ['round-robin', 'Round-robin', 'Agents take turns, one lead each.'],
   ['least-busy', 'Least busy', 'The agent with the fewest open leads gets the next one.'],
 ]

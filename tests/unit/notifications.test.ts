@@ -78,23 +78,22 @@ describe('messages', () => {
 })
 
 describe('morning summary', () => {
-  const none = { viewingsToday: 0, tasksToday: 0, followUpsToday: 0, tasksOverdue: 0, followUpsOverdue: 0, paymentsOverdue: 0, unassigned: 0 }
+  const none = { viewingsToday: 0, tasksToday: 0, followUpsToday: 0, tasksOverdue: 0, followUpsOverdue: 0, paymentsOverdue: 0 }
 
   it('says nothing when there is nothing to do', () => {
     expect(summaryMessage('Aisha Khan', none)).toBeNull()
   })
 
-  it('lists today, overdue and waiting leads with correct plurals', () => {
+  it('lists today and overdue work with correct plurals', () => {
     const message = summaryMessage('Aisha Khan', {
       ...none,
       viewingsToday: 2,
       tasksToday: 1,
       tasksOverdue: 3,
       paymentsOverdue: 1,
-      unassigned: 4,
     })
     expect(message?.title).toBe('Good morning, Aisha')
-    expect(message?.body).toBe('Today: 2 viewings, 1 task. Overdue: 3 tasks, 1 client payment. 4 leads waiting for an agent.')
+    expect(message?.body).toBe('Today: 2 viewings, 1 task. Overdue: 3 tasks, 1 client payment.')
   })
 })
 

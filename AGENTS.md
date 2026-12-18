@@ -12,7 +12,7 @@ Figma Make; do not reintroduce either.
 - `drizzle/` – generated SQL migrations. Never edit an applied migration.
 - `src/lib/access.ts` – who-can-see-what scopes. **Every** query for CRM data
   must include the matching scope (`leadScope`, `taskScope`, `dealScope`, `documentScope`,
-  `userScope`, `privateNoteScope`, ...).
+  `userScope`, ...).
 - `src/lib/app-auth.ts` – `getCurrentAppUser()`; staff records live in MySQL
   and are linked to Firebase by `firebase_uid` (or verified email on first sign-in).
 - `src/app/(frontend)/api/app-auth/session` – exchanges a Firebase ID token

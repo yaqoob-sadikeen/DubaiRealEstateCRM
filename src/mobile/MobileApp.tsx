@@ -7,7 +7,6 @@ import {
   deleteLeadPropertyAction,
   saveActivityAction,
   saveLeadPropertyAction,
-  savePrivateNoteAction,
   saveTaskAction,
   setTaskStatusAction,
   uploadProtectedDocumentAction,
@@ -43,9 +42,10 @@ import {
 } from '../data/mockData'
 import { CalendarView, FeatureKey, FeaturePage, LeadBoard, MobileMore } from './MobileFeatures'
 import {
+  assignableMembers,
   dashboardStats,
-  isUnassigned,
   openTasksByAssignee,
+  ownerLabel,
   regroupTasks,
   sourceCounts,
   stageCounts,
@@ -101,7 +101,7 @@ import {
 import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
-type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | null
+type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | 'lost' | null
 type LeadFilters = { stage: string; source: string; agentId: string; overdue: boolean }
 
 type MobileAppProps = {
@@ -177,12 +177,11 @@ const ACTIVITY_ICONS: Record<ActivityKind, string> = {
 }
 
 const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
-const activeAgents = (members: TeamMember[]) =>
-  members.filter((member) => member.role === 'Agent' && member.active).sort((a, b) => a.name.localeCompare(b.name))
-const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+/** Copies a team member's identity onto a lead as its owner. */
+const withAgent = (lead: Lead, member: TeamMember): Lead => ({
   ...lead,
-  agent: member?.name ?? 'Unassigned',
-  agentId: member?.id ?? null,
+  agent: member.name,
+  agentId: member.id,
 })
 const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
 const telLink = (lead: Lead) => `tel:${lead.phone.replace(/\s/g, '')}`
@@ -214,7 +213,7 @@ function MobileAvatar({ name, src }: { name: string; src?: string | null }) {
   return <PersonAvatar name={name} src={src} className="m-avatar" />
 }
 
-/** Agent dropdown keyed by id. */
+/** Who a lead is assigned to (an agent, a manager or yourself), keyed by id. Every lead has someone. */
 function MobileAgentSelect({
   value,
   agents,
@@ -223,10 +222,10 @@ function MobileAgentSelect({
 }: {
   value: string | number | null | undefined
   agents: TeamMember[]
-  onChange: (agent: TeamMember | null) => void
+  onChange: (agent: TeamMember) => void
   label: string
 }) {
-  const options = activeAgents(agents)
+  const options = assignableMembers(agents)
   const current = value != null ? String(value) : ''
   return (
     <div className="m-agent-picker">
@@ -234,16 +233,23 @@ function MobileAgentSelect({
       <select
         aria-label={label}
         value={current}
-        onChange={(event) => onChange(options.find((m) => String(m.id) === event.target.value) ?? null)}
+        onChange={(event) => {
+          const member = options.find((m) => String(m.id) === event.target.value)
+          if (member) onChange(member)
+        }}
         className="min-w-0 flex-1 bg-transparent outline-none"
       >
-        <option value="">Unassigned</option>
+        {!current && (
+          <option value="" disabled>
+            Choose who owns this lead
+          </option>
+        )}
         {current && !options.some((m) => String(m.id) === current) && (
-          <option value={current}>Current agent (inactive)</option>
+          <option value={current}>Current owner (inactive)</option>
         )}
         {options.map((member) => (
           <option value={String(member.id)} key={member.id}>
-            {member.name}
+            {ownerLabel(member, options)}
           </option>
         ))}
       </select>
@@ -524,7 +530,6 @@ function MobileHome({
   pins,
   openLead,
   onToggleTask,
-  onAssign,
   goTo,
 }: {
   leads: Lead[]
@@ -537,7 +542,6 @@ function MobileHome({
   agents: TeamMember[]
   pins: string[]
   openLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: TeamMember | null) => void
   goTo: (page: MobilePage) => void
 }) {
   const stats = dashboardStats(leads, new Date(), viewings)
@@ -546,8 +550,6 @@ function MobileHome({
   const bySource = sourceCounts(leads, sources)
   const maxSource = Math.max(1, ...bySource.bySource.map((s) => s.count))
   const pinned = pins.map((id) => leads.find((lead) => String(lead.id) === id)).filter(Boolean) as Lead[]
-  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Won' && lead.stage !== 'Lost')
-  const assignable = activeAgents(agents)
   return (
     <div className="m-page">
       {leads.length === 0 && (
@@ -650,40 +652,6 @@ function MobileHome({
           ))}
         </div>
       </section>
-      {role !== 'Agent' && (
-        <section className="m-card m-manager-mobile-panel">
-          <div className="m-card-title">
-            <div>
-              <h2>Unassigned leads</h2>
-              <p>{unassigned.length} waiting for an agent</p>
-            </div>
-          </div>
-          {unassigned.length === 0 && <p className="px-1 py-2 text-sm text-[var(--m-muted)]">All assigned.</p>}
-          {unassigned.slice(0, 6).map((lead) => (
-            <div className="m-manager-lead-row" key={lead.id}>
-              <span className="m-flag">{lead.flag}</span>
-              <button onClick={() => openLead(lead)}>
-                <strong>{lead.name}</strong>
-                <small>{lead.source}</small>
-              </button>
-              <select
-                aria-label={`Assign ${lead.name}`}
-                value=""
-                onChange={(event) =>
-                  onAssign(lead, assignable.find((m) => String(m.id) === event.target.value) ?? null)
-                }
-              >
-                <option value="">Assign…</option>
-                {assignable.map((member) => (
-                  <option value={String(member.id)} key={member.id}>
-                    {member.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
-        </section>
-      )}
       <InstallBanner />
     </div>
   )
@@ -801,7 +769,6 @@ function MobileLeads({
     const matchesView =
       view === 'All' ||
       (view === 'My leads' && sameId(lead.agentId, currentUserId)) ||
-      (view === 'Unassigned' && isUnassigned(lead)) ||
       (view === 'Overdue' && lead.overdue)
     const matchesFilters =
       (filters.stage === 'All stages' || lead.stage === filters.stage) &&
@@ -880,7 +847,7 @@ function MobileLeads({
             </button>
           </div>
           <div className="m-view-chips">
-            {['All', 'My leads', ...(role !== 'Agent' ? ['Unassigned'] : []), 'Overdue'].map((item) => (
+            {['All', 'My leads', 'Overdue'].map((item) => (
               <button className={view === item ? 'active' : ''} onClick={() => setView(item)} key={item}>
                 {item}
               </button>
@@ -966,7 +933,6 @@ function MobileLeadDetail({
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentType, setDocumentType] = useState('passport')
   const [uploading, setUploading] = useState(false)
-  const [privateNote, setPrivateNote] = useState('')
   const leadTasks = tasks.filter((task) => sameId(task.leadId, lead.id))
   const canManage = role !== 'Agent'
 
@@ -1058,7 +1024,7 @@ function MobileLeadDetail({
         </div>
       </header>
       <div className="m-segmented" role="tablist">
-        {['Overview', 'Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((item) => (
+        {['Overview', 'Timeline', 'Viewings', 'Tasks', 'Documents'].map((item) => (
           <button
             role="tab"
             aria-selected={tab === item}
@@ -1095,17 +1061,12 @@ function MobileLeadDetail({
             </section>
             {canManage && (
               <label className="m-mobile-assignment">
-                <span>Assigned agent</span>
+                <span>Assigned to</span>
                 <MobileAgentSelect
-                  label="Assigned agent"
+                  label="Assigned to"
                   value={lead.agentId}
                   agents={agents}
-                  onChange={(member) =>
-                    void onSaveLead(
-                      withAgent(lead, member),
-                      member ? `Assigned to ${member.name}` : 'Agent access removed',
-                    )
-                  }
+                  onChange={(member) => void onSaveLead(withAgent(lead, member), `Assigned to ${member.name}`)}
                 />
               </label>
             )}
@@ -1313,42 +1274,6 @@ function MobileLeadDetail({
                   </small>
                 </span>
               </label>
-            ))}
-          </section>
-        )}
-        {tab === 'Notes' && (
-          <section className="m-card m-private-notes">
-            <div>
-              <Icon name="lock" />
-              <span>
-                <strong>Private notes</strong>
-                <small>Only you can read these.</small>
-              </span>
-            </div>
-            <textarea
-              value={privateNote}
-              onChange={(event) => setPrivateNote(event.target.value)}
-              placeholder="Keep personal context and reminders for this lead…"
-            />
-            <button
-              className="m-primary"
-              disabled={!online}
-              onClick={async () => {
-                if (!privateNote.trim()) return notify('Write a note first')
-                const result = await savePrivateNoteAction(lead.id, privateNote)
-                if (!result.ok) return notify(result.error)
-                setPrivateNote('')
-                setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
-                notify('Private note saved')
-              }}
-            >
-              Save private note
-            </button>
-            {detail?.notes.map((note) => (
-              <article key={note.id} className="mt-3 rounded-xl border border-[var(--m-line)] p-3">
-                <p className="whitespace-pre-wrap text-sm">{note.body}</p>
-                <small className="text-[11px] text-[var(--m-muted)]">{formatDateTime(note.createdAt)}</small>
-              </article>
             ))}
           </section>
         )}
@@ -1655,13 +1580,11 @@ function MobilePipeline({
         {role !== 'Agent' && (
           <select value={agentId} onChange={(event) => setAgentId(event.target.value)} aria-label="Filter by agent">
             <option value="">All agents</option>
-            {agents
-              .filter((member) => member.role === 'Agent')
-              .map((member) => (
-                <option value={String(member.id)} key={member.id}>
-                  {member.name}
-                </option>
-              ))}
+            {assignableMembers(agents).map((member, _, all) => (
+              <option value={String(member.id)} key={member.id}>
+                {ownerLabel(member, all)}
+              </option>
+            ))}
           </select>
         )}
         <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="Filter by source">
@@ -1967,8 +1890,7 @@ function MobileSettings({
             <div className="m-terms-copy">
               Client information is visible only to signed-in staff with the right role: agents see their own
               leads, managers their team’s, and admins everything. Client documents can only be opened by managers
-              and the admin, and every opening is recorded in the audit log. Private notes are visible only to the
-              person who wrote them.
+              and the admin, and every opening is recorded in the audit log.
             </div>
           )}
         </div>
@@ -2361,7 +2283,7 @@ function LeadFormSheet({
   const [bedrooms, setBedrooms] = useState(lead && lead.bedrooms !== 'Not specified' ? lead.bedrooms : '')
   const [goldenVisa, setGoldenVisa] = useState(lead?.goldenVisa ?? false)
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUserId : (lead?.agentId ?? null),
+    role === 'Agent' ? currentUserId : (lead?.agentId ?? currentUserId),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -2383,7 +2305,9 @@ function LeadFormSheet({
             return setError('This looks like an existing lead. Tap “Add lead” again to add it anyway.')
           }
           const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
-          const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+          // Nobody chosen: the lead stays with whoever adds it.
+          const ownerId = agentId ?? currentUserId
+          const agent = agents.find((member) => sameId(member.id, ownerId))
           const base: Lead =
             lead ??
             ({
@@ -2415,8 +2339,8 @@ function LeadFormSheet({
             area,
             bedrooms,
             goldenVisa,
-            agent: agent?.name ?? 'Unassigned',
-            agentId: agent?.id ?? (role === 'Agent' ? currentUserId : null),
+            agent: agent?.name ?? lead?.agent ?? '',
+            agentId: ownerId,
           })
           setSaving(false)
           if (result) setError(result)
@@ -2491,12 +2415,12 @@ function LeadFormSheet({
         </div>
         {role !== 'Agent' && (
           <label>
-            Assigned agent
+            Assigned to
             <MobileAgentSelect
-              label="Assigned agent"
+              label="Assigned to"
               value={agentId}
               agents={agents}
-              onChange={(member) => setAgentId(member?.id ?? null)}
+              onChange={(member) => setAgentId(member.id)}
             />
           </label>
         )}
@@ -2959,9 +2883,6 @@ export default function MobileApp({
             pins={pins}
             openLead={(lead) => setSelectedId(lead.id)}
             onToggleTask={(task) => void toggleTask(task)}
-            onAssign={(lead, agent) =>
-              void persist(withAgent(lead, agent), agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`)
-            }
             goTo={navigate}
           />
         )}
@@ -3115,13 +3036,11 @@ export default function MobileApp({
                   onChange={(event) => setFilters({ ...filters, agentId: event.target.value })}
                 >
                   <option value="">All agents</option>
-                  {teamMembers
-                    .filter((member) => member.role === 'Agent')
-                    .map((member) => (
-                      <option value={String(member.id)} key={member.id}>
-                        {member.name}
-                      </option>
-                    ))}
+                  {assignableMembers(teamMembers).map((member, _, all) => (
+                    <option value={String(member.id)} key={member.id}>
+                      {ownerLabel(member, all)}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
@@ -3174,12 +3093,9 @@ export default function MobileApp({
                 aria-label="Change stage"
                 onChange={async (event) => {
                   const stage = event.target.value as Stage
+                  if (stage === 'Lost') return setSheet('lost')
                   setSheet(null)
-                  if (stage === 'Lost') {
-                    setSelectedId(actionLead.id)
-                    return
-                  }
-                  await persist({ ...actionLead, stage }, `Moved ${actionLead.name} to ${stage}`)
+                  await persist({ ...actionLead, stage, lostReason: null }, `Moved ${actionLead.name} to ${stage}`)
                 }}
               >
                 <option value="" disabled>
@@ -3202,6 +3118,41 @@ export default function MobileApp({
             >
               <Icon name="calendar" /> Snooze follow-up to tomorrow
             </button>
+            {actionLead.stage === 'Lost' ? (
+              <button
+                onClick={async () => {
+                  setSheet(null)
+                  await persist({ ...actionLead, stage: 'Contacted', lostReason: null }, `${actionLead.name} reopened`)
+                }}
+              >
+                <Icon name="pipeline" /> Reopen lead
+              </button>
+            ) : (
+              <button className="m-action-danger" onClick={() => setSheet('lost')}>
+                <Icon name="x" /> Mark as lost
+              </button>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+      {sheet === 'lost' && actionLead && (
+        <BottomSheet title={`Mark ${actionLead.name} as lost`} onClose={() => setSheet(null)}>
+          <p className="m-sheet-hint">Why was this lead lost?</p>
+          <div className="m-action-menu">
+            {LOST_REASONS.map((reason) => (
+              <button
+                key={reason}
+                onClick={async () => {
+                  const saved = await persist(
+                    { ...actionLead, stage: 'Lost', lostReason: reason },
+                    `${actionLead.name} marked lost · ${reason}`,
+                  )
+                  if (saved) setSheet(null)
+                }}
+              >
+                {reason}
+              </button>
+            ))}
           </div>
         </BottomSheet>
       )}

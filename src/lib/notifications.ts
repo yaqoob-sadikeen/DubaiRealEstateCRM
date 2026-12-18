@@ -135,12 +135,6 @@ export const messages = {
     url: '/?page=leads',
     tag: 'lead-import',
   }),
-  leadWaiting: (lead: { id: string; name: string; source: string }): PushPayload => ({
-    title: 'New lead waiting for an agent',
-    body: `${lead.name} · ${lead.source}`,
-    url: leadUrl(lead.id),
-    tag: `lead-${lead.id}`,
-  }),
   viewingBooked: (
     viewing: { leadId: string; leadName: string; place: string; at: Date },
     by: string,
@@ -168,8 +162,6 @@ export type SummaryCounts = {
   tasksOverdue: number
   followUpsOverdue: number
   paymentsOverdue: number
-  /** Managers and admins only. */
-  unassigned: number
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
@@ -189,7 +181,6 @@ export function summaryMessage(name: string, counts: SummaryCounts): PushPayload
   const parts = [
     today.length ? `Today: ${today.join(', ')}.` : '',
     overdue.length ? `Overdue: ${overdue.join(', ')}.` : '',
-    counts.unassigned ? `${plural(counts.unassigned, 'lead')} waiting for an agent.` : '',
   ].filter(Boolean)
   if (!parts.length) return null
   const first = name.trim().split(/\s+/)[0] || 'there'

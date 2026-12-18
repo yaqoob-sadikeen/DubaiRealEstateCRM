@@ -127,8 +127,8 @@ To restore: stop the app, then `npm run db:restore -- backups/<folder>`.
 - Sign-in with Firebase (Google or verified email/password); new sign-ups wait
   for an admin. Sessions are httpOnly cookies, revoked on sign-out.
 - Every query is filtered by role (`src/lib/access.ts`): agents see their own
-  leads, managers their team, admins everything. Private notes are owner-only;
-  client documents open for managers and admins only.
+  leads, managers their team, admins everything. Client documents open for
+  managers and admins only.
 - An append-only **audit log** records sign-ins, lead changes, assignments,
   archiving, imports, document uploads and every document opening. Admins can
   read it under Settings → Audit log (desktop) or More → Audit log (mobile).

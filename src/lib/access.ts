@@ -7,7 +7,6 @@ import {
   crmTasks,
   deals,
   leads,
-  privateNotes,
   properties,
   protectedDocuments,
   users,
@@ -67,10 +66,6 @@ export function documentScope(user: DbUser): SQL | undefined {
   return eq(protectedDocuments.teamId, user.teamId)
 }
 
-/** Private notes: only the person who wrote them, whatever their role. */
-export function privateNoteScope(user: DbUser): SQL {
-  return eq(privateNotes.ownerId, user.id)
-}
 
 /** Staff directory: admins everyone; managers their team; agents themselves. */
 export function userScope(user: DbUser): SQL | undefined {

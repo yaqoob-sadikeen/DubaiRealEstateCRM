@@ -112,7 +112,7 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
       currency: 'AED',
       purpose: 'Investment',
       financing: 'Unknown',
-      agent: 'Unassigned',
+      agent: '',
       agentId: null,
       ...over,
     }) as never
@@ -139,6 +139,17 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
   it('keeps an agent’s new lead assigned to them', async () => {
     const lead = await createAs('agentA1')
     expect(lead.agentId).toBe(people.agentA1.id)
+  })
+
+  it('gives a manager’s new lead to the manager unless they pick someone', async () => {
+    const own = await createAs('managerA')
+    expect(own.agentId).toBe(people.managerA.id)
+    const picked = await createAs('managerA', { agentId: people.agentA1.id })
+    expect(picked.agentId).toBe(people.agentA1.id)
+    // Clearing the owner is not possible: the lead goes back to whoever saves it.
+    as('managerA')
+    const cleared = await actions.saveLeadAction({ ...picked, agentId: null })
+    expect(cleared.ok && cleared.data.agentId).toBe(people.managerA.id)
   })
 
   it('validates lead fields on the server', async () => {
@@ -176,7 +187,7 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
     const entries = await db.select().from(schema.auditLog)
     const update = entries.find((entry) => entry.action === 'lead.update')
     expect(entries.some((entry) => entry.action === 'lead.create')).toBe(true)
-    expect(update?.changes).toMatchObject({ stage: ['new', 'contacted'], agent: ['Unassigned', 'Person agentA1'] })
+    expect(update?.changes).toMatchObject({ stage: ['new', 'contacted'], agent: ['Person managerA', 'Person agentA1'] })
     expect(update?.ip).toBe('10.0.0.1')
   })
 
@@ -203,16 +214,6 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
     expect(result.ok && result.data).toMatchObject({ created: 1 })
     expect(result.ok && result.data.duplicates).toHaveLength(2)
     expect(result.ok && result.data.errors).toEqual([{ row: 5, message: expect.stringMatching(/name/) }])
-  })
-
-  it('keeps private notes private, even from managers', async () => {
-    const lead = await createAs('agentA1')
-    as('agentA1')
-    expect((await actions.savePrivateNoteAction(lead.id, 'Only mine')).ok).toBe(true)
-    const own = await data.loadLeadDetail(people.agentA1, String(lead.id))
-    const manager = await data.loadLeadDetail(people.managerA, String(lead.id))
-    expect(own?.notes.map((n) => n.body)).toEqual(['Only mine'])
-    expect(manager?.notes).toEqual([])
   })
 
   it('gives document links to managers but not agents', async () => {

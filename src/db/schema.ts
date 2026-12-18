@@ -227,6 +227,7 @@ export const activities = mysqlTable(
   ],
 )
 
+/** No longer used by the app (private notes were removed); kept so notes already written are not lost. */
 export const privateNotes = mysqlTable(
   'private_notes',
   {

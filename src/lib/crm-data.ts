@@ -12,7 +12,6 @@ import {
   leadProperties,
   leads,
   messageTemplates,
-  privateNotes,
   properties,
   propertyPhotos,
   protectedDocuments,
@@ -26,7 +25,6 @@ import {
   dealScope,
   documentScope,
   leadScope,
-  privateNoteScope,
   taskScope,
   userScope,
   viewingScope,
@@ -143,7 +141,7 @@ export function toLead(
     budgetMin: lead.budgetMin,
     currency: lead.currency as Lead['currency'],
     purpose: titleCase(lead.purpose || 'investment') as Lead['purpose'],
-    agent: agentName || 'Unassigned',
+    agent: agentName || '—',
     agentId: lead.assignedAgentId,
     teamId: lead.teamId,
     nextFollowUp: formatDateTime(followUp),
@@ -272,7 +270,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
 
 const authorUser = alias(users, 'author_user')
 
-/** Timeline, private notes, documents and properties for one lead the person may see. */
+/** Timeline, documents and properties for one lead the person may see. */
 export async function loadLeadDetail(user: DbUser, leadId: string): Promise<LeadDetailData | null> {
   const [lead] = await db
     .select({ id: leads.id })
@@ -282,7 +280,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
   if (!lead) return null
 
   const canViewDocuments = user.role === 'admin' || user.role === 'manager'
-  const [activityRows, noteRows, documentRows, propertyRows, kyc] = await Promise.all([
+  const [activityRows, documentRows, propertyRows, kyc] = await Promise.all([
     db
       .select({
         id: activities.id,
@@ -297,12 +295,6 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       .where(eq(activities.leadId, lead.id))
       .orderBy(desc(activities.occurredAt))
       .limit(200),
-    db
-      .select({ id: privateNotes.id, body: privateNotes.body, createdAt: privateNotes.createdAt })
-      .from(privateNotes)
-      .where(and(eq(privateNotes.leadId, lead.id), privateNoteScope(user)))
-      .orderBy(desc(privateNotes.createdAt))
-      .limit(100),
     db
       .select({
         id: protectedDocuments.id,
@@ -340,7 +332,6 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       // No author = an automatic entry (e.g. a portal enquiry).
       author: row.author || 'Lead capture',
     })),
-    notes: noteRows.map((row) => ({ id: row.id, body: row.body, createdAt: row.createdAt.toISOString() })),
     documents: documentRows.map((row) => ({
       id: row.id,
       title: row.title,

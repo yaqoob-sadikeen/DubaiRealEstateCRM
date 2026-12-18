@@ -12,7 +12,6 @@ import {
   saveActivityAction,
   saveLeadAction,
   saveLeadPropertyAction,
-  savePrivateNoteAction,
   saveTaskAction,
   seedDemoDeals,
   setDemoMode,
@@ -69,11 +68,12 @@ import {
 } from '../data/mockData'
 import {
   agentLoads,
+  assignableMembers,
   buildAlerts,
   dashboardStats,
   followUpsDue,
-  isUnassigned,
   openTasksByAssignee,
+  ownerLabel,
   readAlertIds,
   regroupTasks,
   saveReadAlertIds,
@@ -144,22 +144,12 @@ const LOST_REASONS = [
 
 const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
 
-const activeAgents = (members: TeamMember[]) =>
-  members
-    .filter((member) => member.role === 'Agent' && member.active)
-    .sort((a, b) => a.name.localeCompare(b.name))
 
-/** Agent dropdown option text: adds the email when two agents share a name. */
-const agentLabel = (member: TeamMember, members: TeamMember[]) =>
-  members.filter((item) => item.name === member.name).length > 1
-    ? `${member.name} (${member.email})`
-    : member.name
-
-/** Copies a team member's identity onto a lead (or clears it). */
-const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+/** Copies a team member's identity onto a lead as its owner. */
+const withAgent = (lead: Lead, member: TeamMember): Lead => ({
   ...lead,
-  agent: member?.name ?? 'Unassigned',
-  agentId: member?.id ?? null,
+  agent: member.name,
+  agentId: member.id,
 })
 
 const fileSize = (bytes: number) =>
@@ -176,19 +166,19 @@ function BudgetValue({ lead, compact = false }: { lead: Lead; compact?: boolean 
   )
 }
 
-/** Picks the assigned agent by id. */
+/** Picks who a lead is assigned to: an agent, a manager or yourself. Every lead has someone. */
 function AgentPicker({
   value,
   agents,
   onChange,
-  label = 'Assigned agent',
+  label = 'Assigned to',
 }: {
   value: string | number | null | undefined
   agents: TeamMember[]
-  onChange: (agent: TeamMember | null) => void
+  onChange: (agent: TeamMember) => void
   label?: string
 }) {
-  const options = activeAgents(agents)
+  const options = assignableMembers(agents)
   const current = value != null ? String(value) : ''
   return (
     <div className="agent-picker">
@@ -196,18 +186,23 @@ function AgentPicker({
       <select
         aria-label={label}
         value={current}
-        onChange={(event) =>
-          onChange(options.find((member) => String(member.id) === event.target.value) ?? null)
-        }
+        onChange={(event) => {
+          const member = options.find((item) => String(item.id) === event.target.value)
+          if (member) onChange(member)
+        }}
         className="min-w-0 flex-1 bg-transparent outline-none"
       >
-        <option value="">Unassigned</option>
+        {!current && (
+          <option value="" disabled>
+            Choose who owns this lead
+          </option>
+        )}
         {current && !options.some((member) => String(member.id) === current) && (
-          <option value={current}>Current agent (inactive)</option>
+          <option value={current}>Current owner (inactive)</option>
         )}
         {options.map((member) => (
           <option value={String(member.id)} key={member.id}>
-            {agentLabel(member, options)}
+            {ownerLabel(member, options)}
           </option>
         ))}
       </select>
@@ -805,7 +800,6 @@ function Dashboard({
   viewings,
   agents,
   onOpenLead,
-  onAssign,
   onNavigate,
   onAddLead,
 }: {
@@ -815,7 +809,6 @@ function Dashboard({
   viewings: ViewingItem[]
   agents: TeamMember[]
   onOpenLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: TeamMember | null) => void
   onNavigate: (page: Page, leadsTab?: string) => void
   onAddLead: () => void
 }) {
@@ -827,8 +820,6 @@ function Dashboard({
   const loads = agentLoads(leads, agents)
   const maxLoad = Math.max(1, ...loads.map((agent) => agent.count))
   const stages = stageCounts(leads, OPEN_BOARD_STAGES)
-  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Lost' && lead.stage !== 'Won')
-  const assignable = activeAgents(agents)
   const statCards: Array<[string, string, string, string, string]> = [
     [
       'New leads this week',
@@ -1003,7 +994,7 @@ function Dashboard({
             <div className="panel-head">
               <div>
                 <h2>Leads by agent</h2>
-                <p>Open leads per agent</p>
+                <p>Open leads per person</p>
               </div>
               <button className="text-btn" onClick={() => onNavigate('team')}>
                 View team
@@ -1025,52 +1016,6 @@ function Dashboard({
             ))}
           </section>
         )}
-        {role !== 'Agent' && (
-          <section className="panel unassigned-panel">
-            <div className="panel-head">
-              <div>
-                <h2>Unassigned leads</h2>
-                <p>Waiting for an owner</p>
-              </div>
-              <span className="count-pill">{unassigned.length}</span>
-            </div>
-            {unassigned.length === 0 && <EmptyState title="Every open lead has an agent" />}
-            {unassigned.slice(0, 8).map((lead) => (
-              <div className="unassigned-row" key={lead.id}>
-                <span className="flag">{lead.flag}</span>
-                <button className="min-w-0 flex-1 text-left" onClick={() => onOpenLead(lead)}>
-                  <strong>{lead.name}</strong>
-                  <span>
-                    {lead.source} · {lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}
-                  </span>
-                </button>
-                <select
-                  className="inline-agent-select"
-                  aria-label={`Assign ${lead.name}`}
-                  value=""
-                  onChange={(event) =>
-                    onAssign(
-                      lead,
-                      assignable.find((member) => String(member.id) === event.target.value) ?? null,
-                    )
-                  }
-                >
-                  <option value="">Assign…</option>
-                  {assignable.map((member) => (
-                    <option value={String(member.id)} key={member.id}>
-                      {agentLabel(member, assignable)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-            {unassigned.length > 8 && (
-              <button className="text-btn mt-2" onClick={() => onNavigate('leads', 'Unassigned')}>
-                See all {unassigned.length} <Icon name="arrow" size={15} />
-              </button>
-            )}
-          </section>
-        )}
       </div>
     </>
   )
@@ -1080,7 +1025,7 @@ function Dashboard({
 const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
 
 const PAGE_SIZE = 25
-const LEAD_TABS = ['All', 'My leads', 'Unassigned', 'Follow-up due', 'Overdue follow-up'] as const
+const LEAD_TABS = ['All', 'My leads', 'Follow-up due', 'Overdue follow-up'] as const
 
 function LeadsPage({
   leads,
@@ -1100,7 +1045,7 @@ function LeadsPage({
   initialTab?: string
   onOpen: (l: Lead) => void
   onAdd: () => void
-  onBulk: (ids: Array<string | number>, change: { agent?: TeamMember | null; stage?: Stage }) => Promise<void>
+  onBulk: (ids: Array<string | number>, change: { agent?: TeamMember; stage?: Stage }) => Promise<void>
   onImported: (message: string) => void
 }) {
   const [tab, setTab] = useState<string>(initialTab)
@@ -1117,12 +1062,11 @@ function LeadsPage({
   // Back to the first page whenever the filters change.
   useEffect(() => setPage(1), [tab, query, stage, source])
 
-  const tabs = LEAD_TABS.filter((item) => item !== 'Unassigned' || role !== 'Agent')
-  const assignable = activeAgents(agents)
+  const tabs = LEAD_TABS
+  const assignable = assignableMembers(agents)
   const matchesTab = (lead: Lead, name: string) =>
     name === 'All' ||
     (name === 'My leads' && sameId(lead.agentId, currentUserId)) ||
-    (name === 'Unassigned' && isUnassigned(lead)) ||
     (name === 'Follow-up due' && followUpsDue([lead]).length > 0) ||
     (name === 'Overdue follow-up' && lead.overdue)
   const text = query.trim().toLowerCase()
@@ -1149,7 +1093,7 @@ function LeadsPage({
       else next.add(id)
       return next
     })
-  const runBulk = async (change: { agent?: TeamMember | null; stage?: Stage }) => {
+  const runBulk = async (change: { agent?: TeamMember; stage?: Stage }) => {
     setBusy(true)
     await onBulk([...selectedIds], change)
     setBusy(false)
@@ -1213,22 +1157,23 @@ function LeadsPage({
             <select
               value={bulkAgent}
               onChange={(event) => setBulkAgent(event.target.value)}
-              aria-label="Agent for selected leads"
+              aria-label="Assign selected leads to"
             >
-              <option value="">Unassigned</option>
+              <option value="" disabled>
+                Assign to…
+              </option>
               {assignable.map((member) => (
                 <option value={String(member.id)} key={member.id}>
-                  {agentLabel(member, assignable)}
+                  {ownerLabel(member, assignable)}
                 </option>
               ))}
             </select>
             <button
-              disabled={busy}
-              onClick={() =>
-                void runBulk({
-                  agent: assignable.find((member) => String(member.id) === bulkAgent) ?? null,
-                })
-              }
+              disabled={busy || !assignable.some((member) => String(member.id) === bulkAgent)}
+              onClick={() => {
+                const agent = assignable.find((member) => String(member.id) === bulkAgent)
+                if (agent) void runBulk({ agent })
+              }}
             >
               Assign
             </button>
@@ -1566,7 +1511,7 @@ function LeadDrawer({
   const [source, setSource] = useState(lead?.source ?? 'Bayut')
   const [sourceDetail, setSourceDetail] = useState(lead?.sourceDetail ?? '')
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUser.id : (lead?.agentId ?? null),
+    role === 'Agent' ? currentUser.id : (lead?.agentId ?? currentUser.id),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -1625,8 +1570,9 @@ function LeadDrawer({
       area: selectedAreas.join(', '),
       source,
       sourceDetail,
-      agent: agent?.name ?? (role === 'Agent' ? currentUser.name : 'Unassigned'),
-      agentId: agent?.id ?? (role === 'Agent' ? currentUser.id : null),
+      // Nobody chosen: the lead stays with whoever adds it.
+      agent: agent?.name ?? currentUser.name,
+      agentId: agent?.id ?? currentUser.id,
     })
     setSaving(false)
     if (result) setError(result)
@@ -1861,8 +1807,8 @@ function LeadDrawer({
             </div>
             {role !== 'Agent' && (
               <div className="field full">
-                <label>Assigned agent</label>
-                <AgentPicker value={agentId} agents={agents} onChange={(member) => setAgentId(member?.id ?? null)} />
+                <label>Assigned to</label>
+                <AgentPicker value={agentId} agents={agents} onChange={(member) => setAgentId(member.id)} />
               </div>
             )}
           </FormSection>
@@ -1981,8 +1927,6 @@ function LeadDetail({
   const [activityError, setActivityError] = useState('')
   const [savingActivity, setSavingActivity] = useState(false)
   // Notes, documents
-  const [privateNote, setPrivateNote] = useState('')
-  const [noteStatus, setNoteStatus] = useState('')
   const [documentType, setDocumentType] = useState('passport')
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentStatus, setDocumentStatus] = useState('')
@@ -2096,16 +2040,11 @@ function LeadDetail({
                 </span>
               ) : (
                 <label className="detail-assignment">
-                  <span>Agent access</span>
+                  <span>Assigned to</span>
                   <AgentPicker
                     value={lead.agentId}
                     agents={agents}
-                    onChange={(member) =>
-                      void onSaveLead(
-                        withAgent(lead, member),
-                        member ? `${lead.name} assigned to ${member.name}` : `Agent access removed for ${lead.name}`,
-                      )
-                    }
+                    onChange={(member) => void onSaveLead(withAgent(lead, member), `${lead.name} assigned to ${member.name}`)}
                   />
                 </label>
               )}
@@ -2251,7 +2190,7 @@ function LeadDetail({
         </div>
         <section className="panel activity-panel">
           <div className="activity-tabs" role="tablist">
-            {['Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((t) => (
+            {['Timeline', 'Viewings', 'Tasks', 'Documents'].map((t) => (
               <button
                 role="tab"
                 aria-selected={tab === t}
@@ -2418,47 +2357,6 @@ function LeadDetail({
                   </span>
                 </label>
               ))}
-            </div>
-          )}
-          {tab === 'Notes' && (
-            <div className="tab-content private-notes">
-              <div>
-                <Icon name="lock" />
-                <span>
-                  <strong>Private notes</strong>
-                  <small>Only you can read these notes. They are not shared with managers or agents.</small>
-                </span>
-              </div>
-              <textarea
-                value={privateNote}
-                onChange={(event) => {
-                  setPrivateNote(event.target.value)
-                  setNoteStatus('')
-                }}
-                placeholder="Keep private context, reminders, or personal observations about this lead…"
-              />
-              <button
-                className="primary-btn"
-                onClick={async () => {
-                  if (!privateNote.trim()) return setNoteStatus('Write a note first.')
-                  const result = await savePrivateNoteAction(lead.id, privateNote)
-                  if (!result.ok) return setNoteStatus(result.error)
-                  setPrivateNote('')
-                  setNoteStatus('Saved privately')
-                  setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
-                }}
-              >
-                Save private note
-              </button>
-              {noteStatus && <small>{noteStatus}</small>}
-              <div className="mt-3 flex flex-col gap-2">
-                {detail?.notes.map((note) => (
-                  <article key={note.id} className="rounded-lg border border-[var(--line)] p-3">
-                    <p className="whitespace-pre-wrap text-xs">{note.body}</p>
-                    <small className="text-[10px] text-[var(--muted)]">{formatDateTime(note.createdAt)}</small>
-                  </article>
-                ))}
-              </div>
             </div>
           )}
           {tab === 'Documents' && (
@@ -2761,7 +2659,7 @@ function PipelinePage({
   const [source, setSource] = useState('All sources')
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<Stage | null>(null)
-  const agentOptions = agents.filter((m) => m.role === 'Agent')
+  const agentOptions = assignableMembers(agents)
   const filtered = leads.filter(
     (lead) =>
       (!agentId || sameId(lead.agentId, agentId)) && (source === 'All sources' || lead.source === source),
@@ -2785,7 +2683,7 @@ function PipelinePage({
             <option value="">All agents</option>
             {agentOptions.map((m) => (
               <option value={String(m.id)} key={m.id}>
-                {agentLabel(m, agentOptions)}
+                {ownerLabel(m, agentOptions)}
               </option>
             ))}
           </select>
@@ -3796,7 +3694,7 @@ export default function App({
   const myAvatar = session ? avatarOf(teamMembers, session.id) : null
   const alerts = useMemo(
     () =>
-      buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings, visibleDeals),
+      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock],
@@ -3863,13 +3761,13 @@ export default function App({
 
   const persistBulk = async (
     ids: Array<string | number>,
-    change: { agent?: TeamMember | null; stage?: Stage },
+    change: { agent?: TeamMember; stage?: Stage },
   ) => {
     const targets = leads.filter((lead) => ids.some((id) => sameId(id, lead.id)))
     const results = await Promise.all(
       targets.map((lead) => {
         let next = lead
-        if (change.agent !== undefined) next = withAgent(next, change.agent)
+        if (change.agent) next = withAgent(next, change.agent)
         if (change.stage) next = { ...next, stage: change.stage }
         return saveLeadAction(next)
       }),
@@ -3881,7 +3779,7 @@ export default function App({
     setLeads((items) => items.map((item) => savedById.get(String(item.id)) ?? item))
     const failed = targets.length - savedById.size
     const what =
-      change.stage ? `moved to ${change.stage}` : change.agent ? `assigned to ${change.agent.name}` : 'unassigned'
+      change.stage ? `moved to ${change.stage}` : `assigned to ${change.agent?.name}`
     showNotice(
       failed === 0
         ? `${savedById.size} lead${savedById.size === 1 ? '' : 's'} ${what}`
@@ -4199,12 +4097,6 @@ export default function App({
                   viewings={visibleViewings}
                   agents={teamMembers}
                   onOpenLead={(lead) => setSelectedId(lead.id)}
-                  onAssign={(lead, agent) => {
-                    void persistLead(
-                      withAgent(lead, agent),
-                      agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`,
-                    )
-                  }}
                   onNavigate={navigate}
                   onAddLead={openAddLead}
                 />
