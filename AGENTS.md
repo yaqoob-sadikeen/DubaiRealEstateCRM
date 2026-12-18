@@ -67,6 +67,10 @@ Figma Make; do not reintroduce either.
   by `scripts/copy-ocr-assets.mjs` (postinstall/predev/prebuild, git-ignored) and
   need `'wasm-unsafe-eval'` in the CSP. Never load OCR code or models from a CDN.
   ID numbers and dates never go into the audit log.
+- Profile pictures: `profile-actions.ts` (anyone may change their own, admins
+  anyone's), files in private storage at `avatars/<users.avatar_id>`, served to
+  signed-in staff by `/api/avatars/[id]`; `ProfilePhoto.tsx` crops to a 512 px
+  square JPEG on the device (dropping photo metadata) before upload.
 - `src/components/realestate/` – Properties (with photos), viewings, deals,
   KYC, reports, WhatsApp composer, duplicate warning and admin settings, shared
   by desktop and mobile. Charts use one hue (`--ui-chart`) with values labelled. Wrap new
@@ -119,9 +123,12 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   (`bg-[var(--tone-amber-bg)]` etc.) on desktop and mobile. `tests/e2e/demo-contrast.cjs`
   checks text contrast on every desktop screen in light and dark.
 - Logo: only the client's official artwork in `public/brand/`, unchanged and never
-  redrawn. On black (sidebar, phone header, login panel) use
-  `svish-realty-reversed.svg` (white & burgundy, background removed); on white use
-  `svish-realty-primary.svg`. Never put the logo in a white box.
+  redrawn. On black (phone header, login panel) use `svish-realty-reversed.svg`
+  (white & burgundy, background removed); on white use `svish-realty-primary.svg`.
+  The desktop sidebar is white in light mode and dark in dark mode, so it carries
+  both (`<Brand themed />`) and CSS shows the matching one. Never put the logo in a
+  white box. Sidebar buttons are the Uiverse pill style (credit kept in styles.css):
+  burgundy `--navy` on hover and for the current page, never another hue.
 - Server Actions: call `throttle(user)` after the session check, log unexpected
   errors with `logError`, and `audit()` important changes.
 - No sample or hard-coded data in real screens; demo data lives only in

@@ -114,6 +114,13 @@ export const users = mysqlTable(
     languages: json().$type<string[]>().notNull().default([]),
     /** Which push notifications the person wants; empty means all of them. */
     notificationPrefs: json().$type<Partial<NotificationPrefs>>(),
+    /**
+     * Profile picture: the file lives in private storage at `avatars/<avatarId>`
+     * and is served by /api/avatars/<avatarId>. A new upload gets a new id, so
+     * browsers may cache each picture for good.
+     */
+    avatarId: varchar({ length: 36 }),
+    avatarType: varchar({ length: 20 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

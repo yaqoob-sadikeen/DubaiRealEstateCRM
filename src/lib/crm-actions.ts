@@ -10,6 +10,7 @@
 import * as server from '@/app/(frontend)/actions'
 import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
+import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
 import type { TeamMember } from '@/data/mockData'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
@@ -476,3 +477,26 @@ export const deletePropertyPhotoAction: typeof propertyServer.deletePropertyPhot
 
 export const setCoverPhotoAction: typeof propertyServer.setCoverPhotoAction = async (id) =>
   demoMode ? photosNeedAccount : propertyServer.setCoverPhotoAction(id)
+
+// Demo profile pictures stay in this browser tab (an object URL, gone on refresh).
+const demoAvatars = new Map<string, string>()
+
+export const uploadAvatarAction: typeof profileServer.uploadAvatarAction = async (formData) => {
+  if (!demoMode) return profileServer.uploadAvatarAction(formData)
+  const memberId = String(formData.get('memberId') ?? '')
+  const file = formData.get('file')
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: 'Choose a photo.' }
+  const old = demoAvatars.get(memberId)
+  if (old) URL.revokeObjectURL(old)
+  const avatarUrl = URL.createObjectURL(file)
+  demoAvatars.set(memberId, avatarUrl)
+  return { ok: true, data: { avatarUrl } }
+}
+
+export const removeAvatarAction: typeof profileServer.removeAvatarAction = async (memberId) => {
+  if (!demoMode) return profileServer.removeAvatarAction(memberId)
+  const old = demoAvatars.get(String(memberId))
+  if (old) URL.revokeObjectURL(old)
+  demoAvatars.delete(String(memberId))
+  return { ok: true, data: { avatarUrl: null } }
+}

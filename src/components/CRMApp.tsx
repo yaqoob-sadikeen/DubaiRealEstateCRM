@@ -111,6 +111,8 @@ import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
 import { KycPanel } from './realestate/KycPanel'
 import { NotificationSettings } from './realestate/NotificationSettings'
+import { PersonAvatar, ProfilePhotoEditor } from './realestate/ProfilePhoto'
+import { Dialog } from './realestate/ui'
 import { PropertiesView } from './realestate/PropertiesView'
 import { ReportsView } from './realestate/ReportsView'
 import { kycComplete } from '@/lib/compliance'
@@ -213,14 +215,13 @@ function AgentPicker({
   )
 }
 
-function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
-  const initials = name
-    .split(' ')
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join('')
-  return <span className={`avatar avatar-${size}`}>{initials}</span>
+function Avatar({ name, size = 'md', src }: { name: string; size?: 'sm' | 'md' | 'lg'; src?: string | null }) {
+  return <PersonAvatar name={name} src={src} className={`avatar avatar-${size}`} />
 }
+
+/** A staff member's picture URL, when the screens know it. */
+const avatarOf = (members: TeamMember[], id: string | number | null | undefined) =>
+  id == null ? null : (members.find((member) => sameId(member.id, id))?.avatarUrl ?? null)
 
 function Badge({ stage }: { stage: Stage }) {
   return (
@@ -235,20 +236,33 @@ function Badge({ stage }: { stage: Stage }) {
 }
 
 /**
- * The official logo. On black (sidebar, login panel) it is the reversed
- * white-and-burgundy artwork; on white cards it is the primary black-and-burgundy one.
+ * The official logo. On black (login panel) it is the reversed white-and-burgundy
+ * artwork; on white it is the primary black-and-burgundy one. `themed` (the
+ * sidebar, white in light mode and black in dark mode) carries both and CSS shows
+ * the one that suits the theme.
  */
-function Brand({ compact = false, light = false }: { compact?: boolean; light?: boolean }) {
+function Brand({
+  compact = false,
+  light = false,
+  themed = false,
+}: {
+  compact?: boolean
+  light?: boolean
+  themed?: boolean
+}) {
+  const logo = (src: string, className?: string) => (
+    <Image src={src} alt="Svish Realty" width={612} height={546} priority unoptimized className={className} />
+  )
   return (
     <div className={`brand ${compact ? 'brand-compact' : ''}`}>
-      <Image
-        src={light ? '/brand/svish-realty-primary.svg' : '/brand/svish-realty-reversed.svg'}
-        alt="Svish Realty"
-        width={612}
-        height={546}
-        priority
-        unoptimized
-      />
+      {themed ? (
+        <>
+          {logo('/brand/svish-realty-primary.svg', 'brand-for-light')}
+          {logo('/brand/svish-realty-reversed.svg', 'brand-for-dark')}
+        </>
+      ) : (
+        logo(light ? '/brand/svish-realty-primary.svg' : '/brand/svish-realty-reversed.svg')
+      )}
     </div>
   )
 }
@@ -523,8 +537,11 @@ function Sidebar({
   page,
   setPage,
   role,
+  userId,
   userName,
   userEmail,
+  avatarUrl,
+  onAvatarChanged,
   taskCount,
   onLogout,
   collapsed,
@@ -535,8 +552,11 @@ function Sidebar({
   page: Page
   setPage: (p: Page) => void
   role: Role
+  userId: string | number
   userName: string
   userEmail: string
+  avatarUrl: string | null
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   taskCount: number
   onLogout: () => void
   collapsed: boolean
@@ -545,6 +565,7 @@ function Sidebar({
   setMobileOpen: (v: boolean) => void
 }) {
   const [accountOpen, setAccountOpen] = useState(false)
+  const [photoOpen, setPhotoOpen] = useState(false)
   const nav: Array<[Page, string, string]> = [
     ['dashboard', 'Dashboard', 'grid'],
     ['leads', 'Leads', 'users'],
@@ -565,7 +586,7 @@ function Sidebar({
         className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
       >
         <div className="sidebar-head">
-          <Brand compact={collapsed} />
+          <Brand compact={collapsed} themed />
           <button
             className="collapse-btn"
             onClick={() => setCollapsed(!collapsed)}
@@ -592,7 +613,7 @@ function Sidebar({
           ))}
         </nav>
         <div className="sidebar-user">
-          <Avatar name={userName} />
+          <Avatar name={userName} src={avatarUrl} />
           <div>
             <strong>{userName}</strong>
             <span>{role}</span>
@@ -608,12 +629,21 @@ function Sidebar({
           {accountOpen && (
             <div className="sidebar-account-menu">
               <div>
-                <Avatar name={userName} />
+                <Avatar name={userName} src={avatarUrl} />
                 <span>
                   <strong>{userName}</strong>
                   <small>{userEmail}</small>
                 </span>
               </div>
+              <button
+                className="account-photo"
+                onClick={() => {
+                  setAccountOpen(false)
+                  setPhotoOpen(true)
+                }}
+              >
+                <Icon name="camera" /> Profile picture
+              </button>
               <button onClick={onLogout}>
                 <Icon name="logout" /> Log out
               </button>
@@ -621,6 +651,16 @@ function Sidebar({
           )}
         </div>
       </aside>
+      {photoOpen && (
+        <Dialog title="Your profile picture" onClose={() => setPhotoOpen(false)}>
+          <ProfilePhotoEditor
+            memberId={userId}
+            name={userName}
+            avatarUrl={avatarUrl}
+            onChange={(url) => onAvatarChanged(userId, url)}
+          />
+        </Dialog>
+      )}
     </>
   )
 }
@@ -628,6 +668,7 @@ function Sidebar({
 function Topbar({
   role,
   userName,
+  avatarUrl,
   setMobileOpen,
   alerts,
   readIds,
@@ -636,6 +677,7 @@ function Topbar({
 }: {
   role: Role
   userName: string
+  avatarUrl: string | null
   setMobileOpen: (v: boolean) => void
   alerts: Alert[]
   readIds: Set<string>
@@ -703,7 +745,7 @@ function Topbar({
           </section>
         )}
         <div className="top-avatar">
-          <Avatar name={userName} />
+          <Avatar name={userName} src={avatarUrl} />
           <span>{role}</span>
         </div>
       </div>
@@ -970,7 +1012,7 @@ function Dashboard({
             {loads.length === 0 && <EmptyState title="No active agents yet" text="Add agents on the Team page." />}
             {loads.map((agent) => (
               <div className="agent-row" key={agent.id}>
-                <Avatar name={agent.name} />
+                <Avatar name={agent.name} src={avatarOf(agents, agent.id)} />
                 <div>
                   <strong>{agent.name}</strong>
                   <span>{agent.languages.slice(0, 2).join(' · ') || agent.email}</span>
@@ -1286,7 +1328,7 @@ function LeadsPage({
                       </td>
                       <td>
                         <div className="agent-cell">
-                          {lead.agentId && <Avatar name={lead.agent} size="sm" />}
+                          {lead.agentId && <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} />}
                           <span>{lead.agent}</span>
                         </div>
                       </td>
@@ -2050,7 +2092,7 @@ function LeadDetail({
               </select>
               {role === 'Agent' ? (
                 <span>
-                  <Avatar name={lead.agent} size="sm" /> {lead.agent}
+                  <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} /> {lead.agent}
                 </span>
               ) : (
                 <label className="detail-assignment">
@@ -2817,7 +2859,7 @@ function PipelinePage({
                     <b>{lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}</b>
                     <div>
                       <span className="purpose-tag">{lead.purpose}</span>
-                      {lead.agentId && <Avatar name={lead.agent} size="sm" />}
+                      {lead.agentId && <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} />}
                     </div>
                   </button>
                 ))}
@@ -3131,12 +3173,16 @@ function TasksPage({
 
 function TeamPage({
   role,
+  currentUserId,
+  onAvatarChanged,
   members,
   openTasks,
   onAddUser,
   onUpdateMember,
 }: {
   role: Role
+  currentUserId: string | number
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   members: TeamMember[]
   /** Open tasks per member id. */
   openTasks: Map<string, number>
@@ -3162,7 +3208,7 @@ function TeamPage({
         {members.map((member) => (
           <section className="team-card" key={member.id}>
             <div className="team-card-head">
-              <Avatar name={member.name} size="lg" />
+              <Avatar name={member.name} size="lg" src={member.avatarUrl} />
               <span className={`status ${member.active ? 'active' : ''}`}>
                 {member.active ? 'Active' : 'Inactive'}
               </span>
@@ -3286,7 +3332,20 @@ function TeamPage({
               </button>
             </div>
             <div className="team-profile-body">
-              <Avatar name={selectedMember.name} size="lg" />
+              {role === 'Admin' || sameId(selectedMember.id, currentUserId) ? (
+                <ProfilePhotoEditor
+                  memberId={selectedMember.id}
+                  name={selectedMember.name}
+                  avatarUrl={selectedMember.avatarUrl}
+                  avatarClassName="avatar avatar-lg"
+                  onChange={(avatarUrl) => {
+                    setSelectedMember({ ...selectedMember, avatarUrl })
+                    onAvatarChanged(selectedMember.id, avatarUrl)
+                  }}
+                />
+              ) : (
+                <Avatar name={selectedMember.name} size="lg" src={selectedMember.avatarUrl} />
+              )}
               <div>
                 <span>Email</span>
                 <strong>{selectedMember.email}</strong>
@@ -3734,6 +3793,7 @@ export default function App({
   const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
+  const myAvatar = session ? avatarOf(teamMembers, session.id) : null
   const alerts = useMemo(
     () =>
       buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings, visibleDeals),
@@ -3847,6 +3907,10 @@ export default function App({
     showNotice(`${name} added · they can now sign in with ${email}`)
     return null
   }
+  /** Shows a new (or removed) profile picture everywhere at once. */
+  const changeAvatar = (memberId: string | number, avatarUrl: string | null) =>
+    setTeamMembers((items) => items.map((item) => (sameId(item.id, memberId) ? { ...item, avatarUrl } : item)))
+
   const updateTeamMember = async (member: TeamMember) => {
     const result = await updateStaffAction(member.id, member.role, member.active)
     if (!result.ok) {
@@ -4025,6 +4089,8 @@ export default function App({
         userId={session.id}
         userName={session.name}
         userEmail={session.email}
+        avatarUrl={myAvatar}
+        onAvatarChanged={changeAvatar}
         teamMembers={teamMembers}
         activityDaily={activityDaily}
         alerts={alerts}
@@ -4059,8 +4125,11 @@ export default function App({
         page={page}
         setPage={(p) => navigate(p)}
         role={role}
+        userId={session.id}
         userName={session.name}
         userEmail={session.email}
+        avatarUrl={myAvatar}
+        onAvatarChanged={changeAvatar}
         taskCount={openTaskCount}
         onLogout={logout}
         collapsed={collapsed}
@@ -4072,6 +4141,7 @@ export default function App({
         <Topbar
           role={role}
           userName={session.name}
+          avatarUrl={myAvatar}
           setMobileOpen={setMobileOpen}
           alerts={alerts}
           readIds={readIds}
@@ -4217,6 +4287,8 @@ export default function App({
               {page === 'team' && role !== 'Agent' && (
                 <TeamPage
                   role={role}
+                  currentUserId={session.id}
+                  onAvatarChanged={changeAvatar}
                   members={teamMembers}
                   openTasks={openTasksByAssignee(tasks)}
                   onAddUser={addTeamUser}

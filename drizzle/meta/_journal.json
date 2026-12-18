@@ -64,6 +64,13 @@
       "when": 1797357557542,
       "tag": "0008_kyc_id_details",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1797444306092,
+      "tag": "0009_user_avatars",
+      "breakpoints": true
     }
   ]
 }

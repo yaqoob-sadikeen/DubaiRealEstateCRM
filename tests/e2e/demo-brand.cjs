@@ -1,6 +1,7 @@
-// The official logo: reversed (white & burgundy) on black — desktop sidebar, login
-// panel, phone header — with no white box; primary artwork on white cards.
-// The phone header has only the bell.
+// The official logo: reversed (white & burgundy) on black — login panel, phone
+// header, and the desktop sidebar in dark mode — with no white box; primary
+// (black & burgundy) artwork on white — phone login card and the desktop sidebar
+// in light mode. The phone header has only the bell.
 const { BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
 const OUT = OUTPUT_DIR
 const results = []
@@ -29,7 +30,7 @@ const transparent = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'
   }
 
   // ================= Desktop =================
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' })
   const page = await ctx.newPage()
   watch(page)
   await page.goto(BASE, { waitUntil: 'networkidle', timeout: 180000 })
@@ -39,16 +40,26 @@ const transparent = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'
 
   await page.getByRole('button', { name: /^Admin/ }).click()
   await page.waitForSelector('.topbar')
-  const side = await logoInfo(page.locator('.sidebar .brand img'))
-  check('sidebar: official reversed logo', side.src === '/brand/svish-realty-reversed.svg' && side.loaded, side.src)
+  const sidebarBg = () => page.locator('.sidebar').evaluate((el) => getComputedStyle(el).backgroundColor)
+  check('sidebar (light): white', (await sidebarBg()) === 'rgb(255, 255, 255)', await sidebarBg())
+  check('sidebar (light): one logo shown', (await page.locator('.sidebar .brand img:visible').count()) === 1)
+  const side = await logoInfo(page.locator('.sidebar .brand img:visible'))
+  check('sidebar (light): official primary logo', side.src === '/brand/svish-realty-primary.svg' && side.loaded, side.src)
   check('sidebar: no white box', transparent(side.background), side.background)
   check('sidebar: logo is 104px tall and fits', Math.round(side.height) === 104 && side.width < 200, `${side.width}×${side.height}`)
 
   await page.getByRole('button', { name: 'Collapse menu' }).click()
   await page.waitForTimeout(300)
-  const mark = await logoInfo(page.locator('.sidebar .brand img'))
-  check('collapsed sidebar: logo fits the 80px rail', mark.src === '/brand/svish-realty-reversed.svg' && mark.loaded && mark.width <= 56, `${mark.width}px`)
+  const mark = await logoInfo(page.locator('.sidebar .brand img:visible'))
+  check('collapsed sidebar: logo fits the 80px rail', mark.src === '/brand/svish-realty-primary.svg' && mark.loaded && mark.width <= 56, `${mark.width}px`)
   await page.getByRole('button', { name: 'Expand menu' }).click()
+
+  // Dark mode: the sidebar turns dark and shows the reversed artwork.
+  await page.evaluate(() => (document.documentElement.dataset.desktopTheme = 'dark'))
+  check('sidebar (dark): not white', (await sidebarBg()) !== 'rgb(255, 255, 255)', await sidebarBg())
+  check('sidebar (dark): one logo shown', (await page.locator('.sidebar .brand img:visible').count()) === 1)
+  const dark = await logoInfo(page.locator('.sidebar .brand img:visible'))
+  check('sidebar (dark): official reversed logo', dark.src === '/brand/svish-realty-reversed.svg' && dark.loaded, dark.src)
   await ctx.close()
 
   // ================= Mobile =================

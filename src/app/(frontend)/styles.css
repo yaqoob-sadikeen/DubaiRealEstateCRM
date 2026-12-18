@@ -80,8 +80,10 @@
   inset: 0 auto 0 0;
   z-index: 30;
   width: 252px;
-  background: #0b0b0d;
-  color: white;
+  /* White in light mode (with the primary logo), dark in dark mode (reversed logo). */
+  background: var(--surface);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   transition:
@@ -100,8 +102,25 @@
   align-items: center;
   justify-content: center;
   padding: 0 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
   position: relative;
+}
+.brand-for-dark {
+  display: none;
+}
+:root[data-desktop-theme='dark'] .brand-for-light {
+  display: none;
+}
+:root[data-desktop-theme='dark'] .brand-for-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-desktop-theme='system'] .brand-for-light {
+    display: none;
+  }
+  :root[data-desktop-theme='system'] .brand-for-dark {
+    display: block;
+  }
 }
 .brand {
   display: flex;
@@ -165,35 +184,83 @@
 }
 .nav-label {
   display: block;
-  color: #7f8ba1;
+  color: var(--muted);
   letter-spacing: 0.14em;
   font-size: 12.5px;
   font-weight: 700;
   padding: 0 12px 10px;
 }
+/*
+ * Sidebar buttons.
+ * From Uiverse.io by barisdogansutcu - https://uiverse.io/barisdogansutcu/fuzzy-bullfrog-72
+ * MIT License, Copyright (c) barisdogansutcu (Barış Doğan Sütçü)
+ * Adapted: pill buttons that spread their letters and fill burgundy (--navy) on
+ * hover, and sink when pressed; sized for the sidebar, colours from theme tokens.
+ */
 .sidebar nav button {
   width: 100%;
   height: 46px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #b9c2d0;
+  border-radius: 50px;
+  background-color: var(--surface);
+  color: var(--ink-2);
+  box-shadow: rgb(0 0 0 / 5%) 0 0 8px;
   display: flex;
   align-items: center;
   gap: 13px;
-  padding: 0 13px;
-  margin: 3px 0;
+  padding: 0 18px;
+  margin: 5px 0;
   text-align: left;
-  font-size: 14px;
-  font-weight: 500;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.5s ease;
 }
 .sidebar nav button:hover {
-  color: white;
-  background: rgba(255, 255, 255, 0.06);
+  letter-spacing: 3px;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: var(--navy) 0px 7px 29px 0px;
 }
+.sidebar nav button:active {
+  letter-spacing: 3px;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: var(--navy) 0px 0px 0px 0px;
+  transform: translateY(10px);
+  transition: 100ms;
+}
+/* The page you are on stays burgundy. */
 .sidebar nav button.active {
-  background: rgba(184, 146, 58, 0.17);
-  color: #efd690;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--navy) 30%, transparent);
+}
+/* The task count stays readable on the burgundy fill. */
+.sidebar nav button em {
+  letter-spacing: 0;
+  transition: inherit;
+}
+.sidebar nav button:hover em,
+.sidebar nav button.active em {
+  color: var(--navy);
+  background: #ffffff;
+}
+.sidebar nav button.active:hover {
+  box-shadow: var(--navy) 0px 7px 29px 0px;
+}
+.sidebar nav button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar nav button,
+  .sidebar nav button:active {
+    transition: none;
+    transform: none;
+  }
 }
 .sidebar nav button em {
   margin-left: auto;
@@ -252,7 +319,7 @@
 }
 .sidebar-user {
   height: 73px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   display: flex;
   gap: 10px;
   align-items: center;
@@ -283,14 +350,14 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: #c7bdc0;
+  color: var(--muted);
   background: transparent;
 }
 
 .sidebar-account-trigger:hover,
 .sidebar-account-trigger[aria-expanded='true'] {
-  color: white;
-  background: rgb(255 255 255 / 0.08);
+  color: var(--ink);
+  background: var(--surface-2);
 }
 
 .sidebar-account-menu {
@@ -300,11 +367,11 @@
   left: 14px;
   width: 224px;
   padding: 7px;
-  border: 1px solid rgb(255 255 255 / 0.12);
+  border: 1px solid var(--line);
   border-radius: 11px;
-  color: white;
-  background: #191719;
-  box-shadow: 0 18px 45px rgb(0 0 0 / 0.38);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
 }
 
 .sidebar-account-menu > div {
@@ -312,7 +379,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  border-bottom: 1px solid var(--line);
 }
 
 .sidebar-account-menu > div > span {
@@ -333,7 +400,7 @@
 
 .sidebar-account-menu small {
   margin-top: 3px;
-  color: #9e9396;
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -347,24 +414,37 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #f1b7c1;
+  color: var(--red-text);
   background: transparent;
   font-size: 12.5px;
   font-weight: 600;
   text-align: left;
 }
 
+.sidebar-account-menu > button.account-photo {
+  color: var(--ink-2);
+}
+
 .sidebar-account-menu > button:hover {
-  background: #35151c;
+  background: var(--surface-2);
 }
 
 .collapsed .sidebar-account-trigger {
   display: none;
 }
 .sidebar-user span {
-  color: #8e9aaf;
+  color: var(--muted);
   font-size: 12.5px;
   margin-top: 2px;
+}
+/* The avatar is a span too: keep it a centred circle, not a line of text. */
+.sidebar-user > .avatar,
+.sidebar-account-menu .avatar {
+  display: inline-grid;
+  margin-top: 0;
+  color: #5f4513;
+  font-size: 12.5px;
+  text-overflow: clip;
 }
 .avatar {
   display: inline-grid;
@@ -388,6 +468,47 @@
 .avatar-lg {
   width: 54px;
   height: 54px;
+  font-size: 15px;
+}
+/* Profile pictures fill the round avatar. */
+.avatar.has-photo,
+.m-avatar.has-photo,
+.m-profile-mark.has-photo {
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.avatar > img,
+.m-avatar > img,
+.m-profile-mark > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.profile-photo-editor {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profile-photo-editor > .profile-photo-preview {
+  width: 88px;
+  height: 88px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent-text);
+  background: var(--gold-soft);
+  font-size: 26px;
+  font-weight: 700;
+}
+.team-profile-body > .profile-photo-editor {
+  grid-column: 1 / -1;
+}
+.team-profile-body > .profile-photo-editor span.avatar {
+  display: inline-grid;
+  color: #5f4513;
   font-size: 15px;
 }
 .app-main {
@@ -8029,4 +8150,24 @@
     gap: 10px;
     background: var(--m-card);
   }
+}
+
+/* Profile picture editor on the phone: picture above the buttons, centred. */
+.mobile-app .profile-photo-editor {
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+.mobile-app .profile-photo-editor > div {
+  align-items: center;
+}
+.mobile-app .profile-photo-editor > div > div {
+  justify-content: center;
+}
+.mobile-app .profile-photo-editor > .m-profile-photo {
+  display: inline-grid;
+  width: 88px;
+  height: 88px;
+  margin: 0 auto;
+  font-size: 24px;
 }

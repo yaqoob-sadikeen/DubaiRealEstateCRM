@@ -64,6 +64,7 @@ import type {
 import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
+import { PersonAvatar, ProfilePhotoEditor } from '../components/realestate/ProfilePhoto'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
 import {
   addDaysToKey,
@@ -111,6 +112,9 @@ type MobileAppProps = {
   userId: string | number
   userName: string
   userEmail: string
+  /** The signed-in person's profile picture. */
+  avatarUrl: string | null
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   teamMembers: TeamMember[]
   activityDaily: DailyCount[]
   alerts: Alert[]
@@ -206,16 +210,8 @@ function MobileBadge({ stage }: { stage: Stage }) {
   )
 }
 
-function MobileAvatar({ name }: { name: string }) {
-  return (
-    <span className="m-avatar">
-      {name
-        .split(' ')
-        .map((part) => part[0])
-        .slice(0, 2)
-        .join('')}
-    </span>
-  )
+function MobileAvatar({ name, src }: { name: string; src?: string | null }) {
+  return <PersonAvatar name={name} src={src} className="m-avatar" />
 }
 
 /** Agent dropdown keyed by id. */
@@ -1734,6 +1730,8 @@ function MobilePipeline({
 
 function MobileTeam({
   role,
+  currentUserId,
+  onAvatarChanged,
   members,
   openTasks,
   onAddUser,
@@ -1741,6 +1739,8 @@ function MobileTeam({
   notify,
 }: {
   role: Role
+  currentUserId: string | number
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   members: TeamMember[]
   openTasks: Map<string, number>
   onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
@@ -1757,7 +1757,7 @@ function MobileTeam({
     <div className="m-page m-team-list">
       {members.map((member) => (
         <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
-          <MobileAvatar name={member.name} />
+          <MobileAvatar name={member.name} src={member.avatarUrl} />
           <div>
             <strong>{member.name}</strong>
             <span>
@@ -1777,7 +1777,20 @@ function MobileTeam({
       {selected && (
         <BottomSheet title="Team profile" onClose={() => setSelected(null)}>
           <div className="m-team-profile-sheet">
-            <MobileAvatar name={selected.name} />
+            {role === 'Admin' || String(selected.id) === String(currentUserId) ? (
+              <ProfilePhotoEditor
+                memberId={selected.id}
+                name={selected.name}
+                avatarUrl={selected.avatarUrl}
+                avatarClassName="m-avatar m-profile-photo"
+                onChange={(avatarUrl) => {
+                  setSelected({ ...selected, avatarUrl })
+                  onAvatarChanged(selected.id, avatarUrl)
+                }}
+              />
+            ) : (
+              <MobileAvatar name={selected.name} src={selected.avatarUrl} />
+            )}
             <h2>{selected.name}</h2>
             <p>{selected.email}</p>
             <p>{selected.openLeads} open leads</p>
@@ -2617,6 +2630,8 @@ export default function MobileApp({
   userId,
   userName,
   userEmail,
+  avatarUrl,
+  onAvatarChanged,
   teamMembers,
   activityDaily,
   alerts,
@@ -2985,6 +3000,8 @@ export default function MobileApp({
         {page === 'team' && role !== 'Agent' && (
           <MobileTeam
             role={role}
+            currentUserId={userId}
+            onAvatarChanged={onAvatarChanged}
             members={teamMembers}
             openTasks={openTasksByAssignee(tasks)}
             onAddUser={onAddUser}
@@ -2997,6 +3014,7 @@ export default function MobileApp({
           <MobileMore
             role={role}
             userName={userName}
+            avatarUrl={avatarUrl}
             unreadAlerts={unreadAlerts}
             openFeature={setFeature}
             openProfile={() => navigate('profile')}
@@ -3007,7 +3025,16 @@ export default function MobileApp({
         )}
         {page === 'profile' && (
           <div className="m-page m-profile">
-            <MobileAvatar name={userName} />
+            <ProfilePhotoEditor
+              memberId={userId}
+              name={userName}
+              avatarUrl={avatarUrl}
+              avatarClassName="m-avatar m-profile-photo"
+              onChange={(url) => {
+                onAvatarChanged(userId, url)
+                notify(url ? 'Profile picture saved' : 'Profile picture removed')
+              }}
+            />
             <h2>{userName}</h2>
             <p>{role} · Svish Realty</p>
             <p>{userEmail}</p>

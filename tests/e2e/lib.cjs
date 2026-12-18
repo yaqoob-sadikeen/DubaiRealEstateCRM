@@ -9,11 +9,14 @@ const BASE = process.env.E2E_BASE_URL || 'http://localhost:3000'
 const OUTPUT_DIR = path.join(__dirname, '.output')
 fs.mkdirSync(OUTPUT_DIR, { recursive: true })
 
-/** Headless browser: Microsoft Edge on Windows, Playwright's Chromium elsewhere (CI). */
-function launchBrowser() {
+/**
+ * Headless browser: Microsoft Edge on Windows, Playwright's Chromium elsewhere (CI).
+ * `args` adds browser switches, e.g. a fake camera.
+ */
+function launchBrowser(args = []) {
   const { chromium } = require('playwright')
   const channel = process.env.E2E_BROWSER_CHANNEL ?? (process.platform === 'win32' ? 'msedge' : '')
-  return chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
+  return chromium.launch({ headless: true, args, ...(channel ? { channel } : {}) })
 }
 
 /**

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
 import { LeadCaptureSettings, TemplatesEditor } from '../components/realestate/AdminSettings'
 import { DealsView, type DealsShared } from '../components/realestate/DealsView'
+import { PersonAvatar } from '../components/realestate/ProfilePhoto'
 import { PropertiesView } from '../components/realestate/PropertiesView'
 import { ReportsView } from '../components/realestate/ReportsView'
 import { Icon } from '../components/Icon'
@@ -45,6 +46,7 @@ const featureTitles: Record<FeatureKey, string> = {
 export function MobileMore({
   role,
   userName,
+  avatarUrl,
   unreadAlerts,
   openFeature,
   openProfile,
@@ -54,6 +56,7 @@ export function MobileMore({
 }: {
   role: Role
   userName: string
+  avatarUrl: string | null
   unreadAlerts: number
   openFeature: (feature: FeatureKey) => void
   openProfile: () => void
@@ -95,13 +98,7 @@ export function MobileMore({
   return (
     <div className="m-page m-more-page">
       <button className="m-more-profile" onClick={openProfile}>
-        <span className="m-profile-mark">
-          {userName
-            .split(' ')
-            .map((part) => part[0])
-            .slice(0, 2)
-            .join('')}
-        </span>
+        <PersonAvatar name={userName} src={avatarUrl} className="m-profile-mark" />
         <span>
           <strong>{userName}</strong>
           <small>{role}</small>

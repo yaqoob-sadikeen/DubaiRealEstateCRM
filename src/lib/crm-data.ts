@@ -101,6 +101,10 @@ export function serializeSession(user: DbUser): AppSession {
   }
 }
 
+/** Where a staff member's profile picture is served, or null when they have none. */
+export const avatarUrlOf = (member: Pick<DbUser, 'avatarId'>) =>
+  member.avatarId ? `/api/avatars/${member.avatarId}` : null
+
 export function toTeamMember(member: DbUser, openLeads = 0): TeamMember {
   return {
     id: member.id,
@@ -111,6 +115,7 @@ export function toTeamMember(member: DbUser, openLeads = 0): TeamMember {
     languages: member.languages ?? [],
     active: member.active,
     openLeads,
+    avatarUrl: avatarUrlOf(member),
   }
 }
 

@@ -10,22 +10,13 @@ import { fail, SESSION_EXPIRED, throttle, type ActionResult } from '@/lib/action
 import { getCurrentAppUser } from '@/lib/app-auth'
 import { audit } from '@/lib/audit'
 import type { PropertyPhoto } from '@/lib/crm-types'
+import { imageType } from '@/lib/image-type'
 import { isUuid } from '@/lib/lead-validation'
 import { logError } from '@/lib/log'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024
 const MAX_PHOTOS = 15
-
-/** Recognises JPEG, PNG and WebP by their first bytes (not by the name or browser type). */
-function imageType(bytes: Buffer): string | null {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
-  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
-  if (bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') {
-    return 'image/webp'
-  }
-  return null
-}
 
 async function editableProperty(user: NonNullable<Awaited<ReturnType<typeof getCurrentAppUser>>>, propertyId: unknown) {
   if (!isUuid(propertyId)) return undefined

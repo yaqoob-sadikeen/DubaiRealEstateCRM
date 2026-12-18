@@ -12,6 +12,8 @@ export type TeamMember = {
   languages: string[]
   active: boolean
   openLeads: number
+  /** Profile picture URL, or null to show initials. */
+  avatarUrl?: string | null
 }
 
 export type StaffCredential = {
