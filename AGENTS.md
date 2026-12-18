@@ -85,6 +85,22 @@ Admin: everything. Manager: their team's leads, tasks and documents; cannot add
 users. Agent: only leads and tasks assigned to them; no admin changes. New
 sign-ups are inactive Agents until an admin activates them on the Team page.
 
+Hierarchy (`src/lib/team-structure.ts` on the server, `src/lib/hierarchy.ts` for
+the screens): the admin is above everyone; each manager runs exactly one team (a
+new manager always gets a team of their own); each agent works in at most one
+manager's team. Agents in no team, or in a team without a manager, see no leads
+until a manager takes them on (`setAgentManagerAction`): managers can take free
+agents and release their own, never another manager's; admins can move anyone.
+When someone leaves a team their clients stay with that team's manager
+(`leaveTeam`); with no manager there, the clients move with them
+(`moveLeadsToTeam` also moves tasks, documents, viewings, deals and payments).
+
+Lead ownership: every lead has an owner, a manager or an agent, never an admin.
+A lead nobody is chosen for stays with the manager or agent who saves it; admins
+must choose. "Won" is never picked by hand: "Convert to deal" (`ConvertToDeal`)
+creates the deal, and a lead with a live deal is Won; cancelling or deleting its
+last deal puts it back to Negotiation (`syncLeadStage` in `deal-actions.ts`).
+
 ## Database changes
 
 All times are stored in UTC: the app sets `time_zone = '+00:00'` on every

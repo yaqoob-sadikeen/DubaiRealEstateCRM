@@ -66,21 +66,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await agent.locator('.leads-table tbody tr', { hasText: 'Test Lead A1' }).click()
   await agent.waitForSelector('.detail-header')
 
-  // Create a deal from the lead; agents get standard terms.
-  const dealsCard = agent.locator('.info-card', { hasText: 'Deals' }).filter({ has: agent.getByRole('button', { name: '+ Create deal' }) })
-  await dealsCard.getByRole('button', { name: '+ Create deal' }).click()
-  const form = agent.getByRole('dialog', { name: 'New deal' })
+  // Convert the lead into a deal from the bottom of the lead; agents get standard terms.
+  check('the stage list has no "Won" to pick by hand', !(await agent.getByLabel('Stage', { exact: true }).locator('option').allTextContents()).includes('Won'))
+  await agent.locator('.convert-deal').getByRole('button', { name: 'Convert to deal' }).click()
+  const form = agent.getByRole('dialog', { name: 'Convert Test Lead A1 to a deal' })
   check('agents don’t get commission fields', (await form.getByLabel('Commission (%)').count()) === 0 && (await form.innerText()).includes('your manager sets the terms'))
   await form.getByLabel('Deal title').fill(DEAL)
   await form.getByLabel('Price (AED)').fill('2400000')
-  await form.getByRole('button', { name: 'Create deal' }).click()
+  await form.getByRole('button', { name: 'Convert to deal' }).click()
   const deal = await poll('SELECT * FROM deals WHERE title = ?', [DEAL])
   check(
     'deal saved with standard 2% commission and the agent',
     deal && Number(deal.commission_pct) === 2 && Number(deal.commission_aed) === 48000 && deal.agent_id === agentA1.id && deal.stage === 'reserved',
     JSON.stringify(deal),
   )
-  check('creating a deal moves the lead to Negotiation', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'negotiation'))?.stage === 'negotiation')
+  check('converting to a deal marks the lead Won', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
   const dealDialog = agent.getByRole('dialog', { name: DEAL })
   await dealDialog.waitFor()
   check('new deal opens with a KYC warning', (await dealDialog.innerText()).includes('KYC checklist isn’t complete'))
@@ -113,6 +113,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const checks = record && (typeof record.checks === 'string' ? JSON.parse(record.checks) : record.checks)
   check('KYC saved with all five checks, by the agent', checks && Object.keys(checks).length === 5 && checks['id-document'].by === 'Test agentA1' && record.risk_level === 'low')
   await kyc.getByText('KYC complete').waitFor({ timeout: 10000 })
+  const dealsCard = agent.locator('.info-card').filter({ has: agent.locator('h2, h3', { hasText: /^Deals$/ }) }).first()
   check('deal no longer shows "KYC incomplete"', (await dealsCard.innerText()).includes(DEAL) && !(await dealsCard.innerText()).includes('KYC incomplete'))
 
   // The client's ID (typed here; the phone can also read it from a photo: demo-mobile-day.cjs).
@@ -210,7 +211,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   }
   const completed = await poll('SELECT stage, closed_at FROM deals WHERE id = ?', [deal.id], (r) => r?.stage === 'completed')
   check('deal completed with a closing date', completed && completed.stage === 'completed' && completed.closed_at)
-  check('completing the deal marks the lead Won', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
+  check('the lead stays Won when the deal completes', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
   check('deal changes are in the audit log', Boolean(await one("SELECT id FROM audit_log WHERE action = 'deal.update' AND entity_id = ?", [deal.id])))
   await detail.getByRole('button', { name: 'Close' }).last().click()
   await manager.getByRole('combobox', { name: 'Deal stage' }).selectOption('completed')

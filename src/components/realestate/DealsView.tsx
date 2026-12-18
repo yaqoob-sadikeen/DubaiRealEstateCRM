@@ -56,6 +56,8 @@ export type DealsShared = {
   role: Role
   /** Applies side effects of a save: lead stage and property status. */
   onDealSaved: (result: DealSaved) => void
+  /** After a deal is deleted: the lead, when its stage changed (back to Negotiation). */
+  onDealDeleted: (deal: DealItem, lead: Lead | null) => void
   onOpenLead: (leadId: string) => void
   notify: (message: string) => void
 }
@@ -234,6 +236,7 @@ export function DealDetail({
   setDeals,
   role,
   onDealSaved,
+  onDealDeleted,
   onOpenLead,
   notify,
   onClose,
@@ -274,6 +277,7 @@ export function DealDetail({
                   const result = await deleteDealAction(deal.id)
                   if (!result.ok) return setError(result.error)
                   setDeals((items) => items.filter((item) => item.id !== deal.id))
+                  onDealDeleted(deal, result.data.lead)
                   notify('Deal deleted')
                   onClose()
                 }}
@@ -554,11 +558,14 @@ export function DealForm({
   notify,
   onClose,
   onSaved,
+  converting = false,
 }: DealsShared & {
   deal: DealItem | null
   lead?: Lead | null
   onClose: () => void
   onSaved?: (saved: DealSaved) => void
+  /** Opened from "Convert to deal": saving wins the lead. */
+  converting?: boolean
 }) {
   const manages = role !== 'Agent'
   const [leadId, setLeadId] = useState(deal?.leadId ?? (fixedLead ? String(fixedLead.id) : ''))
@@ -639,7 +646,7 @@ export function DealForm({
     const saved = { ...result.data, deal: { ...result.data.deal, leadName: result.data.deal.leadName || lead.name, propertyTitle: result.data.deal.propertyTitle || properties.find((p) => p.id === propertyId)?.title || '' } }
     setDeals((items) => (items.some((item) => item.id === saved.deal.id) ? items.map((item) => (item.id === saved.deal.id ? saved.deal : item)) : [saved.deal, ...items]))
     onDealSaved(saved)
-    notify(deal ? 'Deal updated' : `Deal created for ${lead.name}`)
+    notify(deal ? 'Deal updated' : converting ? `${lead.name} converted to a deal` : `Deal created for ${lead.name}`)
     if (onSaved) onSaved(saved)
     else onClose()
   }
@@ -648,7 +655,7 @@ export function DealForm({
 
   return (
     <Dialog
-      title={deal ? 'Edit deal' : 'New deal'}
+      title={deal ? 'Edit deal' : converting && lead ? `Convert ${lead.name} to a deal` : 'New deal'}
       onClose={onClose}
       wide
       footer={
@@ -658,13 +665,19 @@ export function DealForm({
             Cancel
           </button>
           <button className={btn.primary} disabled={saving} onClick={() => void save()}>
-            {saving ? 'Saving…' : deal ? 'Save deal' : 'Create deal'}
+            {saving ? 'Saving…' : deal ? 'Save deal' : converting ? 'Convert to deal' : 'Create deal'}
           </button>
         </>
       }
     >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="md:col-span-3">
+          {converting && lead && (
+            <p className="mb-2 rounded-lg bg-[var(--tone-green-bg)] px-3 py-2 text-xs !text-[var(--tone-green-fg)]">
+              Creating the deal marks {lead.name} as Won. If the deal is later cancelled, the lead goes back to
+              Negotiation.
+            </p>
+          )}
           {lead ? (
             <p className="text-sm">
               Client: <b>{lead.name}</b>
@@ -835,13 +848,17 @@ export function LeadDeals(props: DealsShared & { lead: Lead }) {
   const open = mine.find((deal) => deal.id === openId) ?? null
   return (
     <div className="ui-scope flex flex-col gap-2">
-      {mine.length === 0 && <p className="text-xs !text-[var(--ui-muted)]">No deal yet. Create one when the client reserves.</p>}
+      {mine.length === 0 && (
+        <p className="text-xs !text-[var(--ui-muted)]">No deal yet. Use “Convert to deal” when the client commits.</p>
+      )}
       {mine.map((deal) => (
         <DealRow key={deal.id} deal={deal} onOpen={() => setOpenId(deal.id)} />
       ))}
-      <button className={`${btn.small} self-start`} onClick={() => setCreating(true)}>
-        + Create deal
-      </button>
+      {mine.length > 0 && (
+        <button className={`${btn.small} self-start`} onClick={() => setCreating(true)}>
+          + Add another deal
+        </button>
+      )}
       {creating && (
         <DealForm {...props} deal={null} lead={lead} onClose={() => setCreating(false)} onSaved={(saved) => {
           setCreating(false)
@@ -865,3 +882,56 @@ export function LeadDeals(props: DealsShared & { lead: Lead }) {
   )
 }
 
+/**
+ * "Convert to deal" for a lead that is still open: opens the deal form for that
+ * client, and saving wins the lead. The new deal opens straight after, so payments
+ * can be added. Stays mounted once the lead is Won (only the button goes away).
+ */
+export function ConvertToDeal(
+  props: DealsShared & { lead: Lead; className: string; wrapperClassName: string; hint: React.ReactNode },
+) {
+  const { lead, className, wrapperClassName, hint, ...shared } = props
+  const [open, setOpen] = useState(false)
+  const [shownId, setShownId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<DealItem | null>(null)
+  const shown = shared.deals.find((deal) => deal.id === shownId) ?? null
+  const canConvert = lead.stage !== 'Won' && lead.stage !== 'Lost'
+  return (
+    <>
+      {canConvert && (
+        <div className={wrapperClassName}>
+          <button className={className} onClick={() => setOpen(true)}>
+            Convert to deal
+          </button>
+          {hint}
+        </div>
+      )}
+      {open && (
+        <DealForm
+          {...shared}
+          deal={null}
+          lead={lead}
+          converting
+          onClose={() => setOpen(false)}
+          onSaved={(saved) => {
+            setOpen(false)
+            setShownId(saved.deal.id)
+          }}
+        />
+      )}
+      {shown && (
+        <DealDetail
+          {...shared}
+          deal={shown}
+          onClose={() => setShownId(null)}
+          onOpenLead={() => setShownId(null)}
+          onEdit={() => {
+            setEditing(shown)
+            setShownId(null)
+          }}
+        />
+      )}
+      {editing && <DealForm {...shared} deal={editing} lead={lead} onClose={() => setEditing(null)} />}
+    </>
+  )
+}

@@ -19,7 +19,7 @@ const NOW = new Date('2026-12-10T08:00:00Z') // Thursday, 12:00 in Dubai
 const hours = (h: number) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
 
 const member = (over: Partial<TeamMember>): TeamMember =>
-  ({ id: 'p', name: 'Person', email: '', role: 'Agent', initials: 'P', languages: [], active: true, openLeads: 0, ...over }) as TeamMember
+  ({ id: 'p', name: 'Person', email: '', role: 'Agent', initials: 'P', languages: [], active: true, openLeads: 0, teamId: 't1', ...over }) as TeamMember
 
 const lead = (over: Partial<Lead>): Lead => ({
   id: over.id ?? 'L1',

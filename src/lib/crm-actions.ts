@@ -83,10 +83,10 @@ export const saveLeadAction: typeof server.saveLeadAction = async (lead) =>
 export const archiveLeadAction: typeof server.archiveLeadAction = async (leadId) =>
   demoMode ? { ok: true, data: undefined } : server.archiveLeadAction(leadId)
 
-export const importLeadsAction: typeof server.importLeadsAction = async (rows) =>
+export const importLeadsAction: typeof server.importLeadsAction = async (rows, managerId) =>
   demoMode
     ? { ok: false, error: 'Importing needs a real account; demo data stays in this browser.' }
-    : server.importLeadsAction(rows)
+    : server.importLeadsAction(rows, managerId)
 
 export const saveLeadPropertyAction: typeof server.saveLeadPropertyAction = async (leadId, input) => {
   if (!demoMode) return server.saveLeadPropertyAction(leadId, input)
@@ -234,32 +234,42 @@ export const uploadProtectedDocumentAction: typeof server.uploadProtectedDocumen
   return { ok: true, data: document }
 }
 
-export const addStaffAction: typeof server.addStaffAction = async (name, email, role) =>
-  demoMode
-    ? {
-        ok: true,
-        data: {
-          id: localId(),
-          name,
-          email,
-          role,
-          initials: name
-            .split(' ')
-            .map((part) => part[0])
-            .slice(0, 2)
-            .join(''),
-          languages: ['English'],
-          active: true,
-          openLeads: 0,
-        },
-      }
-    : server.addStaffAction(name, email, role)
+/** Demo teams are named after their manager's id, so no lookup is needed. */
+export const demoTeamOf = (managerId: string | number) => `demo-team-${managerId}`
+
+export const addStaffAction: typeof server.addStaffAction = async (name, email, role, managerId) => {
+  if (!demoMode) return server.addStaffAction(name, email, role, managerId)
+  const id = localId()
+  return {
+    ok: true,
+    data: {
+      id,
+      name,
+      email,
+      role,
+      initials: name
+        .split(' ')
+        .map((part) => part[0])
+        .slice(0, 2)
+        .join(''),
+      languages: ['English'],
+      active: true,
+      openLeads: 0,
+      teamId: role === 'Manager' ? demoTeamOf(id) : role === 'Agent' && managerId ? demoTeamOf(managerId) : null,
+    },
+  }
+}
 
 export const updateStaffAction: typeof server.updateStaffAction = async (id, role, active) =>
   demoMode
     ? // Only the changed fields; the screen merges them into the existing card.
-      { ok: true, data: { id, role, active } as TeamMember }
+      { ok: true, data: { id, role, active, ...(role === 'Manager' ? { teamId: demoTeamOf(id) } : {}) } as TeamMember }
     : server.updateStaffAction(id, role, active)
+
+export const setAgentManagerAction: typeof server.setAgentManagerAction = async (agentId, managerId) =>
+  demoMode
+    ? { ok: true, data: { id: agentId, teamId: managerId ? demoTeamOf(managerId) : null } as TeamMember }
+    : server.setAgentManagerAction(agentId, managerId)
 
 export const loadAuditLogAction: typeof server.loadAuditLogAction = async (input) =>
   demoMode ? { ok: true, data: { items: [], next: null } } : server.loadAuditLogAction(input)
@@ -400,7 +410,7 @@ export const saveDealAction: typeof dealServer.saveDealAction = async (input) =>
 export const deleteDealAction: typeof dealServer.deleteDealAction = async (id) => {
   if (!demoMode) return dealServer.deleteDealAction(id)
   demoDealStore.delete(id)
-  return { ok: true, data: undefined }
+  return { ok: true, data: { lead: null } }
 }
 
 export const saveDealPaymentAction: typeof dealServer.saveDealPaymentAction = async (dealId, input) => {

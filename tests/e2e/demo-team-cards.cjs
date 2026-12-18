@@ -77,7 +77,7 @@ const min = (cards, k) => Math.min(...cards.map((c) => c[k]))
 
   await open('Light')
   let cards = await page.evaluate(inspect)
-  check('every member has a card', cards.length === 5, cards.map((c) => c.name).join(', '))
+  check('every member has a card (admin, two managers’ teams, one agent without a manager)', cards.length === 8, cards.map((c) => c.name).join(', '))
   check('30px rounded corners', cards.every((c) => c.radius === '30px'))
   check('no flat panel border', cards.every((c) => c.border === '0px'), cards[0].border)
   check('4-layer metallic shadow', cards.every((c) => c.shadows === 4))
@@ -86,7 +86,10 @@ const min = (cards, k) => Math.min(...cards.map((c) => c[k]))
   check('light: name readable', min(cards, 'nameC') >= 4.5, String(min(cards, 'nameC')))
   check('light: stats readable', min(cards, 'statC') >= 4.5 && min(cards, 'labelC') >= 4.5, `${min(cards, 'statC')} / ${min(cards, 'labelC')}`)
   check('light: role pill readable', min(cards, 'pillC') >= 4.5, String(min(cards, 'pillC')))
-  const tops = await page.$$eval('.team-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
+  // Card layout inside one team (Suhail's: him and three agents).
+  const teamTops = () =>
+    page.$$eval('[aria-label="Suhail Sadikeen’s team"] .team-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
+  const tops = await teamTops()
   check('3 cards per row on a wide window', tops[0] === tops[1] && tops[1] === tops[2] && tops[3] > tops[0], tops.join(','))
   await page.screenshot({ path: `${OUT}/team-light.png` })
 
@@ -120,7 +123,7 @@ const min = (cards, k) => Math.min(...cards.map((c) => c[k]))
   // Narrower windows
   await page.setViewportSize({ width: 1000, height: 900 })
   await page.waitForTimeout(300)
-  const tops2 = await page.$$eval('.team-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
+  const tops2 = await teamTops()
   check('2 cards per row on a narrower window', tops2[0] === tops2[1] && tops2[2] > tops2[0], tops2.join(','))
   await page.screenshot({ path: `${OUT}/team-narrow.png` })
 

@@ -41,6 +41,7 @@ import {
   TeamMember,
 } from '../data/mockData'
 import { CalendarView, FeatureKey, FeaturePage, LeadBoard, MobileMore } from './MobileFeatures'
+import { hierarchyOf, managerOf } from '@/lib/hierarchy'
 import {
   assignableMembers,
   dashboardStats,
@@ -81,7 +82,7 @@ import {
 } from '@/lib/dubai-time'
 import { formatBudget, formatMoney, toAED } from '@/lib/money'
 import { kycComplete } from '@/lib/compliance'
-import { LeadDeals, type DealsShared } from '../components/realestate/DealsView'
+import { ConvertToDeal, DealForm, LeadDeals, type DealsShared } from '../components/realestate/DealsView'
 import { KycPanel } from '../components/realestate/KycPanel'
 import { NotificationSettings } from '../components/realestate/NotificationSettings'
 import type { OpenTarget } from '@/lib/notifications'
@@ -101,7 +102,7 @@ import {
 import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
-type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | 'lost' | null
+type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | 'lost' | 'convert' | null
 type LeadFilters = { stage: string; source: string; agentId: string; overdue: boolean }
 
 type MobileAppProps = {
@@ -120,8 +121,9 @@ type MobileAppProps = {
   alerts: Alert[]
   readIds: Set<string>
   onReadAlerts: (ids: string[]) => void
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateTeamMember: (member: TeamMember) => void
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
   onPersistLead: (lead: Lead, successMessage: string) => Promise<boolean>
   onLocalLeadUpdate: (lead: Lead) => void
   onArchived: (lead: Lead) => void
@@ -1005,7 +1007,8 @@ function MobileLeadDetail({
                 void onSaveLead({ ...lead, stage, lostReason: null }, `Moved to ${stage}`)
               }}
             >
-              {ALL_STAGES.map((stage) => (
+              {/* Won comes from "Convert to deal", never from this list. */}
+              {ALL_STAGES.filter((stage) => stage !== 'Won' || lead.stage === 'Won').map((stage) => (
                 <option key={stage}>{stage}</option>
               ))}
             </select>
@@ -1187,6 +1190,13 @@ function MobileLeadDetail({
                 )}
               </div>
             </section>
+            <ConvertToDeal
+              {...dealProps}
+              lead={lead}
+              className="m-primary"
+              wrapperClassName="m-convert-deal"
+              hint={<small>Client committed? Record the deal: the lead becomes Won.</small>}
+            />
             <div className="mt-4 flex flex-wrap gap-2">
               {lead.stage === 'Lost' ? (
                 <button
@@ -1636,7 +1646,7 @@ function MobilePipeline({
                 >
                   <option value={lead.stage}>Move to…</option>
                   {stages
-                    .filter((item) => item !== lead.stage)
+                    .filter((item) => item !== lead.stage && item !== 'Won')
                     .map((item) => (
                       <option value={item} key={item}>
                         {item}
@@ -1659,6 +1669,7 @@ function MobileTeam({
   openTasks,
   onAddUser,
   onUpdateMember,
+  onSetManager,
   notify,
 }: {
   role: Role
@@ -1666,8 +1677,9 @@ function MobileTeam({
   onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   members: TeamMember[]
   openTasks: Map<string, number>
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
   notify: (message: string) => void
 }) {
   const [selected, setSelected] = useState<TeamMember | null>(null)
@@ -1675,23 +1687,56 @@ function MobileTeam({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [newRole, setNewRole] = useState<Role>('Agent')
+  const [newManager, setNewManager] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const tree = hierarchyOf(members)
+  const me = members.find((member) => sameId(member.id, currentUserId))
+  const myTeam = tree.teams.find((team) => sameId(team.manager.id, currentUserId))
+  const selectedManager = selected ? managerOf(selected, members) : null
+  const move = async (agent: TeamMember, manager: TeamMember | null) => {
+    setBusy(true)
+    await onSetManager(agent, manager)
+    setBusy(false)
+    setSelected(null)
+  }
+  const row = (member: TeamMember) => (
+    <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
+      <MobileAvatar name={member.name} src={member.avatarUrl} />
+      <div>
+        <strong>{member.name}</strong>
+        <span>
+          {member.role}
+          {member.active ? '' : ' · Waiting for approval'} · {openTasks.get(String(member.id)) ?? 0} open tasks
+        </span>
+      </div>
+      <b>{member.openLeads}</b>
+      <Icon name="chevron" />
+    </button>
+  )
+  const group = (title: string, people: TeamMember[], empty?: string) => (
+    <section className="m-team-group" aria-label={title} key={title}>
+      <h2>{title}</h2>
+      {people.length === 0 && empty && <p className="m-team-empty">{empty}</p>}
+      {people.map(row)}
+    </section>
+  )
   return (
     <div className="m-page m-team-list">
-      {members.map((member) => (
-        <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
-          <MobileAvatar name={member.name} src={member.avatarUrl} />
-          <div>
-            <strong>{member.name}</strong>
-            <span>
-              {member.role}
-              {member.active ? '' : ' · Waiting for approval'} · {openTasks.get(String(member.id)) ?? 0} open tasks
-            </span>
-          </div>
-          <b>{member.openLeads}</b>
-          <Icon name="chevron" />
-        </button>
-      ))}
+      {role === 'Admin' && (
+        <>
+          {group('Admin', tree.admins)}
+          {tree.teams.map((team) => group(`${team.manager.name}’s team`, [team.manager, ...team.agents]))}
+          {group('Not under a manager', tree.unmanaged, 'Every agent works under a manager.')}
+        </>
+      )}
+      {role === 'Manager' && (
+        <>
+          {group('Your team', [...(me ? [me] : []), ...(myTeam?.agents ?? [])])}
+          {group('Agents without a manager', tree.unmanaged, 'No agents are waiting for a manager.')}
+        </>
+      )}
+      {role === 'Agent' && members.map(row)}
       {role === 'Admin' && (
         <button className="m-primary" onClick={() => setAdding(true)}>
           <Icon name="plus" /> Add user
@@ -1717,6 +1762,37 @@ function MobileTeam({
             <h2>{selected.name}</h2>
             <p>{selected.email}</p>
             <p>{selected.openLeads} open leads</p>
+            {selected.role === 'Agent' && role === 'Admin' && (
+              <label>
+                Works under
+                <select
+                  aria-label={`Manager for ${selected.name}`}
+                  disabled={busy}
+                  value={String(selectedManager?.id ?? '')}
+                  onChange={(event) =>
+                    void move(selected, tree.teams.find((team) => String(team.manager.id) === event.target.value)?.manager ?? null)
+                  }
+                >
+                  <option value="">No manager</option>
+                  {tree.teams.map((team) => (
+                    <option key={team.manager.id} value={String(team.manager.id)}>
+                      {team.manager.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {selected.role === 'Agent' && role === 'Manager' && me && (
+              sameId(selectedManager?.id, currentUserId) ? (
+                <button className="m-secondary" disabled={busy} onClick={() => void move(selected, null)}>
+                  Remove from my team
+                </button>
+              ) : !selectedManager ? (
+                <button className="m-primary" disabled={busy} onClick={() => void move(selected, me)}>
+                  Add to my team
+                </button>
+              ) : null
+            )}
             <label>
               Role
               <select
@@ -1760,7 +1836,7 @@ function MobileTeam({
               event.preventDefault()
               if (!name.trim()) return setError('Enter a name.')
               if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter a valid email.')
-              const result = await onAddUser(name.trim(), email.trim(), newRole)
+              const result = await onAddUser(name.trim(), email.trim(), newRole, newRole === 'Agent' && newManager ? newManager : null)
               if (result) return setError(result)
               notify(`${name.trim()} added · they can sign in with ${email.trim()}`)
               setName('')
@@ -1791,6 +1867,19 @@ function MobileTeam({
                 <option>Admin</option>
               </select>
             </label>
+            {newRole === 'Agent' && (
+              <label>
+                Works under
+                <select value={newManager} onChange={(event) => setNewManager(event.target.value)}>
+                  <option value="">No manager yet</option>
+                  {tree.teams.map((team) => (
+                    <option key={team.manager.id} value={String(team.manager.id)}>
+                      {team.manager.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
             <button className="m-primary">Create user</button>
           </form>
@@ -2283,7 +2372,8 @@ function LeadFormSheet({
   const [bedrooms, setBedrooms] = useState(lead && lead.bedrooms !== 'Not specified' ? lead.bedrooms : '')
   const [goldenVisa, setGoldenVisa] = useState(lead?.goldenVisa ?? false)
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUserId : (lead?.agentId ?? currentUserId),
+    // Admins own no leads, so they always choose; managers and agents keep it by default.
+    role === 'Agent' ? currentUserId : (lead?.agentId ?? (role === 'Admin' ? null : currentUserId)),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -2305,6 +2395,7 @@ function LeadFormSheet({
             return setError('This looks like an existing lead. Tap “Add lead” again to add it anyway.')
           }
           const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
+          if (role === 'Admin' && !agentId) return setError('Choose a manager or agent to own this lead.')
           // Nobody chosen: the lead stays with whoever adds it.
           const ownerId = agentId ?? currentUserId
           const agent = agents.find((member) => sameId(member.id, ownerId))
@@ -2563,6 +2654,7 @@ export default function MobileApp({
   onReadAlerts,
   onAddUser,
   onUpdateTeamMember,
+  onSetManager,
   onPersistLead,
   onLocalLeadUpdate,
   onArchived,
@@ -2900,7 +2992,11 @@ export default function MobileApp({
               setActionLead(lead)
               setSheet('actions')
             }}
-            moveLead={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
+            moveLead={(lead, stage) =>
+              stage === 'Won'
+                ? notify('Open the lead and use “Convert to deal” to win it')
+                : void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
+            }
             onRefresh={async () => {
               const ok = await onRefresh()
               notify(ok ? 'Up to date' : 'Could not refresh. Check your connection.')
@@ -2915,7 +3011,11 @@ export default function MobileApp({
             agents={teamMembers}
             role={role}
             openLead={(lead) => setSelectedId(lead.id)}
-            onMove={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
+            onMove={(lead, stage) =>
+              stage === 'Won'
+                ? notify('Open the lead and use “Convert to deal” to win it')
+                : void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
+            }
           />
         )}
         {page === 'team' && role !== 'Agent' && (
@@ -2927,6 +3027,7 @@ export default function MobileApp({
             openTasks={openTasksByAssignee(tasks)}
             onAddUser={onAddUser}
             onUpdateMember={onUpdateTeamMember}
+            onSetManager={onSetManager}
             notify={notify}
           />
         )}
@@ -3101,7 +3202,7 @@ export default function MobileApp({
                 <option value="" disabled>
                   Change stage
                 </option>
-                {ALL_STAGES.filter((stage) => stage !== actionLead.stage).map((stage) => (
+                {ALL_STAGES.filter((stage) => stage !== actionLead.stage && stage !== 'Won').map((stage) => (
                   <option key={stage}>{stage}</option>
                 ))}
               </select>
@@ -3118,6 +3219,11 @@ export default function MobileApp({
             >
               <Icon name="calendar" /> Snooze follow-up to tomorrow
             </button>
+            {actionLead.stage !== 'Won' && actionLead.stage !== 'Lost' && (
+              <button onClick={() => setSheet('convert')}>
+                <Icon name="deal" /> Convert to deal
+              </button>
+            )}
             {actionLead.stage === 'Lost' ? (
               <button
                 onClick={async () => {
@@ -3134,6 +3240,9 @@ export default function MobileApp({
             )}
           </div>
         </BottomSheet>
+      )}
+      {sheet === 'convert' && actionLead && (
+        <DealForm {...dealProps} deal={null} lead={actionLead} converting onClose={() => setSheet(null)} />
       )}
       {sheet === 'lost' && actionLead && (
         <BottomSheet title={`Mark ${actionLead.name} as lost`} onClose={() => setSheet(null)}>

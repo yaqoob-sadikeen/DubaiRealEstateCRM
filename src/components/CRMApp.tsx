@@ -17,6 +17,7 @@ import {
   setDemoMode,
   syncOfflineQueue,
   setTaskStatusAction,
+  setAgentManagerAction,
   updateStaffAction,
   updateTaskAction,
   uploadProtectedDocumentAction,
@@ -108,7 +109,8 @@ import { useLeadDetail } from '@/lib/use-lead-detail'
 import { LeadCaptureSettings, TemplatesEditor } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
-import { DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
+import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
+import { hierarchyOf } from '@/lib/hierarchy'
 import { KycPanel } from './realestate/KycPanel'
 import { NotificationSettings } from './realestate/NotificationSettings'
 import { PersonAvatar, ProfilePhotoEditor } from './realestate/ProfilePhoto'
@@ -1182,7 +1184,7 @@ function LeadsPage({
               onChange={(event) => setBulkStage(event.target.value as Stage)}
               aria-label="Stage for selected leads"
             >
-              {ALL_STAGES.filter((item) => item !== 'Lost').map((item) => (
+              {ALL_STAGES.filter((item) => item !== 'Lost' && item !== 'Won').map((item) => (
                 <option key={item}>{item}</option>
               ))}
             </select>
@@ -1339,6 +1341,7 @@ function LeadsPage({
       </section>
       {importOpen && (
         <ImportLeadsDialog
+          managers={role === 'Admin' ? hierarchyOf(agents).teams.map((team) => team.manager).filter((m) => m.active) : null}
           onClose={() => setImportOpen(false)}
           onImported={(message, close) => {
             if (close) setImportOpen(false)
@@ -1352,9 +1355,12 @@ function LeadsPage({
 
 /** Upload a CSV, preview what will happen, then import. */
 function ImportLeadsDialog({
+  managers,
   onClose,
   onImported,
 }: {
+  /** Admins choose which manager's team gets the leads; null for everyone else. */
+  managers: TeamMember[] | null
   onClose: () => void
   /** Reports the result; `close` is false when there are skipped rows to review. */
   onImported: (message: string, close: boolean) => void
@@ -1364,6 +1370,7 @@ function ImportLeadsDialog({
   const [error, setError] = useState('')
   const [report, setReport] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [managerId, setManagerId] = useState(managers?.length === 1 ? String(managers[0].id) : '')
   const readFile = async (file?: File) => {
     setError('')
     setReport([])
@@ -1408,6 +1415,19 @@ function ImportLeadsDialog({
             aria-label="Choose CSV file"
             onChange={(event) => void readFile(event.target.files?.[0])}
           />
+          {managers && (
+            <label className="flex flex-col gap-1 text-xs">
+              Team that gets these leads
+              <select value={managerId} onChange={(event) => setManagerId(event.target.value)} aria-label="Manager’s team">
+                <option value="">Choose a manager…</option>
+                {managers.map((manager) => (
+                  <option key={manager.id} value={String(manager.id)}>
+                    {manager.name}’s team
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {rows.length > 0 && (
             <p className="text-xs">
               <b>{rows.length}</b> rows found in {fileName}.
@@ -1430,8 +1450,9 @@ function ImportLeadsDialog({
             className="primary-btn"
             disabled={rows.length === 0 || busy}
             onClick={async () => {
+              if (managers && !managerId) return setError('Choose the manager whose team gets these leads.')
               setBusy(true)
-              const result = await importLeadsAction(rows)
+              const result = await importLeadsAction(rows, managers ? managerId : null)
               setBusy(false)
               if (!result.ok) return setError(result.error)
               const { created, duplicates, errors } = result.data
@@ -1511,7 +1532,8 @@ function LeadDrawer({
   const [source, setSource] = useState(lead?.source ?? 'Bayut')
   const [sourceDetail, setSourceDetail] = useState(lead?.sourceDetail ?? '')
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUser.id : (lead?.agentId ?? currentUser.id),
+    // Admins own no leads, so they always choose; managers and agents keep it by default.
+    role === 'Agent' ? currentUser.id : (lead?.agentId ?? (role === 'Admin' ? null : currentUser.id)),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -1538,6 +1560,7 @@ function LeadDrawer({
     }
     const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
     const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+    if (role === 'Admin' && !agentId) return setError('Choose a manager or agent to own this lead.')
     const base: Lead =
       lead ??
       ({
@@ -2030,7 +2053,8 @@ function LeadDetail({
                   void onSaveLead({ ...lead, stage, lostReason: null }, `Moved ${lead.name} to ${stage}`)
                 }}
               >
-                {ALL_STAGES.map((s) => (
+                {/* Won comes from "Convert to deal", never from this list. */}
+                {ALL_STAGES.filter((s) => s !== 'Won' || lead.stage === 'Won').map((s) => (
                   <option key={s}>{s}</option>
                 ))}
               </select>
@@ -2162,6 +2186,13 @@ function LeadDetail({
               )}
             </div>
           </InfoCard>
+          <ConvertToDeal
+            {...dealProps}
+            lead={lead}
+            className="primary-btn"
+            wrapperClassName="convert-deal"
+            hint={<span>Client committed? Record the deal: the lead becomes Won.</span>}
+          />
           <div className="danger-zone">
             {canManage && (
               <button
@@ -2647,6 +2678,7 @@ function PipelinePage({
   onOpen,
   onAdd,
   onMove,
+  dealProps,
 }: {
   leads: Lead[]
   agents: TeamMember[]
@@ -2654,7 +2686,10 @@ function PipelinePage({
   onOpen: (l: Lead) => void
   onAdd: () => void
   onMove: (lead: Lead, stage: Stage) => void
+  dealProps: DealsShared
 }) {
+  /** A lead dropped on Won: it is won by converting it into a deal. */
+  const [converting, setConverting] = useState<Lead | null>(null)
   const [agentId, setAgentId] = useState('')
   const [source, setSource] = useState('All sources')
   const [dragging, setDragging] = useState<string | null>(null)
@@ -2668,7 +2703,9 @@ function PipelinePage({
     const lead = filtered.find((item) => String(item.id) === dragging)
     setDragging(null)
     setOver(null)
-    if (lead && lead.stage !== stage) onMove(lead, stage)
+    if (!lead || lead.stage === stage) return
+    if (stage === 'Won') setConverting(lead)
+    else onMove(lead, stage)
   }
   return (
     <>
@@ -2769,6 +2806,9 @@ function PipelinePage({
           )
         })}
       </div>
+      {converting && (
+        <DealForm {...dealProps} deal={null} lead={converting} converting onClose={() => setConverting(null)} />
+      )}
     </>
   )
 }
@@ -3077,6 +3117,7 @@ function TeamPage({
   openTasks,
   onAddUser,
   onUpdateMember,
+  onSetManager,
 }: {
   role: Role
   currentUserId: string | number
@@ -3084,15 +3125,91 @@ function TeamPage({
   members: TeamMember[]
   /** Open tasks per member id. */
   openTasks: Map<string, number>
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
+  /** Puts an agent under a manager (or none). */
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
 }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteName, setInviteName] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<Role>('Agent')
+  const [inviteManager, setInviteManager] = useState('')
   const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null)
   const [inviteError, setInviteError] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const tree = hierarchyOf(members)
+  const me = members.find((member) => sameId(member.id, currentUserId))
+  const myTeam = role === 'Manager' ? tree.teams.find((team) => sameId(team.manager.id, currentUserId)) : undefined
+  const setManager = async (agent: TeamMember, manager: TeamMember | null) => {
+    setBusyId(String(agent.id))
+    await onSetManager(agent, manager)
+    setBusyId(null)
+  }
+
+  const card = (member: TeamMember, actions?: React.ReactNode) => (
+    <section className="team-card" key={member.id} data-member={member.name}>
+      <div className="team-card-head">
+        <Avatar name={member.name} size="lg" src={member.avatarUrl} />
+        <span className={`status ${member.active ? 'active' : ''}`}>{member.active ? 'Active' : 'Inactive'}</span>
+      </div>
+      <h2>{member.name}</h2>
+      <span className="role-pill">{member.role}</span>
+      <div className="language-list">
+        {member.languages.map((l) => (
+          <span key={l}>{l}</span>
+        ))}
+      </div>
+      <div className="team-stats">
+        <div>
+          <strong>{member.openLeads}</strong>
+          <span>Open leads</span>
+        </div>
+        <div>
+          <strong>{openTasks.get(String(member.id)) ?? 0}</strong>
+          <span>Open tasks</span>
+        </div>
+      </div>
+      {actions}
+      <button className="outline-btn" onClick={() => setSelectedMember(member)}>
+        View profile <Icon name="arrow" size={14} />
+      </button>
+    </section>
+  )
+  /** Admins move an agent to any manager (or none). */
+  const managerSelect = (agent: TeamMember) => (
+    <label className="team-manager-select">
+      <span>Works under</span>
+      <select
+        aria-label={`Manager for ${agent.name}`}
+        value={String(tree.teams.find((team) => team.agents.includes(agent))?.manager.id ?? '')}
+        disabled={busyId === String(agent.id)}
+        onChange={(event) =>
+          void setManager(agent, tree.teams.find((team) => String(team.manager.id) === event.target.value)?.manager ?? null)
+        }
+      >
+        <option value="">No manager</option>
+        {tree.teams.map((team) => (
+          <option key={team.manager.id} value={String(team.manager.id)}>
+            {team.manager.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+  const teamAction = (agent: TeamMember, label: string, manager: TeamMember | null) => (
+    <button
+      className="team-move-btn"
+      disabled={busyId === String(agent.id)}
+      onClick={() => {
+        if (!manager && !window.confirm(`Remove ${agent.name} from your team? Their leads stay with you.`)) return
+        void setManager(agent, manager)
+      }}
+    >
+      {label}
+    </button>
+  )
+
   return (
     <>
       <PageHeader title="Team" description="Manage your brokerage team and lead capacity.">
@@ -3102,38 +3219,46 @@ function TeamPage({
           </button>
         )}
       </PageHeader>
-      <div className="team-grid">
-        {members.map((member) => (
-          <section className="team-card" key={member.id}>
-            <div className="team-card-head">
-              <Avatar name={member.name} size="lg" src={member.avatarUrl} />
-              <span className={`status ${member.active ? 'active' : ''}`}>
-                {member.active ? 'Active' : 'Inactive'}
-              </span>
-            </div>
-            <h2>{member.name}</h2>
-            <span className="role-pill">{member.role}</span>
-            <div className="language-list">
-              {member.languages.map((l) => (
-                <span key={l}>{l}</span>
-              ))}
-            </div>
-            <div className="team-stats">
-              <div>
-                <strong>{member.openLeads}</strong>
-                <span>Open leads</span>
-              </div>
-              <div>
-                <strong>{openTasks.get(String(member.id)) ?? 0}</strong>
-                <span>Open tasks</span>
-              </div>
-            </div>
-            <button className="outline-btn" onClick={() => setSelectedMember(member)}>
-              View profile <Icon name="arrow" size={14} />
-            </button>
-          </section>
-        ))}
-      </div>
+      {role === 'Admin' && (
+        <>
+          <TeamSection title="Admin" note="Above every team. Admins don’t own leads.">
+            {tree.admins.map((member) => card(member))}
+          </TeamSection>
+          {tree.teams.map((team) => (
+            <TeamSection
+              key={team.manager.id}
+              title={`${team.manager.name}’s team`}
+              note={`Manager and ${team.agents.length} agent${team.agents.length === 1 ? '' : 's'}`}
+            >
+              {card(team.manager)}
+              {team.agents.map((agent) => card(agent, managerSelect(agent)))}
+            </TeamSection>
+          ))}
+          <TeamSection
+            title="Not under a manager"
+            note="Agents who can’t see any leads until they join a manager’s team. New sign-ups start here."
+          >
+            {tree.unmanaged.length === 0 && <EmptyState title="Every agent works under a manager" />}
+            {tree.unmanaged.map((agent) => card(agent, managerSelect(agent)))}
+          </TeamSection>
+        </>
+      )}
+      {role === 'Manager' && (
+        <>
+          <TeamSection
+            title="Your team"
+            note="You choose who works under you. An agent works under one manager at a time."
+          >
+            {me && card(me)}
+            {myTeam?.agents.map((agent) => card(agent, teamAction(agent, 'Remove from my team', null)))}
+          </TeamSection>
+          <TeamSection title="Agents without a manager" note="Add one to your team to give them leads.">
+            {tree.unmanaged.length === 0 && <EmptyState title="No agents are waiting for a manager" />}
+            {tree.unmanaged.map((agent) => card(agent, me ? teamAction(agent, 'Add to my team', me) : null))}
+          </TeamSection>
+        </>
+      )}
+      {role === 'Agent' && <div className="team-grid">{members.map((member) => card(member))}</div>}
       {inviteOpen && (
         <>
           <button
@@ -3181,6 +3306,20 @@ function TeamPage({
                   <option>Admin</option>
                 </select>
               </label>
+              {inviteRole === 'Agent' && (
+                <label>
+                  Works under
+                  <select value={inviteManager} onChange={(event) => setInviteManager(event.target.value)}>
+                    <option value="">No manager yet</option>
+                    {tree.teams.map((team) => (
+                      <option key={team.manager.id} value={String(team.manager.id)}>
+                        {team.manager.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {inviteRole === 'Manager' && <p className="text-[11px] text-[var(--muted)]">A new manager starts with a team of their own.</p>}
             </div>
             <div className="desktop-modal-footer">
               {inviteError && (
@@ -3198,7 +3337,12 @@ function TeamPage({
                   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())) {
                     return setInviteError('Enter a valid email address.')
                   }
-                  const error = await onAddUser(inviteName.trim(), inviteEmail.trim(), inviteRole)
+                  const error = await onAddUser(
+                    inviteName.trim(),
+                    inviteEmail.trim(),
+                    inviteRole,
+                    inviteRole === 'Agent' && inviteManager ? inviteManager : null,
+                  )
                   if (error) return setInviteError(error)
                   setInviteError('')
                   setInviteName('')
@@ -3305,6 +3449,19 @@ function TeamPage({
         </>
       )}
     </>
+  )
+}
+
+/** One level of the hierarchy on the Team page. */
+function TeamSection({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
+  return (
+    <section className="team-section" aria-label={title}>
+      <div className="team-section-head">
+        <h2>{title}</h2>
+        <p>{note}</p>
+      </div>
+      <div className="team-grid">{children}</div>
+    </section>
   )
 }
 
@@ -3730,6 +3887,21 @@ export default function App({
     setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? next : item)))
 
   /** Shared props for the deal screens (desktop pages and lead cards). */
+  /** Demo only: a lead with a live deal is Won; one whose deals are all gone goes back to Negotiation. */
+  const syncDemoLeadStage = (leadId: string, leadDeals: DealItem[]) => {
+    const live = leadDeals.some((item) => item.stage !== 'cancelled')
+    setLeads((items) =>
+      items.map((item) =>
+        !sameId(item.id, leadId)
+          ? item
+          : live
+            ? { ...item, stage: 'Won', lostReason: null }
+            : item.stage === 'Won'
+              ? { ...item, stage: 'Negotiation' }
+              : item,
+      ),
+    )
+  }
   const dealProps: DealsShared = {
     deals: visibleDeals,
     setDeals,
@@ -3740,20 +3912,15 @@ export default function App({
     onDealSaved: ({ deal, lead, property }) => {
       if (lead) updateLeadLocally(lead)
       else if (session?.demo) {
-        // Demo data has no server: mirror its stage rules here.
-        setLeads((items) =>
-          items.map((item) =>
-            !sameId(item.id, deal.leadId)
-              ? item
-              : deal.stage === 'completed'
-                ? { ...item, stage: 'Won' }
-                : deal.stage !== 'cancelled' && ['New', 'Contacted', 'Qualified', 'Viewing'].includes(item.stage)
-                  ? { ...item, stage: 'Negotiation' }
-                  : item,
-          ),
-        )
+        // Demo data has no server: mirror its rule (a live deal wins the lead).
+        const others = deals.filter((item) => item.id !== deal.id && item.leadId === deal.leadId)
+        syncDemoLeadStage(deal.leadId, [...others, deal])
       }
       if (property) setProperties((items) => items.map((item) => (item.id === property.id ? { ...item, status: property.status } : item)))
+    },
+    onDealDeleted: (deal, lead) => {
+      if (lead) updateLeadLocally(lead)
+      else if (session?.demo) syncDemoLeadStage(deal.leadId, deals.filter((item) => item.id !== deal.id && item.leadId === deal.leadId))
     },
     onOpenLead: (id) => setSelectedId(id),
     notify: showNotice,
@@ -3795,8 +3962,8 @@ export default function App({
   }
 
   /** Adds a staff member; resolves to an error message, or null on success. */
-  const addTeamUser = async (name: string, email: string, userRole: Role) => {
-    const result = await addStaffAction(name, email, userRole)
+  const addTeamUser = async (name: string, email: string, userRole: Role, managerId: string | number | null) => {
+    const result = await addStaffAction(name, email, userRole, managerId)
     if (!result.ok) {
       showNotice(result.error)
       return result.error
@@ -3808,6 +3975,23 @@ export default function App({
   /** Shows a new (or removed) profile picture everywhere at once. */
   const changeAvatar = (memberId: string | number, avatarUrl: string | null) =>
     setTeamMembers((items) => items.map((item) => (sameId(item.id, memberId) ? { ...item, avatarUrl } : item)))
+
+  /** Puts an agent under a manager (or none); their clients are handed over on the server. */
+  const setAgentManager = async (agent: TeamMember, manager: TeamMember | null) => {
+    const result = await setAgentManagerAction(agent.id, manager?.id ?? null)
+    if (!result.ok) return showNotice(result.error)
+    setTeamMembers((items) => items.map((item) => (sameId(item.id, agent.id) ? { ...item, ...result.data } : item)))
+    if (session?.demo) {
+      // Demo: clients stay with the old manager, as on the server.
+      const oldManager = hierarchyOf(teamMembers).teams.find((team) => team.agents.some((a) => sameId(a.id, agent.id)))?.manager
+      if (oldManager) {
+        setLeads((items) =>
+          items.map((lead) => (sameId(lead.agentId, agent.id) ? { ...lead, agentId: oldManager.id, agent: oldManager.name } : lead)),
+        )
+      }
+    } else await refresh()
+    showNotice(manager ? `${agent.name} now works under ${manager.name}` : `${agent.name} no longer works under a manager`)
+  }
 
   const updateTeamMember = async (member: TeamMember) => {
     const result = await updateStaffAction(member.id, member.role, member.active)
@@ -3844,7 +4028,13 @@ export default function App({
     const sampleLeads = demoLeads()
     setDemoMode(true, member.name)
     setSession({ id: member.id, name: member.name, email: member.email, role: member.role, teamId: null, demo: true })
-    setTeamMembers(team)
+    // As on the server: a manager sees their own team and the agents nobody manages.
+    const tree = hierarchyOf(team)
+    setTeamMembers(
+      demoRole === 'Manager'
+        ? team.filter((item) => sameId(item.teamId, member.teamId) || tree.unmanaged.includes(item))
+        : team,
+    )
     setLeads(sampleLeads)
     setTasks(demoTasks(sampleLeads))
     setActivityDaily([])
@@ -3855,7 +4045,9 @@ export default function App({
     seedDemoDeals(sampleDeals)
     setDeals(sampleDeals)
     setTemplates(DEFAULT_TEMPLATES)
-    setTeams([{ id: 'demo-team', name: 'Demo team', assignmentMode: 'off' }])
+    setTeams(
+      tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
+    )
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3996,6 +4188,7 @@ export default function App({
         onReadAlerts={markRead}
         onAddUser={addTeamUser}
         onUpdateTeamMember={updateTeamMember}
+        onSetManager={setAgentManager}
         onPersistLead={persistLead}
         onLocalLeadUpdate={updateLeadLocally}
         onArchived={removeArchived}
@@ -4125,9 +4318,10 @@ export default function App({
                   onOpen={(lead) => setSelectedId(lead.id)}
                   onAdd={openAddLead}
                   onMove={(lead, stage) => {
-                    if (stage === 'Lost') return
+                    if (stage === 'Lost' || stage === 'Won') return
                     void persistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
                   }}
+                  dealProps={dealProps}
                 />
               )}
               {page === 'properties' && (
@@ -4185,6 +4379,7 @@ export default function App({
                   openTasks={openTasksByAssignee(tasks)}
                   onAddUser={addTeamUser}
                   onUpdateMember={updateTeamMember}
+                  onSetManager={setAgentManager}
                 />
               )}
               {page === 'settings' && (

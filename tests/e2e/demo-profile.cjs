@@ -152,14 +152,8 @@ const style = (locator) =>
   await mpage.locator('.sidebar nav').getByRole('button', { name: 'Team' }).click()
   const managerCards = mpage.locator('.team-card')
   await managerCards.first().waitFor()
-  let otherIndex = 0
-  for (let i = 0; i < (await managerCards.count()); i++) {
-    if (!(await managerCards.nth(i).locator('h2').innerText()).includes('Manager')) {
-      otherIndex = i
-      break
-    }
-  }
-  await managerCards.nth(otherIndex).getByRole('button', { name: /View profile/ }).click()
+  // A colleague in the manager's team (not the manager's own card).
+  await managerCards.filter({ hasText: 'Kavindi Perera' }).first().getByRole('button', { name: /View profile/ }).click()
   check('manager: no editor on a colleague’s profile', (await mpage.locator('.team-profile-modal').getByRole('button', { name: 'Upload photo' }).count()) === 0)
   await mctx.close()
 

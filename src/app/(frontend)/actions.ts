@@ -1,7 +1,7 @@
 'use server'
 
 import { randomBytes } from 'crypto'
-import { and, asc, desc, eq, inArray, isNull, like, lt, ne, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   ACTIVITY_TYPES,
@@ -67,7 +67,8 @@ import type {
   TemplateItem,
   ViewingItem,
 } from '@/lib/crm-types'
-import { pickAgentForTeam } from '@/lib/assignment'
+import { fallbackOwnerForTeam, pickAgentForTeam } from '@/lib/assignment'
+import { createTeamFor, leaveTeam, managerOfTeam, moveLeadsToTeam } from '@/lib/team-structure'
 import { messages } from '@/lib/notifications'
 import { pushLater, sendPush } from '@/lib/push'
 import { audit, diff } from '@/lib/audit'
@@ -104,16 +105,29 @@ const AUDITED_LEAD_FIELDS = [
 ] as const satisfies readonly (keyof typeof leads.$inferSelect)[]
 
 /** The active agent with this id that the current user is allowed to assign. */
-/** Someone this person may give a lead to: an active colleague they can see (or themselves). */
+/**
+ * Someone this person may give a lead to: an active manager or agent in a team,
+ * among the colleagues they can see. Admins never own leads.
+ */
 async function resolveAgent(user: DbUser, agentId: unknown) {
   if (!isUuid(agentId)) return undefined
   const [agent] = await db
     .select()
     .from(users)
-    .where(and(eq(users.id, agentId), eq(users.active, true), userScope(user)))
+    .where(
+      and(
+        eq(users.id, agentId),
+        eq(users.active, true),
+        inArray(users.role, ['agent', 'manager']),
+        isNotNull(users.teamId),
+        userScope(user),
+      ),
+    )
     .limit(1)
   return agent
 }
+
+const CHOOSE_OWNER = 'Choose a manager or agent to own this lead.'
 
 /** The lead as the screens show it, freshly read back from the database. */
 async function readLead(user: DbUser, leadId: string) {
@@ -172,32 +186,39 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const isNew = typeof input.id !== 'string' || input.id.startsWith('new-')
     const existing = isNew ? undefined : await findLeadInScope(user, input.id)
     if (!isNew && !existing) return fail('This lead no longer exists or you no longer have access to it.')
-
-    // Every lead has an owner: the person chosen, or else whoever saves it.
-    let agent: DbUser = user
-    if (input.agentId != null && input.agentId !== '' && String(input.agentId) !== user.id) {
-      const chosen = await resolveAgent(user, input.agentId)
-      if (!chosen) return fail('Choose an active agent or manager from your team.')
-      agent = chosen
+    // A lead is won by converting it into a deal, which records the sale at the same time.
+    if (values.stage === 'won' && existing?.stage !== 'won') {
+      return fail('Use “Convert to deal” to mark a lead as won.')
     }
 
-    // Admins may file leads under any team (taken from the agent when there is one);
-    // everyone else works inside their own team.
-    const team = isAdmin(user)
-      ? ((agent.role !== 'admin' ? agent.teamId : null) ??
-        existing?.teamId ??
-        (isUuid(input.teamId) ? input.teamId : null) ??
-        user.teamId)
-      : user.teamId
-    if (!team) return fail('A lead must belong to a team. Select an agent first.')
-    // Admins see every team, so an admin may own a lead in any team.
-    if (agent.role !== 'admin' && agent.teamId !== team) return fail('That person belongs to a different team.')
+    // Every lead has an owner, a manager or an agent: the person chosen, or else
+    // whoever saves it. Admins never own leads, so they always choose someone.
+    const picked = input.agentId != null && input.agentId !== '' ? String(input.agentId) : null
+    let agent: DbUser | undefined
+    if (picked && picked === existing?.assignedAgentId) {
+      ;[agent] = await db.select().from(users).where(eq(users.id, picked)).limit(1)
+    } else if (picked && picked !== user.id) {
+      agent = await resolveAgent(user, picked)
+      if (!agent) return fail(isAdmin(user) ? CHOOSE_OWNER : 'Choose an active agent from your team, or yourself.')
+    } else if (!isAdmin(user)) {
+      agent = user
+    }
+    if (!agent || agent.role === 'admin') return fail(CHOOSE_OWNER)
+
+    // Admins file the lead under the owner's team; everyone else works in their own.
+    const team = isAdmin(user) ? (agent.teamId ?? existing?.teamId ?? null) : user.teamId
+    if (!team) {
+      return fail(isAdmin(user) ? CHOOSE_OWNER : 'You are not in a manager’s team yet. Ask the admin to add you.')
+    }
+    if (agent.teamId !== team) return fail('That person works in a different team.')
 
     const data = { ...values, assignedAgentId: agent.id, teamId: team }
     let id: string
     if (existing) {
       await db.update(leads).set(data).where(and(eq(leads.id, existing.id), leadScope(user)))
       id = existing.id
+      // Given to someone in another team: its tasks, documents and deals go along.
+      if (existing.teamId !== team) await moveLeadsToTeam([id], team)
       const changes = diff(existing, data, AUDITED_LEAD_FIELDS)
       if ('assignedAgentId' in changes) {
         // Record agent names rather than ids.
@@ -305,15 +326,31 @@ export type ImportResult = {
  * Imports leads from a spreadsheet. Rows whose phone already exists (or repeats
  * within the file) are skipped as duplicates; invalid rows are reported.
  */
-export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult<ImportResult>> {
+export async function importLeadsAction(
+  rows: ImportRow[],
+  /** Admins: the manager whose team receives the leads. */
+  managerId?: string | null,
+): Promise<ActionResult<ImportResult>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
   if (limited) return limited
   if (!Array.isArray(rows) || rows.length === 0) return fail('The file has no leads to import.')
   if (rows.length > 1000) return fail('Import up to 1,000 leads at a time.')
-  const team = user.teamId
-  if (!team) return fail('Your account must belong to a team before importing.')
+  let team = user.teamId
+  let teamManager: DbUser | null = user.role === 'manager' ? user : null
+  if (isAdmin(user)) {
+    if (!isUuid(managerId)) return fail('Choose the manager whose team gets these leads.')
+    const [manager] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, managerId), eq(users.role, 'manager'), eq(users.active, true)))
+      .limit(1)
+    if (!manager?.teamId) return fail('Choose the manager whose team gets these leads.')
+    team = manager.teamId
+    teamManager = manager
+  }
+  if (!team) return fail('You are not in a manager’s team yet, so you cannot import leads.')
 
   const errors: ImportResult['errors'] = []
   const duplicates: string[] = []
@@ -355,11 +392,15 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
       return true
     })
     // Agents keep imported leads; otherwise the team's routing (if on) shares them out,
-    // and with routing off they stay with whoever imports them.
-    const owners: string[] = []
+    // and with routing off they go to the team's manager.
+    const owners: Array<string | null> = []
     if (toInsert.length > 0) {
       for (let i = 0; i < toInsert.length; i++) {
-        owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? user.id))
+        owners.push(
+          user.role === 'agent'
+            ? user.id
+            : ((await pickAgentForTeam(team))?.id ?? teamManager?.id ?? (await fallbackOwnerForTeam(team))?.id ?? null),
+        )
       }
       await db.transaction(async (tx) => {
         for (const [index, { values }] of toInsert.entries()) {
@@ -758,14 +799,29 @@ const roleFrom = (value: unknown) => {
   return oneOf(ROLES, role) ? role : null
 }
 
+/** Number of leads someone owns, and agents someone manages. */
+async function ownedLeadCount(memberId: string) {
+  const [row] = await db.select({ value: count() }).from(leads).where(eq(leads.assignedAgentId, memberId))
+  return row?.value ?? 0
+}
+async function agentsUnder(manager: DbUser) {
+  if (!manager.teamId) return 0
+  const [row] = await db
+    .select({ value: count() })
+    .from(users)
+    .where(and(eq(users.teamId, manager.teamId), eq(users.role, 'agent')))
+  return row?.value ?? 0
+}
+
 /**
- * Adds a staff member ahead of their first sign-in. They join the admin's team
- * and can sign in with Google or create an account with this email.
+ * Adds a staff member ahead of their first sign-in. A manager gets a team of
+ * their own; an agent joins the chosen manager's team (or none yet).
  */
 export async function addStaffAction(
   nameValue: string,
   emailValue: string,
   roleValue: Role,
+  managerId?: string | number | null,
 ): Promise<ActionResult<TeamMember>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
@@ -782,17 +838,30 @@ export async function addStaffAction(
   try {
     const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
     if (taken) return fail('A staff member with this email already exists.')
+    let manager: DbUser | undefined
+    if (role === 'agent' && managerId != null && managerId !== '') {
+      if (!isUuid(managerId)) return fail('Choose a manager from the list.')
+      ;[manager] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, managerId), eq(users.role, 'manager'), isNotNull(users.teamId)))
+        .limit(1)
+      if (!manager) return fail('Choose a manager from the list.')
+    }
     const id = crypto.randomUUID()
-    await db
-      .insert(users)
-      .values({ id, name, email, role, teamId: user.teamId, active: true, languages: ['English'] })
+    await db.transaction(async (tx) => {
+      const teamId =
+        role === 'manager' ? await createTeamFor(name, tx) : role === 'admin' ? user.teamId : (manager?.teamId ?? null)
+      await tx.insert(users).values({ id, name, email, role, teamId, active: true, languages: ['English'] })
+    })
     const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1)
     await audit({
       actor: user,
       action: 'staff.add',
       entityType: 'user',
       entityId: id,
-      summary: `Added ${name} as ${role}`,
+      teamId: created.teamId,
+      summary: `Added ${name} as ${role}${manager ? ` under ${manager.name}` : ''}`,
     })
     return { ok: true, data: toTeamMember(created) }
   } catch (error) {
@@ -801,7 +870,11 @@ export async function addStaffAction(
   }
 }
 
-/** Changes a staff member's role or approves/deactivates their account. */
+/**
+ * Changes a staff member's role or approves/deactivates their account, keeping
+ * the hierarchy whole: a new manager gets a team of their own; a manager can only
+ * stop being one once their agents work under someone else; admins own no leads.
+ */
 export async function updateStaffAction(
   memberId: string | number,
   roleValue: Role,
@@ -822,9 +895,26 @@ export async function updateStaffAction(
   try {
     const [member] = await db.select().from(users).where(eq(users.id, memberId)).limit(1)
     if (!member) return fail('This staff member could not be found.')
-    // Approved sign-ups without a team join the approving admin's team.
-    const teamId = member.teamId ?? (active ? user.teamId : null)
-    await db.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
+    if (role !== member.role) {
+      if (member.role === 'manager' && (await agentsUnder(member)) > 0) {
+        return fail(`Move ${member.name}’s agents to another manager first.`)
+      }
+      if (role === 'admin') {
+        const owned = await ownedLeadCount(member.id)
+        if (owned > 0) return fail(`${member.name} still owns ${owned} lead${owned === 1 ? '' : 's'}. Give them to someone else first.`)
+      }
+    }
+    let teamId = member.teamId
+    await db.transaction(async (tx) => {
+      if (role === 'manager' && member.role !== 'manager') {
+        // A new manager runs a new team; their own clients follow the usual hand-over rule.
+        teamId = await createTeamFor(member.name, tx)
+        await leaveTeam(member, teamId, tx)
+      } else if (role === 'admin' && !teamId) {
+        teamId = user.teamId
+      }
+      await tx.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
+    })
     const changes = diff(member, { role, active, teamId }, ['role', 'active', 'teamId'])
     if (Object.keys(changes).length) {
       await audit({
@@ -843,6 +933,76 @@ export async function updateStaffAction(
   } catch (error) {
     logError('updateStaffAction', error, { userId: user.id })
     return fail('The staff member could not be updated.')
+  }
+}
+
+/**
+ * Puts an agent under a manager, or takes them out (managerId null). Managers
+ * choose their own agents: they can take on an agent nobody manages and let their
+ * own agents go, but never take another manager's agent. Admins can move anyone.
+ * The agent's clients stay with their old manager (see leaveTeam).
+ */
+export async function setAgentManagerAction(
+  agentId: string | number,
+  managerId: string | number | null,
+): Promise<ActionResult<TeamMember>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can choose who works in a team.')
+  if (!isUuid(agentId)) return fail('This agent could not be found.')
+  if (managerId !== null && !isUuid(managerId)) return fail('Choose a manager from the list.')
+
+  try {
+    const [agent] = await db.select().from(users).where(and(eq(users.id, agentId), eq(users.role, 'agent'))).limit(1)
+    if (!agent) return fail('This agent could not be found.')
+    const current = await managerOfTeam(agent.teamId)
+    let manager: DbUser | null = null
+    if (managerId) {
+      ;[manager] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, managerId), eq(users.role, 'manager'), isNotNull(users.teamId)))
+        .limit(1)
+      if (!manager) return fail('Choose a manager from the list.')
+    }
+    if (!isAdmin(user)) {
+      if (managerId && managerId !== user.id) return fail('You can only add agents to your own team.')
+      if (managerId && current && current.id !== user.id) {
+        return fail(`${agent.name} already works under ${current.name}. An agent works under one manager at a time.`)
+      }
+      if (!managerId && current?.id !== user.id) return fail(`${agent.name} does not work under you.`)
+    }
+    if (manager && current?.id === manager.id) return { ok: true, data: toTeamMember(agent) }
+
+    const teamId = manager?.teamId ?? null
+    const result = await db.transaction(async (tx) => {
+      const handOver = await leaveTeam(agent, teamId, tx)
+      await tx.update(users).set({ teamId }).where(eq(users.id, agent.id))
+      return handOver
+    })
+    const clients =
+      result.handedOver > 0
+        ? `; ${result.handedOver} lead${result.handedOver === 1 ? '' : 's'} handed to ${result.to?.name}`
+        : result.moved > 0
+          ? `; ${result.moved} lead${result.moved === 1 ? '' : 's'} moved with them`
+          : ''
+    await audit({
+      actor: user,
+      action: 'staff.team',
+      entityType: 'user',
+      entityId: agent.id,
+      teamId: teamId ?? agent.teamId,
+      summary: manager
+        ? `${agent.name} now works under ${manager.name}${clients}`
+        : `${agent.name} no longer works under ${current?.name ?? 'a manager'}${clients}`,
+      changes: { manager: [current?.name ?? null, manager?.name ?? null] },
+    })
+    return { ok: true, data: toTeamMember({ ...agent, teamId }) }
+  } catch (error) {
+    logError('setAgentManagerAction', error, { userId: user.id })
+    return fail('The team could not be changed.')
   }
 }
 

@@ -227,25 +227,6 @@ export const activities = mysqlTable(
   ],
 )
 
-/** No longer used by the app (private notes were removed); kept so notes already written are not lost. */
-export const privateNotes = mysqlTable(
-  'private_notes',
-  {
-    id: id(),
-    title: varchar({ length: 160 }).notNull().default('Private lead note'),
-    body: text().notNull(),
-    leadId: ref()
-      .notNull()
-      .references(() => leads.id, { onDelete: 'cascade' }),
-    ownerId: ref()
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [index('private_notes_lead_idx').on(t.leadId), index('private_notes_owner_idx').on(t.ownerId)],
-)
-
 export const crmTasks = mysqlTable(
   'crm_tasks',
   {

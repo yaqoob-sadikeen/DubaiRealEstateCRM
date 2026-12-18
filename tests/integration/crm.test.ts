@@ -35,10 +35,15 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
   let schema: Schema
   let actions: Actions
   let data: Data
-  const people = {} as Record<'admin' | 'managerA' | 'agentA1' | 'agentA2' | 'managerB' | 'agentB' | 'pending', DbUser>
+  const people = {} as Record<'admin' | 'managerA' | 'agentA1' | 'agentA2' | 'managerB' | 'agentB' | 'pending' | 'loose', DbUser>
   const teams = { A: randomUUID(), B: randomUUID() }
   const as = (who: keyof typeof people) => {
     session.user = people[who]
+  }
+  const add = async (key: keyof typeof people, role: 'admin' | 'manager' | 'agent', team: string | null, active = true) => {
+    const row = { id: randomUUID(), email: `${key}@example.test`, name: `Person ${key}`, role, teamId: team, active, languages: [] }
+    await db.insert(schema.users).values(row)
+    people[key] = (await db.select().from(schema.users).where(eq(schema.users.id, row.id)))[0]
   }
 
   beforeAll(async () => {
@@ -71,7 +76,6 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
       'integration_keys',
       'lead_properties',
       'activities',
-      'private_notes',
       'crm_tasks',
       'protected_documents',
       'booking_payments',
@@ -86,11 +90,6 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
       { id: teams.A, name: 'Team A' },
       { id: teams.B, name: 'Team B' },
     ])
-    const add = async (key: keyof typeof people, role: 'admin' | 'manager' | 'agent', team: string | null, active = true) => {
-      const row = { id: randomUUID(), email: `${key}@example.test`, name: `Person ${key}`, role, teamId: team, active, languages: [] }
-      await db.insert(schema.users).values(row)
-      people[key] = (await db.select().from(schema.users).where(eq(schema.users.id, row.id)))[0]
-    }
     await add('admin', 'admin', teams.A)
     await add('managerA', 'manager', teams.A)
     await add('agentA1', 'agent', teams.A)
@@ -265,5 +264,88 @@ describe.skipIf(!enabled)('CRM with a real database', () => {
     expect((await actions.setTaskStatusAction(task.ok ? task.data : '', true)).ok).toBe(false)
     as('managerA')
     expect((await actions.setTaskStatusAction(task.ok ? task.data : '', true)).ok).toBe(true)
+  })
+
+  // --- Ownership and hierarchy ------------------------------------------------
+
+  it('never gives a lead to an admin', async () => {
+    as('admin')
+    const none = await actions.saveLeadAction(newLead())
+    expect(none).toMatchObject({ ok: false, error: expect.stringMatching(/manager or agent/) })
+    const self = await actions.saveLeadAction(newLead({ agentId: people.admin.id }))
+    expect(self.ok).toBe(false)
+    const picked = await actions.saveLeadAction(newLead({ agentId: people.agentB.id }))
+    expect(picked.ok && picked.data.agentId).toBe(people.agentB.id)
+    const [row] = await db.select().from(schema.leads)
+    expect(row.teamId).toBe(teams.B) // filed under the owner's team
+  })
+
+  it('wins a lead only by converting it into a deal', async () => {
+    const lead = await createAs('agentA1')
+    as('agentA1')
+    const direct = await actions.saveLeadAction({ ...lead, stage: 'Won' } as never)
+    expect(direct).toMatchObject({ ok: false, error: expect.stringMatching(/Convert to deal/) })
+    const deals = await import('@/app/(frontend)/deal-actions')
+    const created = await deals.saveDealAction({ leadId: String(lead.id), title: 'Unit 1204', dealType: 'secondary', priceAED: 2_000_000 })
+    expect(created.ok && created.data.lead?.stage).toBe('Won')
+    // Editing a won lead (not changing the stage) still works.
+    const [wonLead] = await data.scopedLeads(people.agentA1, eq(schema.leads.id, String(lead.id)))
+    expect((await actions.saveLeadAction({ ...wonLead, area: 'JVC' })).ok).toBe(true)
+    // Cancelling its only deal reopens it at Negotiation.
+    if (!created.ok) throw new Error(created.error)
+    const cancelled = await deals.saveDealAction({ id: created.data.deal.id, leadId: String(lead.id), title: 'Unit 1204', dealType: 'secondary', priceAED: 2_000_000, stage: 'cancelled', cancelReason: 'Finance fell through' })
+    expect(cancelled.ok && cancelled.data.lead?.stage).toBe('Negotiation')
+  })
+
+  it('lets a manager choose their agents, one manager at a time', async () => {
+    await add('loose', 'agent', null)
+    // Managers can take an agent nobody manages...
+    as('managerB')
+    const taken = await actions.setAgentManagerAction(people.loose.id, people.managerB.id)
+    expect(taken.ok && taken.data.teamId).toBe(teams.B)
+    // ...but not another manager's agent.
+    const stolen = await actions.setAgentManagerAction(people.agentA1.id, people.managerB.id)
+    expect(stolen).toMatchObject({ ok: false, error: expect.stringMatching(/already works under Person managerA/) })
+    expect((await actions.setAgentManagerAction(people.agentA1.id, null)).ok).toBe(false)
+    // Letting an agent go: their clients stay with the manager.
+    const lead = await createAs('agentA2')
+    as('managerA')
+    expect((await actions.setAgentManagerAction(people.agentA2.id, null)).ok).toBe(true)
+    const [after] = await db.select().from(schema.leads).where(eq(schema.leads.id, String(lead.id)))
+    expect(after).toMatchObject({ assignedAgentId: people.managerA.id, teamId: teams.A })
+    const [moved] = await db.select().from(schema.users).where(eq(schema.users.id, people.agentA2.id))
+    expect(moved.teamId).toBeNull()
+    // Agents can't change teams at all.
+    as('agentA1')
+    expect((await actions.setAgentManagerAction(people.agentA1.id, null)).ok).toBe(false)
+    // The admin can move anyone straight to another manager.
+    as('admin')
+    const switched = await actions.setAgentManagerAction(people.agentA1.id, people.managerB.id)
+    expect(switched.ok && switched.data.teamId).toBe(teams.B)
+    const audit = await db.select().from(schema.auditLog).where(eq(schema.auditLog.action, 'staff.team'))
+    expect(audit.map((entry) => entry.summary)).toContain('Person agentA1 now works under Person managerB')
+  })
+
+  it('gives every new manager a team of their own', async () => {
+    as('admin')
+    const added = await actions.addStaffAction('New Boss', 'boss@example.test', 'Manager')
+    expect(added.ok).toBe(true)
+    const promoted = await actions.updateStaffAction(people.agentB.id, 'Manager', true)
+    expect(promoted.ok && promoted.data.teamId).not.toBe(teams.B)
+    expect(promoted.ok && promoted.data.teamId).not.toBe(added.ok && added.data.teamId)
+    // A manager with agents can't stop being one until they're moved.
+    expect(await actions.updateStaffAction(people.managerA.id, 'Agent', true)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/Move Person managerA’s agents/),
+    })
+    // New agents can start under a chosen manager.
+    const agent = await actions.addStaffAction('New Agent', 'new.agent@example.test', 'Agent', people.managerB.id)
+    expect(agent.ok && agent.data.teamId).toBe(teams.B)
+  })
+
+  it('shows managers the agents nobody manages, but not the admin', async () => {
+    await add('loose', 'agent', null)
+    const names = (await data.loadCRMData(people.managerA)).teamMembers.map((member) => member.name).sort()
+    expect(names).toEqual(['Person agentA1', 'Person agentA2', 'Person loose', 'Person managerA'])
   })
 })

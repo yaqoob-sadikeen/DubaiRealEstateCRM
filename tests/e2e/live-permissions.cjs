@@ -51,7 +51,8 @@ const expectations = {
     role: 'Manager',
     leads: ['Test Lead A1', 'Test Lead A2', 'Test Lead A-manager'],
     tasks: ['Test Task A1', 'Test Task A2', 'Test Task A1 on A2 lead'],
-    members: ['Test admin', 'Test managerA', 'Test agentA1', 'Test agentA2', 'Test inactive'],
+    // The admin is above every team, so a manager's staff list leaves them out.
+    members: ['Test managerA', 'Test agentA1', 'Test agentA2', 'Test inactive'],
   },
   agentA1: {
     role: 'Agent',

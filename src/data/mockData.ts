@@ -14,6 +14,8 @@ export type TeamMember = {
   openLeads: number
   /** Profile picture URL, or null to show initials. */
   avatarUrl?: string | null
+  /** The team they work in; a team is run by its manager. Null: not in a team yet. */
+  teamId?: string | number | null
 }
 
 export type StaffCredential = {
@@ -81,7 +83,8 @@ export const team: TeamMember[] = [
     initials: 'V',
     languages: ['English', 'Arabic', 'Hindi'],
     active: true,
-    openLeads: 3,
+    openLeads: 0,
+    teamId: null,
   },
   {
     id: 2,
@@ -92,6 +95,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Hindi', 'Gujarati'],
     active: true,
     openLeads: 4,
+    teamId: 'demo-team-2',
   },
   {
     id: 3,
@@ -102,6 +106,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Sinhala', 'Tamil'],
     active: true,
     openLeads: 7,
+    teamId: 'demo-team-2',
   },
   {
     id: 4,
@@ -112,6 +117,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Hindi', 'Gujarati'],
     active: true,
     openLeads: 6,
+    teamId: 'demo-team-2',
   },
   {
     id: 5,
@@ -122,6 +128,41 @@ export const team: TeamMember[] = [
     languages: ['English', 'Arabic', 'Russian'],
     active: true,
     openLeads: 5,
+    teamId: 'demo-team-2',
+  },
+  // A second manager's team, and an agent nobody manages yet (the hierarchy demo).
+  {
+    id: 6,
+    name: 'Nadia Rahman',
+    email: 'nadia@svishrealty.com',
+    role: 'Manager',
+    initials: 'NR',
+    languages: ['English', 'Arabic'],
+    active: true,
+    openLeads: 0,
+    teamId: 'demo-team-6',
+  },
+  {
+    id: 7,
+    name: 'Omar Farouk',
+    email: 'omar@svishrealty.com',
+    role: 'Agent',
+    initials: 'OF',
+    languages: ['English', 'Arabic', 'French'],
+    active: true,
+    openLeads: 0,
+    teamId: 'demo-team-6',
+  },
+  {
+    id: 8,
+    name: 'Priya Nair',
+    email: 'priya@svishrealty.com',
+    role: 'Agent',
+    initials: 'PN',
+    languages: ['English', 'Malayalam', 'Hindi'],
+    active: true,
+    openLeads: 0,
+    teamId: null,
   },
 ]
 
@@ -555,6 +596,7 @@ export function demoLeads(now: Date = new Date()): Lead[] {
       purpose: l[8],
       agent: l[9],
       agentId: member?.id ?? null,
+      teamId: member?.teamId ?? null,
       area: l[10],
       language: l[11],
       nextFollowUp: formatDateTime(followUp),

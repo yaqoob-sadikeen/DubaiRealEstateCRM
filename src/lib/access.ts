@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { and, eq, sql, type SQL } from 'drizzle-orm'
+import { and, eq, ne, sql, type SQL } from 'drizzle-orm'
 import {
   activities,
   bookingPayments,
@@ -67,10 +67,10 @@ export function documentScope(user: DbUser): SQL | undefined {
 }
 
 
-/** Staff directory: admins everyone; managers their team; agents themselves. */
+/** Staff directory: admins everyone; managers their team (not the admin); agents themselves. */
 export function userScope(user: DbUser): SQL | undefined {
   if (isAdmin(user)) return undefined
-  if (user.role === 'manager' && user.teamId) return eq(users.teamId, user.teamId)
+  if (user.role === 'manager' && user.teamId) return and(eq(users.teamId, user.teamId), ne(users.role, 'admin'))
   return eq(users.id, user.id)
 }
 

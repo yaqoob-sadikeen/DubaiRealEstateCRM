@@ -111,6 +111,8 @@ const tabCount = async (page, label) =>
     await page.getByPlaceholder('e.g. Priya Sharma').fill(`Test Client ${role}`)
     await page.getByPlaceholder('Phone number').fill('50 123 4567')
     await page.locator('.field', { hasText: 'Budget max' }).locator('input').fill('2500000')
+    // Admins own no leads, so they pick a manager or agent.
+    if (role === 'Admin') await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Kavindi Perera' })
     await page.getByRole('button', { name: 'Add lead' }).last().click()
     await page.waitForTimeout(600)
     const newRow = page.locator('.leads-table tbody tr', { hasText: `Test Client ${role}` })

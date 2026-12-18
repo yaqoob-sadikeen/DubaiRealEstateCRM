@@ -44,7 +44,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // 30 extra leads for pagination; one with an overdue follow-up for notifications.
   for (let i = 0; i < 30; i++) {
     await db.query(
-      "INSERT INTO leads (id, name, phone, source, stage, currency, team_id, next_follow_up) VALUES (?, ?, ?, ?, 'new', 'AED', ?, ?)",
+      // Every lead has an owner: these belong to the team's manager.
+      "INSERT INTO leads (id, name, phone, source, stage, currency, team_id, next_follow_up, assigned_agent_id) VALUES (?, ?, ?, ?, 'new', 'AED', ?, ?, (SELECT id FROM users WHERE team_id = ? AND role = 'manager' LIMIT 1))",
       [
         randomUUID(),
         `Test Bulk ${String(i).padStart(2, '0')}`,
@@ -52,6 +53,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
         i % 2 ? 'Bayut' : 'Referral',
         teamA,
         i === 0 ? new Date(Date.now() - 3 * 3600_000) : null,
+        teamA,
       ],
     )
   }
@@ -109,6 +111,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('#lead-budget').fill('2500000')
   await page.locator('.tag-picker button', { hasText: 'Dubai Marina' }).click()
   await page.locator('.tag-picker button', { hasText: 'JLT' }).click()
+  // Admins own no leads, so the admin picks who does.
+  await page.getByRole('button', { name: 'Add lead' }).last().click()
+  check('admin must choose a manager or agent', (await page.locator('.drawer-footer [role=alert]').innerText()).includes('manager or agent'))
+  await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Test agentA1' })
   await page.getByRole('button', { name: 'Add lead' }).last().click()
   const created = await poll("SELECT * FROM leads WHERE name = 'Phase0 Lead'")
   check('new lead saved', Boolean(created), await notice())
@@ -219,7 +225,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.getByLabel('Select Test Bulk 02').check()
   await page.getByLabel('Assign selected leads to').selectOption({ label: `Test Twin (twin-b@${DOMAIN})` })
   await page.locator('.bulkbar').getByRole('button', { name: 'Assign' }).click()
-  const bulk = await poll("SELECT assigned_agent_id FROM leads WHERE name = 'Test Bulk 02'", [], (r) => r && r.assigned_agent_id)
+  const bulk = await poll("SELECT assigned_agent_id FROM leads WHERE name = 'Test Bulk 02'", [], (r) => r && r.assigned_agent_id === twinB)
   check('bulk assign picks the right agent when two share a name', bulk && bulk.assigned_agent_id === twinB, bulk && bulk.assigned_agent_id)
   await page.getByLabel('Select Test Bulk 03').check()
   await page.getByLabel('Stage for selected leads').selectOption('Viewing')
@@ -235,12 +241,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     'Full name;Mobile;Email;Source;Budget\nPhase0 Import One;+971 55 123 4501;one@example.com;Bayut;2.5M\nPhase0 Duplicate;+971 50 900 1005;;Bayut;\nPhase0 Bad Email;+971 55 123 4502;not-an-email;Bayut;\n',
   )
   await page.getByLabel('Choose CSV file').setInputFiles(csvPath)
+  // Admins choose which manager's team gets the leads.
+  await page.getByRole('button', { name: /Import 3 leads/ }).click()
+  check('admin import asks for the manager’s team', (await page.locator('.desktop-modal .login-error').innerText()).includes('Choose the manager'))
+  await page.getByLabel('Manager’s team').selectOption({ label: 'Test managerA’s team' })
   await page.getByRole('button', { name: /Import 3 leads/ }).click()
   await page.locator('.desktop-modal li').first().waitFor({ timeout: 15000 })
   const report = await page.locator('.desktop-modal').innerText()
   check('import report lists the duplicate and the invalid row', /duplicates skipped/.test(report) && /Row 4/.test(report), report.slice(0, 300))
-  const imported = await one("SELECT budget, source FROM leads WHERE name = 'Phase0 Import One'")
+  const imported = await one("SELECT budget, source, team_id, assigned_agent_id FROM leads WHERE name = 'Phase0 Import One'")
   check('valid CSV row imported with parsed budget (2.5M)', imported && Number(imported.budget) === 2500000, JSON.stringify(imported))
+  const managerA = await one("SELECT id FROM users WHERE email = ?", [`managera@${DOMAIN}`])
+  check('imported lead goes to that manager’s team, owned by the manager', imported && imported.team_id === teamA && imported.assigned_agent_id === managerA?.id, JSON.stringify(imported))
   await page.locator('.desktop-modal-footer').getByRole('button', { name: 'Close', exact: true }).click()
 
   // --- Pipeline drag and drop -------------------------------------------------------
@@ -272,7 +284,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
   // --- Team and Settings -----------------------------------------------------------------
   await page.locator('.sidebar nav button', { hasText: 'Team' }).click()
-  check('team cards show real open-task counts', (await page.locator('.team-grid').innerText()).includes('Open tasks'))
+  check('team cards show real open-task counts', (await page.locator('.team-grid').first().innerText()).includes('Open tasks'))
+  const sections = await page.locator('.team-section-head h2').allInnerTexts()
+  check('team page shows the hierarchy: admin, then each manager’s team', sections[0] === 'Admin' && sections.includes('Test managerA’s team') && sections.includes('Test managerB’s team'), sections.join(' | '))
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
   const settings = await page.locator('.content').innerText()
   check('settings have no fake biometrics, idle lock or company fields', !/fingerprint|Lock app when idle|Company name/.test(settings), settings.slice(0, 200))
@@ -340,6 +354,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await m.getByPlaceholder('Optional').fill('Phase0 campaign')
   await m.getByLabel(/Interested in Golden Visa/).check()
   await m.getByPlaceholder('1500000').fill('900000')
+  await m.locator('.m-sheet select[aria-label="Assigned to"]').selectOption({ label: 'Test agentA1' }) // admins pick the owner
   await m.getByRole('button', { name: 'Add lead', exact: true }).click()
   const ml = await poll("SELECT * FROM leads WHERE name = 'Phase0 Mobile'")
   check(

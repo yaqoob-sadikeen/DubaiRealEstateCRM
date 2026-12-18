@@ -49,7 +49,6 @@ async function teardown() {
     for (const table of ['deals', 'viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
       await db.query(`DELETE FROM ${table} WHERE team_id IN (?)`, [teamIds])
     }
-    await db.query('DELETE FROM private_notes WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
     await db.query('DELETE FROM leads WHERE team_id IN (?)', [teamIds])
   }
   if (userIds.length) {

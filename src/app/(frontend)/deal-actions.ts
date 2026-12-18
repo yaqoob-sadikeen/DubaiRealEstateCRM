@@ -2,7 +2,7 @@
 
 // Server Actions for deals, commissions and client payment schedules.
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   bookingPayments,
@@ -71,8 +71,35 @@ const money = (value: unknown) => {
   return n !== null && n >= 0 && n < 1e12 ? Math.round(n * 100) / 100 : null
 }
 
-/** Stages a lead moves out of when a deal starts. */
-const PRE_DEAL_STAGES = new Set(['new', 'contacted', 'qualified', 'viewing'])
+/**
+ * Keeps a lead's stage in step with its deals: a lead with a live (not cancelled)
+ * deal is Won; a Won lead whose deals were all cancelled or deleted goes back to
+ * Negotiation. Returns the lead as the screens show it when its stage changed.
+ */
+async function syncLeadStage(
+  user: Parameters<typeof scopedLeads>[0],
+  lead: { id: string; name: string; stage: string; teamId: string },
+): Promise<Lead | null> {
+  const [live] = await db
+    .select({ id: deals.id })
+    .from(deals)
+    .where(and(eq(deals.leadId, lead.id), ne(deals.stage, 'cancelled')))
+    .limit(1)
+  const next = live ? 'won' : lead.stage === 'won' ? 'negotiation' : null
+  if (!next || next === lead.stage) return null
+  await db.update(leads).set({ stage: next, lostReason: null }).where(eq(leads.id, lead.id))
+  await audit({
+    actor: user,
+    action: 'lead.update',
+    entityType: 'lead',
+    entityId: lead.id,
+    teamId: lead.teamId,
+    summary: next === 'won' ? `Converted ${lead.name} to a deal (won)` : `Updated ${lead.name} (stage)`,
+    changes: { stage: [lead.stage, next] },
+  })
+  const [fresh] = await scopedLeads(user, eq(leads.id, lead.id))
+  return fresh ?? null
+}
 
 export async function saveDealAction(input: DealInput): Promise<ActionResult<DealSaved>> {
   const user = await getCurrentAppUser()
@@ -202,23 +229,8 @@ export async function saveDealAction(input: DealInput): Promise<ActionResult<Dea
       })
     }
 
-    // Keep the lead's stage in step: a deal means negotiation; completion means won.
-    const nextLeadStage =
-      stage === 'completed' ? 'won' : stage !== 'cancelled' && PRE_DEAL_STAGES.has(lead.stage) ? 'negotiation' : null
-    let freshLead: Lead | null = null
-    if (nextLeadStage && nextLeadStage !== lead.stage) {
-      await db.update(leads).set({ stage: nextLeadStage }).where(eq(leads.id, lead.id))
-      await audit({
-        actor: user,
-        action: 'lead.update',
-        entityType: 'lead',
-        entityId: lead.id,
-        teamId: lead.teamId,
-        summary: `Updated ${lead.name} (stage)`,
-        changes: { stage: [lead.stage, nextLeadStage] },
-      })
-      ;[freshLead] = await scopedLeads(user, eq(leads.id, lead.id))
-    }
+    // Converting a lead into a deal wins it; cancelling its last deal reopens it.
+    const freshLead = await syncLeadStage(user, lead)
 
     // And the property's availability.
     let propertyChange: DealSaved['property'] = null
@@ -258,7 +270,7 @@ export async function saveDealAction(input: DealInput): Promise<ActionResult<Dea
   }
 }
 
-export async function deleteDealAction(dealId: string): Promise<ActionResult> {
+export async function deleteDealAction(dealId: string): Promise<ActionResult<{ lead: Lead | null }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -277,7 +289,8 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
       teamId: deal.teamId,
       summary: `Deleted deal ${deal.title}`,
     })
-    return { ok: true, data: undefined }
+    const lead = await findLeadInScope(user, deal.leadId)
+    return { ok: true, data: { lead: lead ? await syncLeadStage(user, lead) : null } }
   } catch (error) {
     logError('deleteDealAction', error, { userId: user.id })
     return fail('The deal could not be deleted.')

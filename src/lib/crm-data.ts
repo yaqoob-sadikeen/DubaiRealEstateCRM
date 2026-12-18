@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { and, asc, desc, eq, gte, inArray, isNull, max, min, ne, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, max, min, ne, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '@/db'
 import {
@@ -114,6 +114,7 @@ export function toTeamMember(member: DbUser, openLeads = 0): TeamMember {
     active: member.active,
     openLeads,
     avatarUrl: avatarUrlOf(member),
+    teamId: member.teamId,
   }
 }
 
@@ -195,11 +196,26 @@ export async function scopedLeads(user: DbUser, extra?: SQL) {
   return rows.map(({ lead, agentName, last, first }) => toLead(lead, agentName, asDate(last), asDate(first)))
 }
 
+/**
+ * The staff a person sees: their usual scope, and for managers also the active
+ * agents nobody manages yet (no team, or a team without a manager), so they can
+ * take them on.
+ */
+function staffListScope(user: DbUser): SQL | undefined {
+  if (user.role !== 'manager') return userScope(user)
+  const free = and(
+    eq(users.role, 'agent'),
+    eq(users.active, true),
+    sql`not exists (select 1 from \`users\` as tm where tm.\`team_id\` = ${users.teamId} and tm.\`role\` = 'manager')`,
+  )
+  return or(userScope(user), free)
+}
+
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
   const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList] = await Promise.all([
-    db.select().from(users).where(userScope(user)).orderBy(asc(users.name)).limit(500),
+    db.select().from(users).where(staffListScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user),
     db
       .select({ task: crmTasks, leadName: leads.name })

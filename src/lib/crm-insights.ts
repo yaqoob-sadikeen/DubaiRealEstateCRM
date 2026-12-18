@@ -91,7 +91,7 @@ export const stageCounts = (leads: Lead[], stages: Stage[]) =>
   stages.map((stage) => ({ stage, count: leads.filter((lead) => lead.stage === stage).length }))
 
 /** Open leads per active agent, busiest first. */
-/** Open leads per person: every active agent, plus managers and admins who own open leads. */
+/** Open leads per person: every active agent, plus managers who own open leads. */
 export const agentLoads = (leads: Lead[], members: TeamMember[]) =>
   members
     .filter((member) => member.active)
@@ -104,11 +104,14 @@ export const agentLoads = (leads: Lead[], members: TeamMember[]) =>
     .sort((a, b) => b.count - a.count)
 
 /**
- * People a lead can be given to: active agents and managers (and admins), by name.
- * Every lead has an owner; a lead nobody is chosen for stays with whoever saves it.
+ * People a lead can be given to: active managers and agents who work in a team,
+ * by name. Admins never own leads. A lead nobody is chosen for stays with the
+ * manager or agent who saves it.
  */
 export const assignableMembers = (members: TeamMember[]) =>
-  members.filter((member) => member.active).sort((a, b) => a.name.localeCompare(b.name))
+  members
+    .filter((member) => member.active && member.role !== 'Admin' && member.teamId != null)
+    .sort((a, b) => a.name.localeCompare(b.name))
 
 /** Dropdown text for an owner: the role for managers and admins, the email when two share a name. */
 export const ownerLabel = (member: TeamMember, members: TeamMember[]) => {

@@ -530,9 +530,12 @@ export function LeadBoard({
                     value={lead.stage}
                     onChange={(event) => moveLead(lead, event.target.value as Stage)}
                   >
-                    {stages.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
+                    {/* Won comes from "Convert to deal". */}
+                    {stages
+                      .filter((item) => item !== 'Won' || item === lead.stage)
+                      .map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
                   </select>
                 </article>
               ))}

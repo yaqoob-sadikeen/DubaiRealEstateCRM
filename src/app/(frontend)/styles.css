@@ -8087,3 +8087,94 @@
   color: var(--m-muted);
   font-size: 13px;
 }
+
+/* "Convert to deal" at the bottom of a lead: the only way a lead becomes Won. */
+.convert-deal {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.convert-deal span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mobile-app .m-convert-deal {
+  margin-top: 16px;
+  display: grid;
+  gap: 6px;
+}
+.mobile-app .m-convert-deal small {
+  color: var(--m-muted);
+  font-size: 12px;
+}
+
+/* Team page: the hierarchy (admin, each manager's team, agents without a manager). */
+.team-section + .team-section {
+  margin-top: 30px;
+}
+.team-section-head {
+  margin-bottom: 12px;
+}
+.team-section-head h2 {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+.team-section-head p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.team-manager-select {
+  margin: 12px 0 10px;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.team-manager-select select {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.team-move-btn {
+  width: 100%;
+  min-height: 36px;
+  margin: 12px 0 8px;
+  border: 1px solid var(--navy);
+  border-radius: 7px;
+  color: var(--accent-text);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.team-move-btn:hover:not(:disabled) {
+  color: #fff;
+  background: var(--navy);
+}
+.mobile-app .m-team-group + .m-team-group {
+  margin-top: 18px;
+}
+.mobile-app .m-team-group h2 {
+  margin: 0 4px 8px;
+  color: var(--m-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.mobile-app .m-team-empty {
+  margin: 0 4px 8px;
+  color: var(--m-muted);
+  font-size: 13px;
+}

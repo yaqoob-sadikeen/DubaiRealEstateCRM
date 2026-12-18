@@ -66,7 +66,6 @@ describe.skipIf(!enabled)('Phase 2 with a real database', () => {
       'integration_keys',
       'lead_properties',
       'activities',
-      'private_notes',
       'crm_tasks',
       'protected_documents',
       'booking_payments',
@@ -203,7 +202,7 @@ describe.skipIf(!enabled)('Phase 2 with a real database', () => {
       { name: 'Two', phone: '+971 55 100 0002' },
       { name: 'Three', phone: '+971 55 100 0003' },
       { name: 'Four', phone: '+971 55 100 0004' },
-    ])
+    ], people.managerA.id) // admins choose the manager's team that gets them
     expect(result.ok && result.data.created).toBe(4)
     const rows = await db.select().from(schema.leads)
     const owners = ['One', 'Two', 'Three', 'Four'].map((name) => rows.find((r) => r.name === name)?.assignedAgentId)
@@ -215,7 +214,7 @@ describe.skipIf(!enabled)('Phase 2 with a real database', () => {
     await createAs('managerA', { agentId: people.agentA2.id, phone: '+971 55 200 0002' })
     as('admin')
     await actions.setAssignmentModeAction(teams.A, 'least-busy')
-    await actions.importLeadsAction([{ name: 'Next', phone: '+971 55 200 0003' }])
+    await actions.importLeadsAction([{ name: 'Next', phone: '+971 55 200 0003' }], people.managerA.id)
     const [next] = await db.select().from(schema.leads).where(eq(schema.leads.name, 'Next'))
     expect(next.assignedAgentId).toBe(people.agentA3.id)
   })

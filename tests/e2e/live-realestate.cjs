@@ -147,6 +147,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('.sidebar nav button', { hasText: 'Leads' }).click()
     await page.getByRole('button', { name: /Add lead/ }).first().click()
     await page.locator('#lead-name').fill('E2E Duplicate')
+    await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Test agentA1' }) // admins pick the owner
     await page.getByPlaceholder('Phone number').fill('050 111 2233')
     const warning = page.locator('.drawer [role=status]', { hasText: 'Possible duplicate' })
     await warning.waitFor({ timeout: 10000 })
