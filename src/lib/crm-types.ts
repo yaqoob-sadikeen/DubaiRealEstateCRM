@@ -250,3 +250,18 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   mixed: 'Mixed (part cash)',
 }
 export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = { low: 'Low', medium: 'Medium', high: 'High' }
+
+/** An archived lead, as the Archived leads list shows it (managers and the admin). */
+export type ArchivedLead = {
+  id: string
+  name: string
+  phone: string
+  source: string
+  stage: string
+  agent: string
+  archivedAtISO: string
+  /** Who archived it (from the audit log), when known. */
+  archivedBy: string | null
+  /** The lead it was merged into, for duplicates archived by a merge. Those cannot be restored. */
+  mergedInto: string | null
+}

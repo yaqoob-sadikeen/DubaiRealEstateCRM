@@ -8,17 +8,22 @@
 // sign-out.
 
 import * as server from '@/app/(frontend)/actions'
+import * as archiveServer from '@/app/(frontend)/archive-actions'
 import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
 import * as portalServer from '@/app/(frontend)/portal-actions'
 import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
+import * as mergeServer from '@/app/(frontend)/merge-actions'
 import * as stageServer from '@/app/(frontend)/stage-actions'
+import * as targetServer from '@/app/(frontend)/target-actions'
 import * as whatsappServer from '@/app/(frontend)/whatsapp-actions'
 import type { Lead, TeamMember } from '@/data/mockData'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
-import type { DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
+import type { ArchivedLead, DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
 import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT } from '@/lib/deals'
+import { mergeNoteText, mergeScreenLeads } from '@/lib/lead-merge'
+import { cleanTarget } from '@/lib/targets'
 import { enqueue, isNetworkError, isOffline, queueOwner, readQueue, removeFromQueue } from '@/lib/offline-queue'
 import {
   activityEvent,
@@ -95,8 +100,54 @@ export const saveLeadAction: typeof server.saveLeadAction = async (lead) =>
       }
     : server.saveLeadAction(lead)
 
-export const archiveLeadAction: typeof server.archiveLeadAction = async (leadId) =>
-  demoMode ? { ok: true, data: undefined } : server.archiveLeadAction(leadId)
+export const archiveLeadAction: typeof server.archiveLeadAction = async (leadId) => {
+  if (!demoMode) return server.archiveLeadAction(leadId)
+  const lead = demoLeads.get(String(leadId))
+  if (lead) demoArchive(lead, null)
+  return { ok: true, data: undefined }
+}
+
+// Archived demo leads stay in this browser tab, so the Archived list and Restore work.
+const demoArchived = new Map<string, { lead: Lead; item: ArchivedLead }>()
+const demoArchive = (lead: Lead, mergedInto: string | null) => {
+  demoArchived.set(String(lead.id), {
+    lead,
+    item: {
+      id: String(lead.id),
+      name: lead.name,
+      phone: lead.phone,
+      source: lead.source,
+      stage: lead.stage,
+      agent: lead.agent,
+      archivedAtISO: new Date().toISOString(),
+      archivedBy: demoUserName,
+      mergedInto,
+    },
+  })
+  demoLeads.delete(String(lead.id))
+}
+
+export const listArchivedLeadsAction: typeof archiveServer.listArchivedLeadsAction = async () =>
+  demoMode
+    ? {
+        ok: true,
+        data: [...demoArchived.values()]
+          .map(({ item }) => item)
+          .sort((a, b) => b.archivedAtISO.localeCompare(a.archivedAtISO)),
+      }
+    : archiveServer.listArchivedLeadsAction()
+
+export const restoreLeadAction: typeof archiveServer.restoreLeadAction = async (leadId) => {
+  if (!demoMode) return archiveServer.restoreLeadAction(leadId)
+  const archived = demoArchived.get(String(leadId))
+  if (!archived) return { ok: false, error: 'This lead is not available to you.' }
+  if (archived.item.mergedInto) {
+    return { ok: false, error: 'This duplicate was merged into another lead, which now holds its history. It cannot be restored.' }
+  }
+  demoArchived.delete(String(leadId))
+  demoLeads.set(String(leadId), archived.lead)
+  return { ok: true, data: archived.lead }
+}
 
 export const importLeadsAction: typeof server.importLeadsAction = async (rows, managerId) =>
   demoMode
@@ -159,6 +210,7 @@ function demoAutomation(leadId: string | number, event: StageEvent): LeadAutomat
   const missed = lead.missedCalls ?? 0
   if (event.kind === 'missed-call') automation.missedCalls = missed + 1
   else if (isConversation(event) && missed > 0) automation.missedCalls = 0
+  if (isConversation(event)) automation.repliedAt = new Date().toISOString()
   const target = stageAfter(lead, event, demoRules, demoTalked(String(leadId)))
   if (target) {
     const note = {
@@ -642,3 +694,44 @@ export const whatsappSetupAction: typeof whatsappServer.whatsappSetupAction = as
         data: { connected: false, missing: [], openingTemplate: null, sentThisWeek: 0, repliesThisWeek: 0, unmatchedThisWeek: 0 },
       }
     : whatsappServer.whatsappSetupAction()
+
+// --- Merging duplicates and targets ---------------------------------------------
+
+export const mergeLeadsAction: typeof mergeServer.mergeLeadsAction = async (keepId, duplicateId) => {
+  if (!demoMode) return mergeServer.mergeLeadsAction(keepId, duplicateId)
+  const keep = demoLeads.get(String(keepId))
+  const duplicate = demoLeads.get(String(duplicateId))
+  if (!keep || !duplicate || keep === duplicate) return { ok: false, error: 'This lead is not available to you.' }
+  // The duplicate's deals move too, so either lead's live deal wins the kept one.
+  const liveDeal = [...demoDealStore.values()].some(
+    (deal) => (deal.leadId === String(keepId) || deal.leadId === String(duplicateId)) && deal.stage !== 'cancelled',
+  )
+  for (const deal of demoDealStore.values()) {
+    if (deal.leadId === String(duplicateId)) Object.assign(deal, { leadId: String(keepId), leadName: keep.name })
+  }
+  const kept = demoDetail(keepId)
+  const moved = demoDetail(duplicateId)
+  kept.activities = [
+    { id: localId(), type: 'note' as const, notes: mergeNoteText(duplicate), occurredAt: new Date().toISOString(), author: demoUserName },
+    ...kept.activities,
+    ...moved.activities,
+  ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+  kept.documents = [...kept.documents, ...moved.documents]
+  kept.properties = [...kept.properties, ...moved.properties]
+  demoDetails.delete(String(duplicateId))
+  const lead = mergeScreenLeads(keep, duplicate, liveDeal)
+  demoLeads.set(String(keepId), lead)
+  demoArchive(duplicate, keep.name)
+  return { ok: true, data: { lead } }
+}
+
+export const saveTargetsAction: typeof targetServer.saveTargetsAction = async (month, rows) => {
+  if (!demoMode) return targetServer.saveTargetsAction(month, rows)
+  const saved = []
+  for (const row of rows) {
+    const values = cleanTarget(row)
+    if (typeof values === 'string') return { ok: false, error: values }
+    saved.push({ userId: String(row.userId), month, ...values })
+  }
+  return { ok: true, data: saved }
+}

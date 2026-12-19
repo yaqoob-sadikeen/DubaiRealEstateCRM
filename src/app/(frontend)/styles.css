@@ -40,10 +40,12 @@
   --glass-on: #17161a;
   --galaxy-bg: #0c0c14;
   --galaxy-text: #ffffff;
-  --galaxy-primary: #8553f4;
-  --galaxy-secondary: #3b82f6;
-  --galaxy-accent: #f43f5e;
-  --galaxy-shadow: rgba(133, 83, 244, 0.4);
+  /* The glow around "Convert to deal": the CRM's burgundy with black (light
+     theme) or white (dark theme, overridden below). */
+  --galaxy-primary: #711323;
+  --galaxy-secondary: #000000;
+  --galaxy-accent: #9b1b30;
+  --galaxy-shadow: rgba(113, 19, 35, 0.45);
   /* Notification bell (Uiverse button): dark circle, white bell, in both themes. */
   --accent-text: #711323;
   --gold-text: #7a1021;
@@ -664,7 +666,7 @@
   font-weight: 700;
 }
 
-.notification-list > button {
+.notification-list .notification-row {
   width: 100%;
   min-height: 76px;
   padding: 11px 14px;
@@ -678,11 +680,11 @@
   text-align: left;
 }
 
-.notification-list > button.unread {
+.notification-list .notification-row.unread {
   background: var(--gold-soft);
 }
 
-.notification-list > button > span {
+.notification-list .notification-row > span {
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -1705,25 +1707,9 @@
   align-items: stretch;
   gap: 7px;
 }
-.call-btn,
-.wa-btn {
-  min-height: 42px;
-  padding: 0 14px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  text-decoration: none;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.call-btn {
-  background: var(--navy);
-  color: white;
-}
-.wa-btn {
-  background: #0f7a5a;
-  color: white;
+.detail-actions .contact-btn {
+  align-self: center;
+  font-size: 14px;
 }
 .detail-actions > label {
   position: relative;
@@ -3274,13 +3260,15 @@
 .team-profile-body {
   padding: 22px;
   display: grid;
-  grid-template-columns: 70px 1fr 1fr;
-  gap: 17px;
-  align-items: center;
+  /* Photo across the top, then the details two to a row; minmax(0, …) lets a
+     long email wrap instead of running under the next column. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px 22px;
+  align-items: start;
 }
 
 .team-profile-body > .avatar {
-  grid-row: 1 / 3;
+  grid-column: 1 / -1;
 }
 
 .team-profile-body > div span,
@@ -3297,6 +3285,7 @@
   margin-top: 4px;
   color: var(--ink-2);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .team-profile-body label {
@@ -3791,10 +3780,8 @@
     width: 42px;
     height: 42px;
   }
-  .detail-actions .call-btn,
-  .detail-actions .wa-btn {
+  .detail-actions .contact-btn {
     flex: 1;
-    justify-content: center;
   }
   .info-grid {
     grid-template-columns: 1fr 1fr;
@@ -3909,7 +3896,7 @@
 :root[data-desktop-theme='dark'] .settings-panel,
 :root[data-desktop-theme='dark'] .desktop-modal,
 :root[data-desktop-theme='dark'] .desktop-notifications,
-:root[data-desktop-theme='dark'] .notification-list > button {
+:root[data-desktop-theme='dark'] .notification-list .notification-row {
   color: #f7f4f5;
   background: #171719;
 }
@@ -3929,7 +3916,7 @@
   color: #ffffff;
 }
 
-:root[data-desktop-theme='dark'] .notification-list > button.unread {
+:root[data-desktop-theme='dark'] .notification-list .notification-row.unread {
   background: var(--gold-soft);
 }
 
@@ -4111,7 +4098,7 @@
   }
 
   .m-topbar button,
-  .m-detail-header button {
+  .m-detail-header button:where(:not(.contact-btn)) {
     width: 44px;
     height: 44px;
     border: 0;
@@ -5111,27 +5098,27 @@
     gap: 9px;
   }
 
-  .m-detail-contact button,
-  .m-detail-contact a {
-    width: auto;
-    min-height: 46px;
+  /* The phone's lead header is always black, so its buttons use the dark set. */
+  .m-detail-contact .contact-btn {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
+    /* Not the phone's usual flex buttons: the logo must follow the label. */
+    display: block;
     flex: 1;
-    border: 1px solid rgb(255 255 255 / 0.2);
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: 700;
-  }
-
-  .m-detail-contact a {
-    border-color: #158866;
-    background: #158866;
+    min-width: 0;
+    /* Same height for the link and the button (about 46px), text centred by padding. */
+    min-height: 0;
+    font-size: 15px;
+    padding-top: 0.85em;
+    padding-bottom: 0.85em;
+    padding-left: 1em;
+    box-shadow:
+      4px 4px 9px var(--contact-shade),
+      -3px -3px 8px var(--contact-light);
   }
 
   .m-segmented {
@@ -6188,7 +6175,8 @@
     background: var(--m-card);
   }
 
-  .m-feature-list > button {
+  .m-feature-list > button,
+  .m-notification-list .notification-row {
     width: 100%;
     min-height: 76px;
     padding: 11px 14px;
@@ -6203,11 +6191,13 @@
     text-align: left;
   }
 
-  .m-feature-list > button:last-child {
+  .m-feature-list > button:last-child,
+  .m-notification-list > .swipe-row:last-child .notification-row {
     border: 0;
   }
 
-  .m-feature-list > button.unread {
+  .m-feature-list > button.unread,
+  .m-notification-list .notification-row.unread {
     background: color-mix(in srgb, var(--m-gold) 8%, var(--m-card));
   }
 
@@ -8353,8 +8343,45 @@
 
 /* From Uiverse.io by zaby_4213 - https://uiverse.io/zaby_4213/tough-lionfish-7
    MIT License, Copyright (c) zaby_4213 (Ferro)
-   "Convert to deal" (src/components/GalaxyButton.tsx), in the button's original
-   colours (the --galaxy-* tokens). */
+   "Convert to deal" (src/components/GalaxyButton.tsx). The glow uses the CRM's
+   burgundy with black (light) or white (dark): the --galaxy-* tokens. */
+/* Dark theme: burgundy and white glow (desktop and phone). */
+:root[data-desktop-theme='dark'] {
+  --galaxy-primary: #8f1a2e;
+  --galaxy-secondary: #ffffff;
+  --galaxy-accent: #b3233d;
+  --galaxy-shadow: rgba(255, 255, 255, 0.25);
+}
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+  :root[data-mobile-theme='light'] {
+    --galaxy-primary: #711323;
+    --galaxy-secondary: #000000;
+    --galaxy-accent: #9b1b30;
+    --galaxy-shadow: rgba(113, 19, 35, 0.45);
+  }
+}
 .galaxy-btn {
   --btn-bg: var(--galaxy-bg);
   --btn-text: var(--galaxy-text);
@@ -8639,6 +8666,499 @@
 @media (prefers-reduced-motion: reduce) {
   .glass-glider,
   .glass-radio-group label {
+    transition: none;
+  }
+}
+
+/* Phone leads list: swipe hint and the sort choice on one line. */
+.mobile-app .m-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-app .m-sort-row .m-swipe-hint {
+  flex: 1;
+  min-width: 0;
+}
+.mobile-app .m-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--m-muted);
+  font-size: 12px;
+}
+.mobile-app .m-sort select {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  color: var(--m-text);
+  background: var(--m-card);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Phone home: the targets card sits between My day and the stats. */
+.mobile-app .m-home-targets {
+  margin-bottom: 14px;
+}
+
+/* From React Bits - https://reactbits.dev (TimeWheel)
+   React Bits licence: MIT + Commons Clause, Copyright (c) David Haz.
+   The time wheel in every due-time field (src/components/TimeWheel.tsx, opened
+   from DueDateTimePicker). Colours come from the picker tokens, so it follows
+   the light and dark themes on desktop and phone. */
+.time-wheel {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: flex;
+  max-width: 100%;
+  user-select: none;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: 6px 12px;
+  font-family: inherit;
+  letter-spacing: -0.035em;
+  font-weight: 520;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tw-selection {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 8px;
+  border-radius: 10px;
+  /* The chosen row: burgundy outline over the soft picker highlight. */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 35%, transparent);
+}
+.tw-colon {
+  position: relative;
+  padding-bottom: 3px;
+  opacity: 0.6;
+}
+.tw-column {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  touch-action: none;
+  cursor: grab;
+  overflow: hidden;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.tw-column:active {
+  cursor: grabbing;
+}
+.tw-column[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+.tw-column:focus-visible {
+  outline-offset: -3px;
+  outline: 2px solid var(--accent-text);
+}
+.tw-digit {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  display: grid;
+  place-items: center;
+}
+
+/* From React Bits - https://reactbits.dev (SwipeRow)
+   React Bits licence: MIT + Commons Clause, Copyright (c) David Haz.
+   Swipe a notification left to delete it (src/components/SwipeRow.tsx), desktop
+   and phone. Colours come from the --sr-* values the component sets from theme
+   tokens; a row without a fixed height takes the height of its content. */
+.swipe-row {
+  --sr-r: 16px;
+  --sr-a: 80px;
+  --sr-row: var(--surface);
+  --sr-text: var(--ink);
+  --sr-drawer: var(--surface-2);
+  --sr-on-drawer: var(--ink);
+  --sr-action: var(--navy);
+  --sr-on-action: #ffffff;
+  --sr-collapse: 200ms;
+  --sr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  position: relative;
+  height: var(--sr-h, auto);
+  border-radius: var(--sr-r);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    height var(--sr-collapse) var(--sr-ease-out),
+    margin-bottom var(--sr-collapse) var(--sr-ease-out),
+    opacity var(--sr-collapse) var(--sr-ease-out);
+}
+.swipe-row[data-phase='collapsing'] {
+  height: 0 !important;
+  margin-bottom: 0 !important;
+  opacity: 0;
+}
+.swipe-row[data-disabled] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.swipe-row__clip {
+  position: relative;
+  height: var(--sr-h, auto);
+  border-radius: var(--sr-r);
+  overflow: hidden;
+  background: var(--sr-row);
+}
+.swipe-row__rail {
+  position: absolute;
+  inset: 0;
+  background: var(--sr-drawer);
+}
+.swipe-row__action {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: var(--sr-a);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--sr-drawer);
+  color: var(--sr-on-drawer);
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.swipe-row__action::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .swipe-row__action::after {
+    transition: opacity 150ms ease;
+  }
+  .swipe-row__action:hover::after {
+    opacity: 0.08;
+  }
+}
+.swipe-row__glyph {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  transition: transform 160ms var(--sr-ease-out);
+}
+.swipe-row__icon {
+  display: inline-flex;
+}
+.swipe-row__action:active .swipe-row__glyph {
+  transform: scale(0.92);
+}
+.swipe-row__block {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--sr-action);
+}
+.swipe-row[data-direction='left'] .swipe-row__block {
+  left: calc(100% - var(--sr-a));
+}
+.swipe-row[data-direction='right'] .swipe-row__block {
+  right: calc(100% - var(--sr-a));
+}
+.swipe-row__action--commit {
+  background: transparent;
+  color: var(--sr-on-action);
+}
+.swipe-row[data-direction='left'] .swipe-row__action--commit {
+  left: 0;
+}
+.swipe-row[data-direction='right'] .swipe-row__action--commit {
+  right: 0;
+}
+.swipe-row__surface {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  height: var(--sr-h, auto);
+  background: var(--sr-row);
+  color: var(--sr-text);
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.swipe-row[data-dragging] .swipe-row__surface,
+.swipe-row[data-open] .swipe-row__surface {
+  box-shadow: 0 1px 8px rgb(11 11 13 / 0.15);
+}
+@media (hover: hover) and (pointer: fine) {
+  .swipe-row[data-dragging] .swipe-row__surface {
+    cursor: grabbing;
+  }
+}
+@media (pointer: coarse) {
+  .swipe-row__surface {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+.swipe-row[data-dragging] .swipe-row__surface,
+.swipe-row[data-dragging] .swipe-row__surface * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.swipe-row__toggle {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  background: transparent;
+  color: var(--sr-text);
+  font: inherit;
+  outline: none;
+}
+.swipe-row[data-direction='left'] .swipe-row__toggle {
+  right: 12px;
+}
+.swipe-row[data-direction='right'] .swipe-row__toggle {
+  left: 12px;
+}
+.swipe-row__toggle:focus-visible {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  overflow: visible;
+  clip-path: none;
+  background: color-mix(in srgb, var(--sr-text) 12%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+.swipe-row__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.swipe-row__action:focus-visible::after {
+  background: transparent;
+  opacity: 0.5;
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row__action:active .swipe-row__glyph {
+    transform: none;
+  }
+}
+
+/* Notification lists: the row's button fills the swipe surface. */
+.notification-list .swipe-row,
+.m-notification-list .swipe-row {
+  border-radius: 0;
+}
+.notification-list .swipe-row__surface > .notification-row,
+.m-notification-list .swipe-row__surface > .notification-row {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .m-swipe-hint {
+    margin: 0 4px 8px;
+    color: var(--m-muted);
+    font-size: 11px;
+  }
+}
+
+/* From Uiverse.io by NelsonDJCR - https://uiverse.io/NelsonDJCR/witty-turtle-52
+   MIT License, Copyright (c) shah1345, shah1345 (Shah Newaz), NelsonDJCR (NelsonDJCR)
+   Call and WhatsApp on a lead's page (src/components/ContactButton.tsx), desktop and
+   phone. WhatsApp fills green-teal (darkened slightly so white text stays readable),
+   Call fills burgundy. Sizes are in em, so font-size scales the whole button. */
+:root {
+  --contact-bg: #e8e8e8;
+  --contact-ink: #090909;
+  --contact-ink-pressed: #595959;
+  --contact-shade: #c5c5c5;
+  --contact-light: #ffffff;
+  --contact-ripple: rgba(0, 0, 0, 0.05);
+  --contact-on-fill: #ffffff;
+  --contact-whatsapp: #007a72;
+  --contact-call: #711323;
+  /* The dark set: dark mode, and the phone's black lead header in either mode. */
+  --contact-night-bg: #242022;
+  --contact-night-ink: #f7f4f5;
+  --contact-night-ink-pressed: #c9c1c3;
+  --contact-night-shade: #050405;
+  --contact-night-light: #373134;
+  --contact-night-ripple: rgba(255, 255, 255, 0.06);
+}
+:root[data-desktop-theme='dark'] {
+  --contact-bg: var(--contact-night-bg);
+  --contact-ink: var(--contact-night-ink);
+  --contact-ink-pressed: var(--contact-night-ink-pressed);
+  --contact-shade: var(--contact-night-shade);
+  --contact-light: var(--contact-night-light);
+  --contact-ripple: var(--contact-night-ripple);
+  --contact-call: #8f1a2e;
+}
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
+    --contact-call: #8f1a2e;
+  }
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) {
+    --contact-call: #8f1a2e;
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] {
+    --contact-call: #8f1a2e;
+  }
+  :root[data-mobile-theme='light'] {
+    --contact-call: #711323;
+  }
+}
+.contact-btn {
+  --contact-fill: var(--contact-whatsapp);
+  display: inline-block;
+  font-family: inherit;
+  transition: all 0.2s ease-in;
+  position: relative;
+  overflow: hidden;
+  z-index: 1;
+  color: var(--contact-ink);
+  padding: 0.7em 3.3em 0.7em 1.7em;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 0.5em;
+  background: var(--contact-bg);
+  border: 1px solid var(--contact-bg);
+  box-shadow:
+    6px 6px 12px var(--contact-shade),
+    -6px -6px 12px var(--contact-light);
+}
+.contact-btn--call {
+  --contact-fill: var(--contact-call);
+}
+.contact-btn > svg {
+  /* Inline, so it sits right after the label as in the original (the reset makes svgs blocks). */
+  display: inline;
+  width: auto;
+  vertical-align: baseline;
+  height: 1.67em;
+  position: absolute;
+  padding: 0 0.28em;
+  margin-top: -0.25em;
+}
+.contact-btn__disc {
+  fill: var(--contact-call);
+}
+.contact-btn__handset {
+  fill: none;
+  stroke: var(--contact-on-fill);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.contact-btn:active {
+  color: var(--contact-ink-pressed);
+  box-shadow:
+    inset 4px 4px 12px var(--contact-shade),
+    inset -4px -4px 12px var(--contact-light);
+}
+.contact-btn::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%) scaleY(1) scaleX(1.25);
+  top: 100%;
+  width: 140%;
+  height: 180%;
+  background-color: var(--contact-ripple);
+  border-radius: 50%;
+  display: block;
+  transition: all 0.5s 0.1s cubic-bezier(0.55, 0, 0.1, 1);
+  z-index: -1;
+}
+.contact-btn::after {
+  content: '';
+  position: absolute;
+  left: 55%;
+  transform: translateX(-50%) scaleY(1) scaleX(1.45);
+  top: 180%;
+  width: 160%;
+  height: 190%;
+  background-color: var(--contact-fill);
+  border-radius: 50%;
+  display: block;
+  transition: all 0.5s 0.1s cubic-bezier(0.55, 0, 0.1, 1);
+  z-index: -1;
+}
+.contact-btn:hover,
+.contact-btn:focus-visible {
+  color: var(--contact-on-fill);
+  border: 1px solid var(--contact-fill);
+}
+.contact-btn:focus-visible {
+  outline: 2px solid var(--contact-fill);
+  outline-offset: 3px;
+}
+.contact-btn:hover::before,
+.contact-btn:focus-visible::before {
+  top: -35%;
+  background-color: var(--contact-fill);
+  transform: translateX(-50%) scaleY(1.3) scaleX(0.8);
+}
+.contact-btn:hover::after,
+.contact-btn:focus-visible::after {
+  top: -45%;
+  background-color: var(--contact-fill);
+  transform: translateX(-50%) scaleY(1.3) scaleX(0.8);
+}
+@media (prefers-reduced-motion: reduce) {
+  .contact-btn,
+  .contact-btn::before,
+  .contact-btn::after {
     transition: none;
   }
 }

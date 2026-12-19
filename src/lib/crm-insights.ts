@@ -303,6 +303,30 @@ export function saveReadAlertIds(userKey: string, ids: Set<string>) {
   }
 }
 
+const DELETED_KEY = 'svish-deleted-alerts'
+
+/**
+ * Ids of notifications this person deleted (swiped away), kept on the device.
+ * Ids carry the due time, so a rescheduled reminder comes back as a new one.
+ */
+export function deletedAlertIds(userKey: string): Set<string> {
+  if (typeof window === 'undefined') return new Set()
+  try {
+    const stored = JSON.parse(localStorage.getItem(`${DELETED_KEY}:${userKey}`) || '[]')
+    return new Set(Array.isArray(stored) ? stored.map(String) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveDeletedAlertIds(userKey: string, ids: Set<string>) {
+  try {
+    localStorage.setItem(`${DELETED_KEY}:${userKey}`, JSON.stringify([...ids].slice(-300)))
+  } catch {
+    // Storage full or blocked: the notification just comes back next visit.
+  }
+}
+
 // --- Calendar ----------------------------------------------------------------
 
 export type CalendarItem = {

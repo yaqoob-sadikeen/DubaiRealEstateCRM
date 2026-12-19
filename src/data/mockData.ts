@@ -56,6 +56,8 @@ export type Lead = {
   lostReason?: string | null
   /** Unanswered calls in a row since the client last took part (going-cold reminders). */
   missedCalls?: number
+  /** When the client last took part: an answered call, a meeting, a viewing or a WhatsApp reply. */
+  lastReplyISO?: string | null
   residence: string
   language: string
   area: string
@@ -850,4 +852,46 @@ export function demoDeals(
       },
     ]
   })
+}
+
+/**
+ * Demo stage history: each sample lead walked from New to its current stage,
+ * with waits that vary from lead to lead, so the stage-time report has data.
+ */
+export function demoStageHistory(leads: Lead[], now: Date = new Date()): import('@/lib/stage-time').StageChange[] {
+  const order: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation', 'Won']
+  const day = 24 * 60 * 60 * 1000
+  return leads.flatMap((lead, index) => {
+    const created = lead.createdAtISO ? new Date(lead.createdAtISO).getTime() : now.getTime() - 30 * day
+    const target = lead.stage === 'Lost' ? order[1 + (index % 3)] : lead.stage
+    const steps = order.slice(0, order.indexOf(target) + 1)
+    const span = Math.max(day, now.getTime() - created)
+    const changes: import('@/lib/stage-time').StageChange[] = []
+    // Spread the moves over the lead's life; later stages take longer.
+    const weights = steps.slice(1).map((_, i) => 1 + ((index + i) % 3))
+    const total = weights.reduce((a, b) => a + b, 0) + 1
+    let at = created
+    steps.slice(1).forEach((stage, i) => {
+      at += (span * 0.8 * weights[i]) / total
+      changes.push({ leadId: lead.id, from: steps[i], to: stage, at: new Date(at).toISOString() })
+    })
+    if (lead.stage === 'Lost') {
+      at += (span * 0.15) / total
+      changes.push({ leadId: lead.id, from: target, to: 'Lost', at: new Date(at).toISOString() })
+    }
+    return changes
+  })
+}
+
+/** Demo targets for this month: a spread so the leaderboard has someone ahead. */
+export function demoTargets(members: TeamMember[], month: string): import('@/lib/targets').TargetItem[] {
+  return members
+    .filter((member) => member.active && member.role !== 'Admin')
+    .map((member, index) => ({
+      userId: String(member.id),
+      month,
+      deals: member.role === 'Manager' ? 3 : 2,
+      viewings: member.role === 'Manager' ? 6 : 8 + (index % 3) * 2,
+      commission: member.role === 'Manager' ? 250_000 : 120_000 + (index % 3) * 40_000,
+    }))
 }

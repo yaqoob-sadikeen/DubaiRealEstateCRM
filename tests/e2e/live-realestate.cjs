@@ -109,7 +109,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     check('"+ Interested" links the inventory property to the lead', Boolean(interested))
 
     // --- WhatsApp composer -----------------------------------------------------------------
-    await page.locator('.wa-btn').click()
+    await page.locator('.contact-btn--whatsapp').click()
     const composer = page.getByRole('dialog', { name: 'WhatsApp Test Lead A1' })
     await composer.waitFor()
     const firstMessage = await composer.getByLabel('Message').inputValue()

@@ -466,6 +466,27 @@ export const integrationKeys = mysqlTable('integration_keys', {
 })
 
 /**
+ * Monthly targets per person (managers and agents), set by their manager or the
+ * admin. `month` is the Dubai month, YYYY-MM. Zero means no target for that measure.
+ */
+export const salesTargets = mysqlTable(
+  'sales_targets',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    month: varchar({ length: 7 }).notNull(),
+    deals: smallint().notNull().default(0),
+    viewings: smallint().notNull().default(0),
+    commission: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull().default(0),
+    setById: ref().references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('sales_targets_user_month_idx').on(t.userId, t.month)],
+)
+
+/**
  * Workspace-wide settings the admin changes in Settings, one row per setting
  * (e.g. `stage_rules`: which automatic stage changes are on).
  */

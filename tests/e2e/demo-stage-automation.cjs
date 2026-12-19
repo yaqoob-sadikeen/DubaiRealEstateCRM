@@ -147,7 +147,7 @@ const openSettings = (page) => page.locator('.sidebar').getByRole('button', { na
   check('offer after the viewing: moves to Negotiation', toast === 'Viewing marked completed · moved to Negotiation' && (await stage()) === 'Negotiation', toast)
   check('Won is never offered by hand', !(await page.getByLabel('Stage', { exact: true }).locator('option').allTextContents()).includes('Won'))
 
-  // --- Convert to deal: the galaxy button (Uiverse), in its own colours ---
+  // --- Convert to deal: the galaxy button (Uiverse); glow colours in demo-ui-pieces ---
   const galaxy = page.locator('.convert-deal .galaxy-btn')
   const galaxyLook = await galaxy.evaluate((el) => ({
     bg: getComputedStyle(el).backgroundColor,

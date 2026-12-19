@@ -64,15 +64,23 @@ const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
   check('Escape closes calendar', (await cal.count()) === 0)
   check('Escape did not close the task modal', (await modal.count()) === 1)
 
-  // Time dropdown: pick 10:30 AM from the list
+  // Time wheel: turn the hour and minute wheels to 10:30 AM
   await timeInput.click()
-  const list = page.getByRole('listbox', { name: 'Times' })
-  await list.waitFor()
-  check('time dropdown opens', await list.isVisible(), `${await list.getByRole('option').count()} options`)
-  await page.screenshot({ path: `${OUT}/due-time-list.png` })
-  await list.getByRole('option', { name: '10:30 AM' }).click()
-  check('picked time from list', (await timeInput.inputValue()) === '10:30 AM', await timeInput.inputValue())
-  check('time list closes after pick', (await list.count()) === 0)
+  const wheel = page.getByRole('dialog', { name: 'Choose time' })
+  await wheel.waitFor()
+  check('time wheel opens', await wheel.isVisible(), `${await wheel.getByRole('spinbutton').count()} wheels`)
+  await page.screenshot({ path: `${OUT}/due-time-wheel.png` })
+  const turnTo = async (name, text, key = 'ArrowDown') => {
+    const spin = wheel.getByRole('spinbutton', { name })
+    await spin.focus()
+    for (let i = 0; i < 30 && (await spin.getAttribute('aria-valuetext')) !== text; i++) await page.keyboard.press(key)
+  }
+  await turnTo('Hour', '10')
+  await turnTo('Minute', '30')
+  await turnTo('AM or PM', 'AM', 'ArrowUp')
+  await wheel.getByRole('button', { name: 'Done' }).click()
+  check('picked time on the wheel', (await timeInput.inputValue()) === '10:30 AM', await timeInput.inputValue())
+  check('time wheel closes after Done', (await wheel.count()) === 0)
 
   // Typed time
   await timeInput.fill('3:45pm')
@@ -85,10 +93,6 @@ const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
   await timeInput.press('Tab')
   check('typed "9am" + Tab → 9:00 AM', (await timeInput.inputValue()) === '9:00 AM', await timeInput.inputValue())
 
-  // Typing filters the list
-  await timeInput.fill('11')
-  const filtered = await page.getByRole('listbox', { name: 'Times' }).getByRole('option').allTextContents()
-  check('typing filters the list', filtered.length > 0 && filtered.every((t) => t.startsWith('11')), filtered.join(', '))
   await timeInput.fill('10:30 AM')
   await timeInput.press('Enter')
 
@@ -179,8 +183,9 @@ const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
   await m.screenshot({ path: `${OUT}/due-mobile-calendar.png` })
   await mcal.getByRole('button', { name: 'Tomorrow' }).click()
   const mtime = sheetForm.getByRole('combobox', { name: 'Due time' })
-  await mtime.click()
-  await m.getByRole('listbox', { name: 'Times' }).getByRole('option', { name: '11:00 AM' }).click()
+  await mtime.fill('11:00 AM')
+  await mtime.press('Enter')
+  check('mobile: typed time kept', (await mtime.inputValue()) === '11:00 AM', await mtime.inputValue())
   await m.screenshot({ path: `${OUT}/due-mobile-sheet.png` })
   await sheetForm.getByRole('button', { name: 'Save' }).click()
   await m.waitForTimeout(500)

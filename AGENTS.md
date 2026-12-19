@@ -87,6 +87,18 @@ Figma Make; do not reintroduce either.
   its notes start with No answer / Call back later / Wrong number (`leads.missed_calls` counts
   unanswered ones for the "Still interested?" list in My day). The admin turns rules on or off
   in Settings → Pipeline & sources (`workspace_settings`, `stage-actions.ts`).
+- Insights (pure, unit-tested; desktop and phone): `src/lib/stage-time.ts` (time in each
+  stage, stalls, stage-to-stage conversion; history read from the audit log's stage changes by
+  `loadStageHistory`, so every stage change must stay audited with `changes.stage`),
+  `src/lib/lead-score.ts` (hot lead score 0–100 with reasons; `lastReplyISO` comes from
+  `scopedLeads`), `src/lib/targets.ts` (`sales_targets`, `target-actions.ts`: managers set their
+  agents', the admin anyone's; nobody their own) and `src/lib/lead-merge.ts` + `merge-actions.ts`
+  (managers/admin merge a duplicate: every lead_id row moves, empty details are filled, the
+  duplicate is archived, never deleted).
+- Archived leads: `archive-actions.ts` lists them (`leadDeleteScope`: managers their team's, the
+  admin everyone's) and restores one (`lead.restore` in the audit log); `ArchivedLeads.tsx` is the
+  list (desktop Leads → Archived, phone More → Archived leads). Duplicates archived by a merge
+  show "Merged into …" and cannot be restored (their rows moved to the kept lead).
 - Sharing a property: `src/lib/property-share.ts`; the Share button uses the phone's
   share menu with the photos as files (fetched with the session, never made public) and
   copies the text on computers; an optional lead gets a timeline note.
@@ -172,9 +184,18 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   burgundy `--navy` on hover and for the current page, never another hue.
 - Other Uiverse pieces (credit kept in the component and in styles.css): `BellButton`
   (no circle, bar text colour), `SettingsNav` (glider radio, burgundy `--accent-text`),
-  `GalaxyButton` (Convert to deal, its own `--galaxy-*` colours), `TaskTick` (task tick
-  boxes, green tick, desktop and phone) and `GlassRadio` (phone List / Board / Calendar).
+  `GalaxyButton` (Convert to deal; `--galaxy-*` tokens: burgundy & black glow in light,
+  burgundy & white in dark), `TaskTick` (task tick boxes, green tick, desktop and phone)
+  `GlassRadio` (phone List / Board / Calendar) and `ContactButton` (Call and WhatsApp on a
+  lead's page, desktop and phone; fills on hover/focus, `--contact-*` tokens: WhatsApp green-teal,
+  Call burgundy; the phone's black lead header always uses the dark set).
   Each keeps a real, focusable input or button underneath.
+- React Bits pieces (credit kept in the component and in styles.css; they use the
+  `motion` package): `TimeWheel` (the wheel behind every due-time field in
+  `DueDateTimePicker`; typing a time still works, phones get the wheel instead of
+  the keyboard) and `SwipeRow` (swipe a notification left to delete it, desktop and
+  phone; deleted ids are kept per person on the device, `deletedAlertIds` in
+  crm-insights, like read/unread). Install packages with pnpm (`pnpm-lock.yaml`).
 - Server Actions: call `throttle(user)` after the session check, log unexpected
   errors with `logError`, and `audit()` important changes.
 - No sample or hard-coded data in real screens; demo data lives only in

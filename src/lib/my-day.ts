@@ -7,6 +7,7 @@ import type { ViewingItem } from '@/lib/crm-types'
 import { followUpOverdue, isOpenLead } from '@/lib/crm-insights'
 import { isPast, isToday } from '@/lib/dubai-time'
 import { coldReason } from '@/lib/stage-rules'
+import type { LeadScore } from '@/lib/lead-score'
 
 export type DayEntry = {
   id: string
@@ -42,6 +43,7 @@ export function buildMyDay({
   userId,
   everyone,
   coldReminders = false,
+  scores,
   now = new Date(),
 }: {
   leads: Lead[]
@@ -51,8 +53,12 @@ export function buildMyDay({
   everyone: boolean
   /** List leads going cold (the admin can turn this off in Settings). */
   coldReminders?: boolean
+  /** Hot lead scores: new and going-cold leads are listed hottest first. */
+  scores?: Map<string, LeadScore>
   now?: Date
 }): MyDay {
+  const hottest = (a: DayEntry, b: DayEntry) =>
+    (scores?.get(String(b.leadId))?.score ?? -1) - (scores?.get(String(a.leadId))?.score ?? -1)
   const mine = (owner: unknown) => everyone || same(owner, userId)
   const leadById = new Map(leads.map((lead) => [String(lead.id), lead]))
   const overdue: DayEntry[] = []
@@ -148,6 +154,10 @@ export function buildMyDay({
           leadId: lead.id,
         }))
 
+  if (scores) {
+    newLeads.sort(hottest)
+    cold.sort(hottest)
+  }
   return { overdue: overdue.sort(byTime), today: today.sort(byTime), newLeads, cold }
 }
 

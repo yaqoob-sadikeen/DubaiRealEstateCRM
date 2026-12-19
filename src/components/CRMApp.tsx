@@ -57,6 +57,8 @@ import MobileApp from '../mobile/MobileApp'
 import {
   areas,
   demoLeads,
+  demoStageHistory,
+  demoTargets,
   demoDeals,
   demoProperties,
   demoTasks,
@@ -80,6 +82,8 @@ import {
   openTasksByAssignee,
   ownerLabel,
   readAlertIds,
+  deletedAlertIds,
+  saveDeletedAlertIds,
   regroupTasks,
   saveReadAlertIds,
   sourceCounts,
@@ -109,6 +113,8 @@ import {
 } from '@/lib/crm-types'
 import { CALL_OUTCOMES, callNotes, type CallOutcome } from '@/lib/call-log'
 import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
+import type { StageChange } from '@/lib/stage-time'
+import { monthKey, type TargetItem } from '@/lib/targets'
 import {
   DEFAULT_STAGE_RULES,
   withAutomation,
@@ -121,6 +127,12 @@ import { useLeadDetail } from '@/lib/use-lead-detail'
 import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
 import { StageRulesSettings } from './realestate/StageRulesSettings'
+import { TargetsPanel } from './realestate/TargetsPanel'
+import { LeadScoreBadge } from './realestate/LeadScoreBadge'
+import { ArchivedLeads } from './realestate/ArchivedLeads'
+import { DuplicateLeads } from './realestate/DuplicateLeads'
+import { ContactButton } from './ContactButton'
+import { byScore, leadScore, scoreMap } from '@/lib/lead-score'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
 import { hierarchyOf } from '@/lib/hierarchy'
@@ -129,6 +141,7 @@ import { NotificationSettings } from './realestate/NotificationSettings'
 import { PersonAvatar, ProfilePhotoEditor } from './realestate/ProfilePhoto'
 import { Dialog } from './realestate/ui'
 import { BellButton } from './BellButton'
+import SwipeRow from './SwipeRow'
 import { PropertiesView } from './realestate/PropertiesView'
 import { ReportsView } from './realestate/ReportsView'
 import { kycComplete } from '@/lib/compliance'
@@ -684,6 +697,7 @@ function Topbar({
   alerts,
   readIds,
   onRead,
+  onDelete,
   onOpenAlert,
 }: {
   role: Role
@@ -693,10 +707,22 @@ function Topbar({
   alerts: Alert[]
   readIds: Set<string>
   onRead: (ids: string[]) => void
+  onDelete: (id: string) => void
   onOpenAlert: (alert: Alert) => void
 }) {
   const [open, setOpen] = useState(false)
   const unread = alerts.filter((item) => !readIds.has(item.id))
+  // Escape closes the notifications panel and returns to the bell (unless a swipe row used it).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setOpen(false)
+      document.querySelector<HTMLElement>('.topbar .bell-ring-btn')?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   return (
     <header className="topbar">
       <button className="mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu">
@@ -728,28 +754,38 @@ function Topbar({
                 You’re all caught up. Reminders for follow-ups and tasks appear here.
               </p>
             )}
+            {alerts.length > 0 && (
+              <p className="px-4 pt-2 text-[11px] text-[var(--muted)]">Swipe a notification left to delete it.</p>
+            )}
             <div className="notification-list max-h-[60vh] overflow-y-auto">
               {alerts.slice(0, 30).map((item) => (
-                <button
-                  className={readIds.has(item.id) ? '' : 'unread'}
-                  onClick={() => {
-                    onRead([item.id])
-                    if (item.leadId != null) {
-                      setOpen(false)
-                      onOpenAlert(item)
-                    }
-                  }}
+                <SwipeRow
                   key={item.id}
+                  label={`Notification: ${item.title}`}
+                  actions={[{ id: 'delete', label: 'Delete' }]}
+                  radius={0}
+                  onCommit={() => onDelete(item.id)}
                 >
-                  <span>
-                    <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
-                  </span>
-                  <div>
-                    <strong>{item.title}</strong>
-                    <p>{item.detail}</p>
-                    <small>{item.when}</small>
-                  </div>
-                </button>
+                  <button
+                    className={`notification-row ${readIds.has(item.id) ? '' : 'unread'}`}
+                    onClick={() => {
+                      onRead([item.id])
+                      if (item.leadId != null) {
+                        setOpen(false)
+                        onOpenAlert(item)
+                      }
+                    }}
+                  >
+                    <span>
+                      <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
+                    </span>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <p>{item.detail}</p>
+                      <small>{item.when}</small>
+                    </div>
+                  </button>
+                </SwipeRow>
               ))}
             </div>
           </section>
@@ -817,6 +853,7 @@ function Dashboard({
   onOpenLead,
   onNavigate,
   onAddLead,
+  targetsPanel,
 }: {
   role: Role
   userName: string
@@ -826,6 +863,8 @@ function Dashboard({
   onOpenLead: (lead: Lead) => void
   onNavigate: (page: Page, leadsTab?: string) => void
   onAddLead: () => void
+  /** Targets and leaderboard for this month. */
+  targetsPanel?: React.ReactNode
 }) {
   const greeting = useGreeting()
   const stats = dashboardStats(leads, new Date(), viewings)
@@ -902,6 +941,7 @@ function Dashboard({
           </div>
         ))}
       </div>
+      {targetsPanel && <div className="mb-4">{targetsPanel}</div>}
       <div className="dashboard-grid">
         <section className="panel followups-panel">
           <div className="panel-head">
@@ -1044,6 +1084,7 @@ const LEAD_TABS = ['All', 'My leads', 'Follow-up due', 'Overdue follow-up'] as c
 
 function LeadsPage({
   leads,
+  viewings,
   role,
   currentUserId,
   agents,
@@ -1052,8 +1093,10 @@ function LeadsPage({
   onAdd,
   onBulk,
   onImported,
+  onRestored,
 }: {
   leads: Lead[]
+  viewings: ViewingItem[]
   role: Role
   currentUserId: string | number
   agents: TeamMember[]
@@ -1062,8 +1105,10 @@ function LeadsPage({
   onAdd: () => void
   onBulk: (ids: Array<string | number>, change: { agent?: TeamMember; stage?: Stage }) => Promise<void>
   onImported: (message: string) => void
+  onRestored: (lead: Lead) => void
 }) {
   const [tab, setTab] = useState<string>(initialTab)
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [stage, setStage] = useState('All stages')
   const [source, setSource] = useState('All sources')
@@ -1073,6 +1118,8 @@ function LeadsPage({
   const [bulkStage, setBulkStage] = useState<Stage>('Contacted')
   const [busy, setBusy] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [sort, setSort] = useState<'hot' | 'newest'>('hot')
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
   useEffect(() => setTab(initialTab), [initialTab])
   // Back to the first page whenever the filters change.
   useEffect(() => setPage(1), [tab, query, stage, source])
@@ -1086,7 +1133,7 @@ function LeadsPage({
     (name === 'Overdue follow-up' && lead.overdue)
   const text = query.trim().toLowerCase()
   const digits = query.replace(/\D/g, '')
-  const shown = leads.filter(
+  const matching = leads.filter(
     (lead) =>
       matchesTab(lead, tab) &&
       (!text ||
@@ -1096,6 +1143,8 @@ function LeadsPage({
       (stage === 'All stages' || lead.stage === stage) &&
       (source === 'All sources' || lead.source === source),
   )
+  // Hottest first puts the best prospects on top; Won and Lost (no score) go last.
+  const shown = sort === 'hot' ? byScore(matching, scores) : matching
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
   const current = Math.min(page, pages)
   const pageLeads = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
@@ -1122,6 +1171,11 @@ function LeadsPage({
         title="Leads"
         description={`${leads.length} leads · ${leads.filter((l) => l.overdue).length} need attention`}
       >
+        {role !== 'Agent' && (
+          <button className="outline-btn" onClick={() => setArchivedOpen(true)}>
+            <Icon name="archive" /> Archived
+          </button>
+        )}
         <button className="outline-btn" onClick={() => setImportOpen(true)}>
           <Icon name="upload" /> Import CSV
         </button>
@@ -1153,6 +1207,10 @@ function LeadsPage({
             {ALL_STAGES.map((s) => (
               <option key={s}>{s}</option>
             ))}
+          </select>
+          <select value={sort} onChange={(e) => setSort(e.target.value as 'hot' | 'newest')} aria-label="Sort leads">
+            <option value="hot">Hottest first</option>
+            <option value="newest">Newest first</option>
           </select>
           <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
             <option>All sources</option>
@@ -1241,6 +1299,7 @@ function LeadsPage({
                       </th>
                     )}
                     <th>NAME</th>
+                    <th>SCORE</th>
                     <th>PHONE</th>
                     <th>SOURCE</th>
                     <th>STAGE</th>
@@ -1272,6 +1331,9 @@ function LeadsPage({
                             <small>{lead.nationality}</small>
                           </div>
                         </div>
+                      </td>
+                      <td>
+                        <LeadScoreBadge score={scores.get(String(lead.id))} />
                       </td>
                       <td>{lead.phone}</td>
                       <td>
@@ -1352,6 +1414,11 @@ function LeadsPage({
           </>
         )}
       </section>
+      {archivedOpen && (
+        <Dialog title="Archived leads" wide onClose={() => setArchivedOpen(false)}>
+          <ArchivedLeads onRestored={onRestored} />
+        </Dialog>
+      )}
       {importOpen && (
         <ImportLeadsDialog
           managers={role === 'Admin' ? hierarchyOf(agents).teams.map((team) => team.manager).filter((m) => m.active) : null}
@@ -1930,12 +1997,17 @@ function LeadDetail({
   templates,
   userName,
   dealProps,
+  allLeads,
+  onLeadsMerged,
 }: {
   lead: Lead
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
   dealProps: DealsShared
+  /** Every lead this person sees, to spot duplicates of this one. */
+  allLeads: Lead[]
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -2086,17 +2158,14 @@ function LeadDetail({
                 </label>
               )}
               <span>{lead.source}</span>
+              <LeadScoreBadge score={leadScore(lead, viewings)} />
               {lead.stage === 'Lost' && lead.lostReason && <span>Lost · {lead.lostReason}</span>}
             </div>
           </div>
         </div>
         <div className="detail-actions">
-          <a className="call-btn" href={`tel:${lead.phone.replace(/\s/g, '')}`}>
-            <Icon name="phone" /> Call
-          </a>
-          <button className="wa-btn" onClick={() => setComposerOpen(true)}>
-            <Icon name="message" /> WhatsApp
-          </button>
+          <ContactButton kind="call" label="Call" href={`tel:${lead.phone.replace(/\s/g, '')}`} />
+          <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
               NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red-text)]">· OVERDUE</b>}
@@ -2104,6 +2173,17 @@ function LeadDetail({
             <DueDateTimePicker value={followUp} onChange={(value) => void saveFollowUp(value)} compact />
           </div>
         </div>
+      </div>
+      <div className="mb-3 empty:hidden">
+        <DuplicateLeads
+          lead={lead}
+          leads={allLeads}
+          canMerge={role !== 'Agent'}
+          onMerged={(kept, duplicateId) => {
+            onLeadsMerged(kept, duplicateId)
+            void reload()
+          }}
+        />
       </div>
       <div className="detail-grid">
         <div className="detail-left">
@@ -3688,6 +3768,8 @@ export default function App({
   const [teams, setTeams] = useState<TeamItem[]>(initialData?.teams ?? [])
   const [deals, setDeals] = useState<DealItem[]>(initialData?.deals ?? [])
   const [stageRules, setStageRules] = useState<StageRuleSettings>(initialData?.stageRules ?? DEFAULT_STAGE_RULES)
+  const [stageHistory, setStageHistory] = useState<StageChange[]>(initialData?.stageHistory ?? [])
+  const [targets, setTargets] = useState<TargetItem[]>(initialData?.targets ?? [])
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3698,6 +3780,7 @@ export default function App({
   const [desktopNotice, setDesktopNotice] = useState('')
   const [isMobile, setIsMobile] = useState(false)
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set())
   const [clock, setClock] = useState(0)
   const [pendingChanges, setPendingChanges] = useState(0)
   const [online, setOnline] = useState(true)
@@ -3726,6 +3809,7 @@ export default function App({
   // Read/unread state for notifications is remembered per person on this device.
   useEffect(() => {
     setReadIds(userKey ? readAlertIds(userKey) : new Set())
+    setDeletedIds(userKey ? deletedAlertIds(userKey) : new Set())
   }, [userKey])
 
   const showNotice = useCallback((message: string) => {
@@ -3750,6 +3834,8 @@ export default function App({
     setTeams(result.data.teams)
     setDeals(result.data.deals)
     setStageRules(result.data.stageRules)
+    setStageHistory(result.data.stageHistory)
+    setTargets(result.data.targets)
     return true
   }, [session])
 
@@ -3900,11 +3986,22 @@ export default function App({
   const myAvatar = session ? avatarOf(teamMembers, session.id) : null
   const alerts = useMemo(
     () =>
-      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals),
+      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals).filter(
+        (alert) => !deletedIds.has(alert.id),
+      ),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock],
+    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock, deletedIds],
   )
+  /** Deletes a notification (swiped away) for this person on this device. */
+  const deleteAlert = (id: string) => {
+    setDeletedIds((current) => {
+      const next = new Set(current)
+      next.add(id)
+      if (userKey) saveDeletedAlertIds(userKey, next)
+      return next
+    })
+  }
   const markRead = (ids: string[]) => {
     setReadIds((current) => {
       const next = new Set(current)
@@ -4010,6 +4107,25 @@ export default function App({
     showNotice(`${lead.name} archived`)
   }
 
+  /** An archived lead brought back: show it again, then (real accounts) reload its tasks and viewings. */
+  const restoreLead = (lead: Lead) => {
+    setLeads((items) => [lead, ...items.filter((item) => !sameId(item.id, lead.id))])
+    showNotice(`${lead.name} restored`)
+    if (!session?.demo) void refresh()
+  }
+
+  /** After merging a duplicate into `lead`: show the result, then (real accounts) reload from the server. */
+  const onLeadsMerged = (lead: Lead, duplicateId: Lead['id']) => {
+    const moved = <T extends { leadId?: string | number | null }>(item: T) => sameId(item.leadId, duplicateId)
+    setLeads((items) => items.filter((item) => !sameId(item.id, duplicateId)).map((item) => (sameId(item.id, lead.id) ? lead : item)))
+    setTasks((items) => regroupTasks(items.map((task) => (moved(task) ? { ...task, leadId: lead.id, lead: lead.name } : task))))
+    setViewings((items) => items.map((v) => (moved(v) ? { ...v, leadId: String(lead.id), leadName: lead.name } : v)))
+    setDeals((items) => items.map((deal) => (moved(deal) ? { ...deal, leadId: String(lead.id), leadName: lead.name } : deal)))
+    setStageHistory((items) => items.filter((change) => !sameId(change.leadId, duplicateId)))
+    showNotice(`Duplicate merged into ${lead.name}`)
+    if (!session?.demo) void refresh()
+  }
+
   /** Adds a staff member; resolves to an error message, or null on success. */
   const addTeamUser = async (name: string, email: string, userRole: Role, managerId: string | number | null) => {
     const result = await addStaffAction(name, email, userRole, managerId)
@@ -4068,6 +4184,8 @@ export default function App({
     setTeams(data.teams)
     setDeals(data.deals)
     setStageRules(data.stageRules)
+    setStageHistory(data.stageHistory)
+    setTargets(data.targets)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -4096,6 +4214,8 @@ export default function App({
     setDeals(sampleDeals)
     setTemplates(DEFAULT_TEMPLATES)
     setStageRules(resetDemoStageRules())
+    setStageHistory(demoStageHistory(sampleLeads))
+    setTargets(demoTargets(team, monthKey()))
     setTeams(
       tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
     )
@@ -4237,6 +4357,7 @@ export default function App({
         alerts={alerts}
         readIds={readIds}
         onReadAlerts={markRead}
+        onDeleteAlert={deleteAlert}
         onAddUser={addTeamUser}
         onUpdateTeamMember={updateTeamMember}
         onSetManager={setAgentManager}
@@ -4255,6 +4376,11 @@ export default function App({
         setTeams={setTeams}
         stageRules={stageRules}
         onStageRulesSaved={setStageRules}
+        stageHistory={stageHistory}
+        targets={targets}
+        onTargetsSaved={setTargets}
+        onLeadsMerged={onLeadsMerged}
+        onLeadRestored={restoreLead}
         dealProps={dealProps}
         pendingChanges={pendingChanges}
         demo={Boolean(session.demo)}
@@ -4290,6 +4416,7 @@ export default function App({
           alerts={alerts}
           readIds={readIds}
           onRead={markRead}
+          onDelete={deleteAlert}
           onOpenAlert={(alert) => {
             if (alert.leadId != null) setSelectedId(alert.leadId)
           }}
@@ -4332,6 +4459,8 @@ export default function App({
               templates={templates}
               userName={session.name}
               dealProps={dealProps}
+              allLeads={visibleLeads}
+              onLeadsMerged={onLeadsMerged}
             />
           ) : (
             <>
@@ -4345,11 +4474,27 @@ export default function App({
                   onOpenLead={(lead) => setSelectedId(lead.id)}
                   onNavigate={navigate}
                   onAddLead={openAddLead}
+                  targetsPanel={
+                    <TargetsPanel
+                      members={teamMembers}
+                      targets={targets}
+                      deals={visibleDeals}
+                      viewings={visibleViewings}
+                      role={role}
+                      currentUserId={session.id}
+                      teamId={teamMembers.find((member) => sameId(member.id, session.id))?.teamId ?? session.teamId}
+                      onSaved={(saved) => {
+                        setTargets(saved)
+                        showNotice('Targets saved')
+                      }}
+                    />
+                  }
                 />
               )}
               {page === 'leads' && (
                 <LeadsPage
                   leads={visibleLeads}
+                  viewings={visibleViewings}
                   role={role}
                   currentUserId={session.id}
                   agents={teamMembers}
@@ -4361,6 +4506,7 @@ export default function App({
                     showNotice(message)
                     void refresh()
                   }}
+                  onRestored={restoreLead}
                 />
               )}
               {page === 'pipeline' && (
@@ -4408,6 +4554,7 @@ export default function App({
                     deals={visibleDeals}
                     activityDaily={activityDaily}
                     role={role}
+                    stageHistory={stageHistory}
                   />
                 </>
               )}

@@ -109,6 +109,8 @@ const swipe = async (card, dx) => {
   const chips = await m.locator('.m-view-chips button').allInnerTexts()
   check('phone lead views have no "Unassigned"', !chips.some((c) => /Unassigned/i.test(c)), chips.join(' | '))
 
+  // Newest first keeps the card in place after it is marked lost (hottest first moves lost leads last).
+  await m.getByLabel('Sort leads').selectOption('newest')
   const card = m.locator('.m-lead-card').first()
   const name = (await card.locator('.m-lead-top strong').innerText()).trim()
   await swipe(card, -100)

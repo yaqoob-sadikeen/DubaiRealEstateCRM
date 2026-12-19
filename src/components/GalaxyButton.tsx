@@ -5,7 +5,8 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 /**
  * The "galaxy" button (Uiverse "tough-lionfish-7"): a dark button with a
- * rotating nebula glow and drifting stars, in its original colours. Used for
+ * rotating glow and drifting stars; the glow is the CRM's burgundy with black
+ * (light theme) or white (dark theme). Used for
  * "Convert to deal" on desktop and phone. Styles: `.galaxy-btn` in styles.css.
  */
 export function GalaxyButton({

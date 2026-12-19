@@ -134,7 +134,7 @@ describe.skipIf(!enabled)('automatic stage changes with a real database', () => 
 
     // Answered, but no budget or area yet: stays Contacted, unanswered count resets.
     const answered = await log(id, 'call', 'Answered — looking in JVC')
-    expect(answered.automation).toEqual({ missedCalls: 0 })
+    expect(answered.automation).toEqual({ missedCalls: 0, repliedAt: expect.any(String) })
     expect((await leadRow(id)).stage).toBe('contacted')
 
     // The agent fills in the budget and area: the earlier conversation qualifies the lead.

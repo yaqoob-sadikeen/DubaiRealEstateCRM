@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   archiveLeadAction,
   deleteLeadPropertyAction,
@@ -103,6 +103,13 @@ import {
   type PendingCall,
 } from '@/lib/call-log'
 import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
+import type { StageChange } from '@/lib/stage-time'
+import type { TargetItem } from '@/lib/targets'
+import { TargetsPanel } from '../components/realestate/TargetsPanel'
+import { DuplicateLeads } from '../components/realestate/DuplicateLeads'
+import { ContactButton } from '../components/ContactButton'
+import { byScore, leadScore, scoreMap, type LeadScore } from '@/lib/lead-score'
+import { LeadScoreBadge } from '../components/realestate/LeadScoreBadge'
 import {
   withAutomation,
   withStageNotice,
@@ -131,6 +138,8 @@ type MobileAppProps = {
   alerts: Alert[]
   readIds: Set<string>
   onReadAlerts: (ids: string[]) => void
+  /** Deletes a notification (swiped away) on this device. */
+  onDeleteAlert: (id: string) => void
   onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateTeamMember: (member: TeamMember) => void
   onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
@@ -150,6 +159,12 @@ type MobileAppProps = {
   /** Which automatic stage changes are on (going-cold reminders in My day, Settings). */
   stageRules: StageRuleSettings
   onStageRulesSaved: (rules: StageRuleSettings) => void
+  stageHistory: StageChange[]
+  targets: TargetItem[]
+  onTargetsSaved: (targets: TargetItem[]) => void
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
+  /** An archived lead brought back (More → Archived leads). */
+  onLeadRestored: (lead: Lead) => void
   /** Deals and their shared screen props (from the desktop shell). */
   dealProps: DealsShared
   /** Changes made offline that haven't been sent yet. */
@@ -395,6 +410,7 @@ function DayRow({
   openLead,
   onToggleTask,
   cold,
+  score,
 }: {
   entry: DayEntry
   lead: Lead | undefined
@@ -403,6 +419,7 @@ function DayRow({
   onToggleTask: (task: TaskItem) => void
   /** "Still interested?" answers for a lead going cold. */
   cold?: ColdActions
+  score?: LeadScore
 }) {
   return (
     <li className={`m-day-row ${overdue ? 'is-overdue' : ''}`} data-kind={entry.kind}>
@@ -410,7 +427,9 @@ function DayRow({
         <Icon name={DAY_ICONS[entry.kind]} size={16} />
       </span>
       <button className="m-day-main" onClick={() => lead && openLead(lead)} disabled={!lead}>
-        <strong>{entry.title}</strong>
+        <strong>
+          {entry.title} {score && <LeadScoreBadge score={score} className="ml-1 align-middle" />}
+        </strong>
         <small>
           <time>{dayEntryWhen(entry)}</time> · {entry.detail}
         </small>
@@ -476,7 +495,8 @@ function MyDayPanel({
   const [showAll, setShowAll] = useState<Record<string, boolean>>({})
   // An agent only ever sees their own leads and tasks.
   const everyone = role === 'Agent' || scope === 'everyone'
-  const day = buildMyDay({ leads, tasks, viewings, userId, everyone, coldReminders })
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
+  const day = buildMyDay({ leads, tasks, viewings, userId, everyone, coldReminders, scores })
   const leadById = new Map(leads.map((lead) => [String(lead.id), lead]))
   const summary = daySummary(day)
   const empty = !day.overdue.length && !day.today.length && !day.newLeads.length && !day.cold.length
@@ -499,6 +519,7 @@ function MyDayPanel({
               openLead={openLead}
               onToggleTask={onToggleTask}
               cold={cold}
+              score={entry.kind === 'new-lead' || entry.kind === 'cold-lead' ? scores.get(String(entry.leadId)) : undefined}
             />
           ))}
         </ul>
@@ -578,6 +599,7 @@ function MobileHome({
   goTo,
   coldReminders,
   cold,
+  targetsPanel,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -587,6 +609,8 @@ function MobileHome({
   userName: string
   coldReminders: boolean
   cold: ColdActions
+  /** This month's targets and leaderboard. */
+  targetsPanel: React.ReactNode
   onToggleTask: (task: TaskItem) => void
   agents: TeamMember[]
   pins: string[]
@@ -619,6 +643,7 @@ function MobileHome({
         coldReminders={coldReminders}
         cold={cold}
       />
+      <div className="m-home-targets">{targetsPanel}</div>
       <div className="m-stat-row">
         {(
           [
@@ -712,10 +737,12 @@ function SwipeLeadCard({
   lead,
   openLead,
   openActions,
+  score,
 }: {
   lead: Lead
   openLead: (lead: Lead) => void
   openActions: (lead: Lead) => void
+  score?: LeadScore
 }) {
   const touchX = useRef(0)
   const [offset, setOffset] = useState(0)
@@ -751,6 +778,7 @@ function SwipeLeadCard({
           <div>
             <span className="m-flag">{lead.flag}</span>
             <strong>{lead.name}</strong>
+            <LeadScoreBadge score={score} className="ml-1.5" />
           </div>
           <MobileBadge stage={lead.stage} />
         </div>
@@ -807,11 +835,13 @@ function MobileLeads({
   const [visible, setVisible] = useState(15)
   const [refreshing, setRefreshing] = useState(false)
   const [mode, setMode] = useState<'List' | 'Board' | 'Calendar'>('List')
+  const [sort, setSort] = useState<'hot' | 'newest'>('hot')
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
   const touchY = useRef(0)
   const sentinel = useRef<HTMLDivElement>(null)
   const text = query.trim().toLowerCase()
   const digits = query.replace(/\D/g, '')
-  const filtered = leads.filter((lead) => {
+  const matching = leads.filter((lead) => {
     const matchesSearch =
       !text ||
       lead.name.toLowerCase().includes(text) ||
@@ -828,7 +858,9 @@ function MobileLeads({
       (!filters.overdue || lead.overdue)
     return matchesSearch && matchesView && matchesFilters
   })
-  useEffect(() => setVisible(15), [query, view, filters])
+  // Hottest first puts the best prospects on top; Won and Lost go last.
+  const filtered = sort === 'hot' ? byScore(matching, scores) : matching
+  useEffect(() => setVisible(15), [query, view, filters, sort])
   // Load more as the end of the list scrolls into view (one observer, cleaned up).
   useEffect(() => {
     const node = sentinel.current
@@ -900,7 +932,16 @@ function MobileLeads({
               </button>
             ))}
           </div>
-          <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
+          <div className="m-sort-row">
+            <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
+            <label className="m-sort">
+              <span>Sort</span>
+              <select value={sort} onChange={(event) => setSort(event.target.value as 'hot' | 'newest')} aria-label="Sort leads">
+                <option value="hot">Hottest first</option>
+                <option value="newest">Newest first</option>
+              </select>
+            </label>
+          </div>
           {filtered.length === 0 && (
             <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">
               {leads.length === 0 ? 'No leads yet. Tap + to add one.' : 'No leads match.'}
@@ -908,7 +949,13 @@ function MobileLeads({
           )}
           <div className="m-lead-list">
             {filtered.slice(0, visible).map((lead) => (
-              <SwipeLeadCard lead={lead} openLead={openLead} openActions={openActions} key={lead.id} />
+              <SwipeLeadCard
+                lead={lead}
+                openLead={openLead}
+                openActions={openActions}
+                score={scores.get(String(lead.id))}
+                key={lead.id}
+              />
             ))}
           </div>
           {visible < filtered.length && (
@@ -937,6 +984,7 @@ function MobileLeadDetail({
   onSaveLead,
   onLocalUpdate,
   onArchived,
+  onLeadsMerged,
   online,
   notify,
   properties,
@@ -968,6 +1016,7 @@ function MobileLeadDetail({
   onSaveLead: (lead: Lead, message: string) => Promise<boolean>
   onLocalUpdate: (lead: Lead) => void
   onArchived: (lead: Lead) => void
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
   online: boolean
   notify: (message: string) => void
 }) {
@@ -1058,12 +1107,8 @@ function MobileLeadDetail({
           </button>
         </div>
         <div className="m-detail-contact">
-          <a href={telLink(lead)} onClick={() => rememberCall(lead)}>
-            <Icon name="phone" /> Call
-          </a>
-          <button onClick={() => setComposerOpen(true)}>
-            <Icon name="message" /> WhatsApp
-          </button>
+          <ContactButton kind="call" label="Call" href={telLink(lead)} onClick={() => rememberCall(lead)} />
+          <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
         </div>
       </header>
       <div className="m-segmented" role="tablist">
@@ -1090,6 +1135,31 @@ function MobileLeadDetail({
         )}
         {tab === 'Overview' && (
           <>
+            <div className="mb-3 empty:hidden">
+              <DuplicateLeads
+                lead={lead}
+                leads={leads}
+                canMerge={role !== 'Agent'}
+                onMerged={(kept, duplicateId) => {
+                  onLeadsMerged(kept, duplicateId)
+                  void reload()
+                }}
+              />
+            </div>
+            {(() => {
+              const score = leadScore(lead, viewings)
+              return (
+                score && (
+                  <section className="m-card mb-3 p-4" aria-label="Lead score">
+                    <div className="flex items-center justify-between gap-2">
+                      <small className="text-[11px] font-semibold text-[var(--m-muted)]">LEAD SCORE</small>
+                      <LeadScoreBadge score={score} />
+                    </div>
+                    <p className="mt-1.5 text-xs text-[var(--m-muted)]">{score.reasons.join(' · ')}</p>
+                  </section>
+                )
+              )
+            })()}
             <section className="m-card mb-3 flex items-center justify-between gap-3 p-4">
               <div>
                 <small className="block text-[11px] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
@@ -2700,6 +2770,7 @@ export default function MobileApp({
   alerts,
   readIds,
   onReadAlerts,
+  onDeleteAlert,
   onAddUser,
   onUpdateTeamMember,
   onSetManager,
@@ -2718,6 +2789,11 @@ export default function MobileApp({
   setTeams,
   stageRules,
   onStageRulesSaved,
+  stageHistory,
+  targets,
+  onTargetsSaved,
+  onLeadsMerged,
+  onLeadRestored,
   dealProps: sharedDealProps,
   pendingChanges,
   demo,
@@ -2919,6 +2995,7 @@ export default function MobileApp({
           alerts={alerts}
           readIds={readIds}
           onRead={onReadAlerts}
+          onDelete={onDeleteAlert}
           openLead={openLeadById}
           onToggleTask={(task) => void toggleTask(task)}
           onBack={() => setFeature(null)}
@@ -2936,6 +3013,8 @@ export default function MobileApp({
             deals: dealProps,
             stageRules,
             onStageRulesSaved,
+            stageHistory,
+            onLeadRestored,
           }}
         />
         {callSheet}
@@ -2971,6 +3050,7 @@ export default function MobileApp({
             setSelectedId(null)
             notify(`${lead.name} archived`)
           }}
+          onLeadsMerged={onLeadsMerged}
           online={online}
           notify={notify}
           properties={properties}
@@ -3041,6 +3121,22 @@ export default function MobileApp({
             onToggleTask={(task) => void toggleTask(task)}
             goTo={navigate}
             coldReminders={stageRules.cold}
+            targetsPanel={
+              <TargetsPanel
+                members={teamMembers}
+                targets={targets}
+                deals={dealProps.deals}
+                viewings={viewings}
+                role={role}
+                currentUserId={userId}
+                teamId={teamMembers.find((member) => sameId(member.id, userId))?.teamId ?? null}
+                onSaved={(saved) => {
+                  onTargetsSaved(saved)
+                  notify('Targets saved')
+                }}
+                compact
+              />
+            }
             cold={{
               followUp: (lead) => {
                 const iso = tomorrowMorning()

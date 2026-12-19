@@ -172,15 +172,22 @@ export type LeadAutomation = {
   note?: LeadActivity
   /** Unanswered calls in a row after the event. */
   missedCalls?: number
+  /** When the client took part, if the event was a conversation (for the hot lead score). */
+  repliedAt?: string
 }
 
 /** The lead as the screens should show it after the server's automatic changes. */
-export function withAutomation<T extends Pick<Lead, 'stage' | 'missedCalls'>>(lead: T, automation?: LeadAutomation): T {
+export function withAutomation<T extends Pick<Lead, 'stage' | 'missedCalls'> & { lastReplyISO?: string | null }>(
+  lead: T,
+  automation?: LeadAutomation,
+): T {
   if (!automation) return lead
+  const replied = automation.repliedAt
   return {
     ...lead,
     ...(automation.stage ? { stage: automation.stage } : {}),
     ...(automation.missedCalls !== undefined ? { missedCalls: automation.missedCalls } : {}),
+    ...(replied && (!lead.lastReplyISO || replied > lead.lastReplyISO) ? { lastReplyISO: replied } : {}),
   }
 }
 

@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
+import TimeWheel from './TimeWheel'
 import { popoverClass, useDismiss, useFloating } from '@/lib/floating'
 import { addDaysToKey, dayLabel, dubaiDayKey, dubaiParts, isoFromDubai, isPast } from '@/lib/dubai-time'
 
@@ -70,7 +71,6 @@ export const groupForDue = ({ date, time }: DueValue): 'Overdue' | 'Today' | 'Up
   return date === dubaiDayKey() ? 'Today' : 'Upcoming'
 }
 
-const TIME_OPTIONS = Array.from({ length: 48 }, (_, i) => `${pad(Math.floor(i / 2))}:${i % 2 ? '30' : '00'}`)
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 
 
@@ -176,48 +176,51 @@ function Calendar({
   )
 }
 
-// ---------- time combobox ----------
+// ---------- time field + wheel ----------
+
+/** Minutes the wheel steps by; arrow keys in the field move by 15. */
+const WHEEL_STEP = 5
+const ARROW_STEP = 15
+
+/** "HH:mm" moved by a number of minutes, wrapping round midnight. */
+const shiftTime = (time: string, minutes: number) => {
+  const [h, m] = time.split(':').map(Number)
+  const total = (((h * 60 + m + minutes) % 1440) + 1440) % 1440
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`
+}
 
 function TimeField({
   value,
   onChange,
   compact,
+  large,
 }: {
   value: string
   onChange: (time: string) => void
   compact?: boolean
+  /** Phone forms: the wheel replaces the on-screen keyboard. */
+  large?: boolean
 }) {
-  const listId = useId()
+  const panelId = useId()
   const wrapper = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [text, setText] = useState(value ? formatTime(value) : '')
   const [typing, setTyping] = useState(false)
   const [error, setError] = useState('')
-  const [active, setActive] = useState(-1)
-  const { floating, style } = useFloating(open, wrapper, wrapper.current?.offsetWidth ?? 0)
+  const { floating, style } = useFloating(open, wrapper)
 
   // Keep the text in sync when the value changes from outside (e.g. form reset).
   useEffect(() => {
     if (!typing) setText(value ? formatTime(value) : '')
   }, [value, typing])
 
-  const options = useMemo(() => {
-    const query = typing ? text.trim().toLowerCase().replace(/\s+/g, '') : ''
-    const filtered = query
-      ? TIME_OPTIONS.filter((t) => formatTime(t).toLowerCase().replace(/\s+/g, '').startsWith(query))
-      : TIME_OPTIONS
-    const typed = typing ? parseTime(text) : null
-    return typed && !filtered.includes(typed) ? [typed, ...filtered] : filtered
-  }, [text, typing])
-
-  const commit = (time: string) => {
+  /** Sets the time without closing the wheel (it follows every turn). */
+  const setTime = (time: string) => {
     onChange(time)
     setText(formatTime(time))
     setTyping(false)
     setError('')
-    setActive(-1)
-    setOpen(false)
   }
   const commitTyped = () => {
     if (!typing) return
@@ -228,21 +231,12 @@ function TimeField({
       return
     }
     const parsed = parseTime(text)
-    if (parsed) commit(parsed)
+    if (parsed) setTime(parsed)
     else setError('Enter a time like 2:30 PM or 14:30')
   }
   const close = useCallback(() => setOpen(false), [])
   const dismissRefs = useMemo(() => [wrapper, floating], [floating])
   useDismiss(open, close, dismissRefs)
-
-  // When the list opens, scroll the selected time (or 9:00 AM) into view.
-  useLayoutEffect(() => {
-    if (!open || !floating.current) return
-    const target =
-      floating.current.querySelector<HTMLElement>('[aria-selected="true"]') ??
-      floating.current.querySelector<HTMLElement>('[data-time="09:00"]')
-    if (target) floating.current.scrollTop = target.offsetTop - 4
-  }, [open, floating])
 
   return (
     <div ref={wrapper} className="relative">
@@ -251,45 +245,38 @@ function TimeField({
           ref={input}
           role="combobox"
           aria-label="Due time"
+          aria-haspopup="dialog"
           aria-expanded={open}
-          aria-controls={listId}
-          aria-autocomplete="list"
+          aria-controls={panelId}
           aria-invalid={Boolean(error)}
           autoComplete="off"
+          inputMode={large ? 'none' : undefined}
           placeholder="Time"
           value={text}
           className={`!pr-8 ${compact ? '!w-[104px]' : '!w-full'} ${error ? '!border-[var(--red)]' : ''}`}
           onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
           onChange={(event) => {
             setText(event.target.value)
             setTyping(true)
             setError('')
-            setOpen(true)
-            setActive(event.target.value.trim() ? 0 : -1)
           }}
           onBlur={() => {
-            // Let a click on an option land before validating typed text.
+            // Let a turn of the wheel land before validating typed text.
             window.setTimeout(() => {
               if (!floating.current?.contains(document.activeElement)) commitTyped()
             }, 120)
           }}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              // Later / earlier by 15 minutes, from the chosen time or 9:00 AM.
               event.preventDefault()
               setOpen(true)
-              const step = event.key === 'ArrowDown' ? 1 : -1
-              setActive((i) => {
-                // Start from the selected time, or 9:00 AM, rather than midnight.
-                if (i < 0) {
-                  const start = options.indexOf(value || '09:00')
-                  return start >= 0 ? start : 0
-                }
-                return Math.min(options.length - 1, Math.max(0, i + step))
-              })
+              setTime(shiftTime(value || '09:00', event.key === 'ArrowDown' ? ARROW_STEP : -ARROW_STEP))
             } else if (event.key === 'Enter') {
               event.preventDefault()
-              if (open && active >= 0 && options[active]) commit(options[active])
-              else commitTyped()
+              if (typing) commitTyped()
+              else setOpen(false)
             } else if (event.key === 'Tab') {
               commitTyped()
               setOpen(false)
@@ -299,7 +286,7 @@ function TimeField({
         <button
           type="button"
           tabIndex={-1}
-          aria-label="Show times"
+          aria-label="Show time wheel"
           className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded text-[var(--muted)] hover:bg-[var(--picker-hover)]"
           onClick={() => {
             setOpen(!open)
@@ -318,34 +305,48 @@ function TimeField({
         createPortal(
           <div
             ref={floating}
-            id={listId}
-            role="listbox"
-            aria-label="Times"
+            id={panelId}
+            role="dialog"
+            aria-label="Choose time"
             style={style}
-            className={`${popoverClass} max-h-56 overflow-y-auto p-1`}
+            className={`${popoverClass} time-wheel-panel p-2`}
           >
-            {options.length === 0 && (
-              <p className="px-3 py-2 text-xs text-[var(--muted)]">No matching times</p>
-            )}
-            {options.map((time, index) => (
+            <TimeWheel
+              value={value || '09:00'}
+              onChange={setTime}
+              format="12h"
+              minuteStep={WHEEL_STEP}
+              rowHeight={36}
+              fontSize={19}
+              ariaLabel="Time"
+            />
+            <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2">
               <button
                 type="button"
-                role="option"
-                key={time}
-                data-time={time}
-                aria-selected={time === value}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => commit(time)}
-                className={[
-                  'block w-full rounded-md px-3 py-1.5 text-left text-xs',
-                  time === value ? 'bg-[var(--navy)] font-semibold text-white' : '',
-                  index === active && time !== value ? 'bg-[var(--picker-hover)]' : '',
-                  time !== value ? 'hover:bg-[var(--picker-hover)]' : '',
-                ].join(' ')}
+                className="rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--muted)] hover:bg-[var(--picker-hover)]"
+                onClick={() => {
+                  onChange('')
+                  setText('')
+                  setTyping(false)
+                  setError('')
+                  setOpen(false)
+                  input.current?.focus()
+                }}
               >
-                {formatTime(time)}
+                Clear
               </button>
-            ))}
+              <button
+                type="button"
+                className="rounded-md bg-[var(--navy)] px-3.5 py-1.5 text-[11px] font-semibold text-white"
+                onClick={() => {
+                  // The wheel shows 9:00 AM for an empty field: Done keeps it.
+                  if (!value) setTime('09:00')
+                  setOpen(false)
+                }}
+              >
+                Done
+              </button>
+            </div>
           </div>,
           document.body,
         )}
@@ -409,7 +410,7 @@ export function DueDateTimePicker({
         <span className="truncate">{dateText}</span>
       </button>
       <div className={compact ? '' : `${large ? 'w-[150px]' : 'w-[140px]'} shrink-0 [&_input]:!mt-0`}>
-        <TimeField value={value.time} onChange={(time) => onChange({ ...value, time })} compact={compact} />
+        <TimeField value={value.time} onChange={(time) => onChange({ ...value, time })} compact={compact} large={large} />
       </div>
       {open &&
         createPortal(

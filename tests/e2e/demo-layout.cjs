@@ -28,7 +28,7 @@ const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b
     await page.locator('.bell-ring-btn.notification').click()
     const panel = page.locator('.desktop-notifications')
     await panel.waitFor()
-    const rows = await panel.locator('.notification-list > button').evaluateAll((els) =>
+    const rows = await panel.locator('.notification-list .notification-row').evaluateAll((els) =>
       els.slice(0, 6).map((el) => {
         const r = el.getBoundingClientRect()
         const icon = el.querySelector(':scope > span').getBoundingClientRect()

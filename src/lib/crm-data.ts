@@ -5,6 +5,7 @@ import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '@/db'
 import {
   activities,
+  auditLog,
   bookingPayments,
   crmTasks,
   deals,
@@ -15,6 +16,7 @@ import {
   properties,
   propertyPhotos,
   protectedDocuments,
+  salesTargets,
   teams,
   users,
   viewings,
@@ -46,6 +48,8 @@ import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai
 import { nationalityFlag } from '@/data/countries'
 import { AUTOMATIC_AUTHOR, STAGE_NOTE_SUMMARY, type StageRuleSettings } from '@/lib/stage-rules'
 import { loadStageRules } from '@/lib/stage-automation'
+import type { StageChange } from '@/lib/stage-time'
+import { monthKey, type TargetItem } from '@/lib/targets'
 import { taskGroup, type Lead, type Role, type TaskItem, type TeamMember } from '@/data/mockData'
 
 const titleCase = (value: string) =>
@@ -81,6 +85,10 @@ export type CRMInitialData = {
   deals: DealItem[]
   /** Which automatic stage changes are on (Settings → Pipeline & sources). */
   stageRules: StageRuleSettings
+  /** Stage changes of the leads this person sees (for the stage-time report). */
+  stageHistory: StageChange[]
+  /** This month's and last month's targets of the people this person sees. */
+  targets: TargetItem[]
 }
 
 export type AppSession = {
@@ -130,6 +138,7 @@ export function toLead(
   agentName: string | null,
   lastActivity: Date | null,
   firstContact: Date | null = null,
+  lastReply: Date | null = null,
 ): Lead {
   const followUp = lead.nextFollowUp ? lead.nextFollowUp.toISOString() : null
   return {
@@ -165,6 +174,7 @@ export function toLead(
     sourceDetail: lead.sourceDetail || '',
     lostReason: lead.lostReason,
     missedCalls: lead.missedCalls ?? 0,
+    lastReplyISO: lastReply ? lastReply.toISOString() : null,
   }
 }
 
@@ -185,20 +195,42 @@ const firstContactByLead = db
   .groupBy(activities.leadId)
   .as('first_contact')
 
+/** When the client last took part, per lead (for the hot lead score). */
+const lastReplyByLead = db
+  .select({ leadId: activities.leadId, replied: max(activities.occurredAt).as('replied') })
+  .from(activities)
+  .where(
+    sql`(${activities.type} = 'meeting'
+      or (${activities.type} = 'viewing' and ${activities.summary} <> 'Viewing no-show')
+      or (${activities.type} = 'call' and coalesce(${activities.notes}, '') not regexp '^(no answer|call back later|wrong number)')
+      or (${activities.type} = 'whatsapp' and ${activities.summary} like 'WhatsApp from %'))`,
+  )
+  .groupBy(activities.leadId)
+  .as('last_reply')
+
 const asDate = (value: unknown) => (value ? new Date(value as string | Date) : null)
 
 /** Leads this person may see (archived ones excluded), with agent name and last contact. */
 export async function scopedLeads(user: DbUser, extra?: SQL) {
   const rows = await db
-    .select({ lead: leads, agentName: agentUser.name, last: lastActivityByLead.last, first: firstContactByLead.first })
+    .select({
+      lead: leads,
+      agentName: agentUser.name,
+      last: lastActivityByLead.last,
+      first: firstContactByLead.first,
+      replied: lastReplyByLead.replied,
+    })
     .from(leads)
     .leftJoin(agentUser, eq(leads.assignedAgentId, agentUser.id))
     .leftJoin(lastActivityByLead, eq(lastActivityByLead.leadId, leads.id))
     .leftJoin(firstContactByLead, eq(firstContactByLead.leadId, leads.id))
+    .leftJoin(lastReplyByLead, eq(lastReplyByLead.leadId, leads.id))
     .where(and(isNull(leads.archivedAt), leadScope(user), extra))
     .orderBy(desc(leads.createdAt))
     .limit(5000)
-  return rows.map(({ lead, agentName, last, first }) => toLead(lead, agentName, asDate(last), asDate(first)))
+  return rows.map(({ lead, agentName, last, first, replied }) =>
+    toLead(lead, agentName, asDate(last), asDate(first), asDate(replied)),
+  )
 }
 
 /**
@@ -219,7 +251,7 @@ function staffListScope(user: DbUser): SQL | undefined {
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules] = await Promise.all([
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules, stageHistory, targets] = await Promise.all([
     db.select().from(users).where(staffListScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user),
     db
@@ -246,6 +278,8 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     loadTeams(user),
     loadDeals(user),
     loadStageRules(),
+    loadStageHistory(user),
+    loadTargets(user),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -288,7 +322,60 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     teams: teamList,
     deals: dealList,
     stageRules,
+    stageHistory,
+    targets,
   }
+}
+
+const STAGE_NAMES = new Set(['new', 'contacted', 'qualified', 'viewing', 'negotiation', 'won', 'lost'])
+const stageName = (value: unknown) =>
+  typeof value === 'string' && STAGE_NAMES.has(value) ? (titleCase(value) as StageChange['from']) : null
+
+/** Every stage change in the audit log for leads this person may see, oldest first. */
+export async function loadStageHistory(user: DbUser): Promise<StageChange[]> {
+  const rows = await db
+    .select({ leadId: auditLog.entityId, changes: auditLog.changes, at: auditLog.createdAt })
+    .from(auditLog)
+    .innerJoin(leads, eq(leads.id, auditLog.entityId))
+    .where(
+      and(
+        eq(auditLog.entityType, 'lead'),
+        eq(auditLog.action, 'lead.update'),
+        sql`json_contains_path(${auditLog.changes}, 'one', '$.stage')`,
+        isNull(leads.archivedAt),
+        leadScope(user),
+      ),
+    )
+    .orderBy(asc(auditLog.createdAt))
+    .limit(50000)
+  const history: StageChange[] = []
+  for (const row of rows) {
+    const pair = (row.changes as Record<string, unknown> | null)?.stage
+    if (!Array.isArray(pair) || !row.leadId) continue
+    const from = stageName(pair[0])
+    const to = stageName(pair[1])
+    if (from && to && from !== to) history.push({ leadId: row.leadId, from, to, at: row.at.toISOString() })
+  }
+  return history
+}
+
+/** Targets for this month and last month, for the people in this person's scope. */
+export async function loadTargets(user: DbUser): Promise<TargetItem[]> {
+  const now = new Date()
+  const thisMonth = monthKey(now)
+  const lastMonth = monthKey(new Date(now.getTime() - 32 * 24 * 60 * 60 * 1000))
+  const rows = await db
+    .select({ target: salesTargets })
+    .from(salesTargets)
+    .innerJoin(users, eq(users.id, salesTargets.userId))
+    .where(and(inArray(salesTargets.month, [thisMonth, lastMonth]), userScope(user)))
+  return rows.map(({ target }) => ({
+    userId: target.userId,
+    month: target.month,
+    deals: target.deals,
+    viewings: target.viewings,
+    commission: Number(target.commission),
+  }))
 }
 
 const authorUser = alias(users, 'author_user')

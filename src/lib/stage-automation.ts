@@ -101,6 +101,7 @@ export async function applyStageEvent(
       await db.update(leads).set({ missedCalls: 0 }).where(eq(leads.id, lead.id))
       automation.missedCalls = 0
     }
+    if (isConversation(event)) automation.repliedAt = (options.at ?? new Date()).toISOString()
 
     if (lead.stage === 'won' || lead.stage === 'lost') return automation
     const rules = options.rules ?? (await loadStageRules())
