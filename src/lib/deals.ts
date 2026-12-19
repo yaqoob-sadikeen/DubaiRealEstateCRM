@@ -130,3 +130,102 @@ export function commissionByAgent(deals: DealItem[], from: Date | null = null): 
 /** Client payments in a deal that are past due and not received. */
 export const overduePayments = (deal: DealItem, now = new Date()) =>
   deal.payments.filter((payment) => payment.status === 'pending' && payment.dueAt && new Date(payment.dueAt) < now)
+
+// --- Agent payouts ---------------------------------------------------------
+// The agent is paid their share of the commission the company has received;
+// it can be paid in parts. A payout may run ahead of what was received (an
+// advance), but never past the agent's full share of the deal.
+
+const dubaiMonth = (iso: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit' }).format(new Date(iso))
+
+/** Paid to the agent so far on this deal. */
+export const agentPaid = (deal: Pick<DealItem, 'payouts'>) => round2(deal.payouts.reduce((sum, payout) => sum + payout.amountAED, 0))
+
+/** The agent's share of the commission received so far (nothing on a cancelled deal). */
+export const agentPayable = (deal: Pick<DealItem, 'stage' | 'commissionReceivedAED' | 'agentSharePct'>) =>
+  deal.stage === 'cancelled' ? 0 : round2((deal.commissionReceivedAED * deal.agentSharePct) / 100)
+
+/** Payable now and not yet paid. */
+export const agentOwed = (deal: DealItem) => round2(Math.max(0, agentPayable(deal) - agentPaid(deal)))
+
+/** The most a new payout on this deal may be: the rest of the agent's full share. */
+export const payoutLimit = (deal: DealItem) =>
+  deal.stage === 'cancelled' ? 0 : round2(Math.max(0, agentCommission(deal) - agentPaid(deal)))
+
+export type PayoutRow = {
+  agentId: string
+  agentName: string
+  /** Share of commission received, across their deals. */
+  payable: number
+  paid: number
+  owed: number
+  lastPaidAt: string | null
+}
+
+/** Per agent: payable, paid and owed, most owed first. */
+export function payoutsByAgent(deals: DealItem[]): PayoutRow[] {
+  const rows = new Map<string, PayoutRow>()
+  for (const deal of deals) {
+    const payable = agentPayable(deal)
+    const paid = agentPaid(deal)
+    if (payable === 0 && paid === 0) continue
+    const row = rows.get(deal.agentId) ?? { agentId: deal.agentId, agentName: deal.agentName, payable: 0, paid: 0, owed: 0, lastPaidAt: null }
+    row.payable = round2(row.payable + payable)
+    row.paid = round2(row.paid + paid)
+    row.owed = round2(row.owed + agentOwed(deal))
+    for (const payout of deal.payouts) if (!row.lastPaidAt || payout.paidAt > row.lastPaidAt) row.lastPaidAt = payout.paidAt
+    rows.set(deal.agentId, row)
+  }
+  return [...rows.values()].sort((a, b) => b.owed - a.owed || a.agentName.localeCompare(b.agentName))
+}
+
+export type PayoutStatement = {
+  agentId: string
+  agentName: string
+  /** YYYY-MM, Dubai time. */
+  month: string
+  paid: Array<{ dealId: string; dealTitle: string; client: string; paidAt: string; amountAED: number; reference: string }>
+  paidTotal: number
+  /** Deals with commission received but not yet paid to the agent (as of now). */
+  owed: Array<{ dealId: string; dealTitle: string; client: string; payable: number; paid: number; owed: number }>
+  owedTotal: number
+}
+
+/** One agent's monthly statement: what was paid in the month, and what is still owed. */
+export function payoutStatement(deals: DealItem[], agentId: string, month: string): PayoutStatement {
+  const mine = deals.filter((deal) => deal.agentId === agentId)
+  const paid = mine
+    .flatMap((deal) =>
+      deal.payouts
+        .filter((payout) => dubaiMonth(payout.paidAt) === month)
+        .map((payout) => ({
+          dealId: deal.id,
+          dealTitle: deal.title,
+          client: deal.leadName,
+          paidAt: payout.paidAt,
+          amountAED: payout.amountAED,
+          reference: payout.reference,
+        })),
+    )
+    .sort((a, b) => a.paidAt.localeCompare(b.paidAt))
+  const owed = mine
+    .filter((deal) => agentOwed(deal) > 0)
+    .map((deal) => ({
+      dealId: deal.id,
+      dealTitle: deal.title,
+      client: deal.leadName,
+      payable: agentPayable(deal),
+      paid: agentPaid(deal),
+      owed: agentOwed(deal),
+    }))
+  return {
+    agentId,
+    agentName: mine[0]?.agentName ?? '',
+    month,
+    paid,
+    paidTotal: round2(paid.reduce((sum, row) => sum + row.amountAED, 0)),
+    owed,
+    owedTotal: round2(owed.reduce((sum, row) => sum + row.owed, 0)),
+  }
+}

@@ -1,24 +1,26 @@
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
-import { getCurrentAppUser } from '@/lib/app-auth'
+import { getSessionState } from '@/lib/app-auth'
 import { audit } from '@/lib/audit'
-import {
-  FIREBASE_SESSION_COOKIE,
-  firebaseAdminAuth,
-  isFirebaseServerConfigured,
-  revokeSessions,
-} from '@/lib/firebase-admin'
+import { FIREBASE_SESSION_COOKIE } from '@/lib/firebase-admin'
+import { logError } from '@/lib/log'
+import { MFA_COOKIE } from '@/lib/mfa'
+import { endSessionByCookie } from '@/lib/sessions'
 
+/**
+ * Signs out this device only: its session row is removed, so the cookie (or a
+ * copy of it) stops working, while the person's other devices stay signed in.
+ * Settings → Security signs out the others.
+ */
 export async function POST() {
-  const user = await getCurrentAppUser()
-  // End the session on Firebase's side too, so a copied cookie stops working.
-  const firebaseSession = (await cookies()).get(FIREBASE_SESSION_COOKIE)?.value
-  if (firebaseSession && isFirebaseServerConfigured()) {
+  // Also an admin who signed out at the two-step code screen.
+  const user = (await getSessionState())?.user ?? null
+  const sessionCookie = (await cookies()).get(FIREBASE_SESSION_COOKIE)?.value
+  if (sessionCookie) {
     try {
-      const { uid } = await firebaseAdminAuth().verifySessionCookie(firebaseSession)
-      await revokeSessions(uid)
-    } catch {
-      // Already expired or invalid — clearing the cookie is enough.
+      await endSessionByCookie(sessionCookie)
+    } catch (error) {
+      logError('signOut.endSession', error, { userId: user?.id ?? null })
     }
   }
   if (user) {
@@ -33,5 +35,6 @@ export async function POST() {
 
   const response = NextResponse.json({ ok: true })
   response.cookies.delete(FIREBASE_SESSION_COOKIE)
+  response.cookies.delete(MFA_COOKIE)
   return response
 }

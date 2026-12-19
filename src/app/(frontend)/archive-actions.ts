@@ -81,6 +81,45 @@ export async function listArchivedLeadsAction(): Promise<ActionResult<ArchivedLe
   }
 }
 
+const MAX_BULK = 200
+
+/** Archives several leads at once (the Leads page's bulk bar). Returns the ids archived. */
+export async function archiveLeadsAction(leadIds: string[]): Promise<ActionResult<string[]>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can archive leads.')
+  const ids = [...new Set(Array.isArray(leadIds) ? leadIds : [])].filter(isUuid)
+  if (ids.length === 0) return fail('Choose the leads to archive.')
+  if (ids.length > MAX_BULK) return fail(`Archive at most ${MAX_BULK} leads at a time.`)
+  try {
+    const found = await db
+      .select({ id: leads.id, name: leads.name, teamId: leads.teamId })
+      .from(leads)
+      .where(and(inArray(leads.id, ids), isNull(leads.archivedAt), leadDeleteScope(user)))
+    if (found.length === 0) return fail(NOT_AVAILABLE)
+    await db
+      .update(leads)
+      .set({ archivedAt: new Date() })
+      .where(and(inArray(leads.id, found.map((lead) => lead.id)), isNull(leads.archivedAt), leadDeleteScope(user)))
+    for (const lead of found) {
+      await audit({
+        actor: user,
+        action: 'lead.archive',
+        entityType: 'lead',
+        entityId: lead.id,
+        teamId: lead.teamId,
+        summary: `Archived lead ${lead.name}`,
+      })
+    }
+    return { ok: true, data: found.map((lead) => lead.id) }
+  } catch (error) {
+    logError('archiveLeadsAction', error, { userId: user.id })
+    return fail('The leads could not be archived.')
+  }
+}
+
 /** Brings an archived lead back to every list, with its history, tasks and documents. */
 export async function restoreLeadAction(leadId: string): Promise<ActionResult<Lead>> {
   const user = await getCurrentAppUser()

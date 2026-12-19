@@ -35,7 +35,7 @@ const openSettings = (page) => page.locator('.sidebar').getByRole('button', { na
   const group = page.getByRole('radiogroup', { name: 'Settings sections' })
   await group.waitFor()
   const names = await group.getByRole('radio').evaluateAll((els) => els.map((el) => el.labels[0].innerText))
-  check('settings: sections are a radio group', names.join('|') === 'General|Notifications|Pipeline & sources|Security|WhatsApp templates|Lead capture|Portal listings|Audit log', names.join('|'))
+  check('settings: sections are a radio group', names.join('|') === 'General|Notifications|Calendar|Pipeline & sources|Security|WhatsApp templates|Email|Lead capture|Portal listings|Audit log', names.join('|'))
   const look = () =>
     page.evaluate(() => {
       const group = document.querySelector('.glider-radio')

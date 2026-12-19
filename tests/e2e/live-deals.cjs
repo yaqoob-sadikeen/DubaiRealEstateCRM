@@ -2,7 +2,7 @@
 // flag, reports, property photos, "add to calendar" and offline mode, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -52,6 +52,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`)
   }
 
   // ============================ AGENT (desktop) ============================

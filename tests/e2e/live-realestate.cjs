@@ -2,7 +2,7 @@
 // templates, duplicate warnings, lead routing and the inbound-lead API, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const path = require('path')
 
@@ -62,7 +62,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`admin@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
-    await page.waitForSelector('.sidebar', { timeout: 30000 })
+    await passTwoStep(page, `admin@${DOMAIN}`, '.sidebar')
     check('dashboard has a "Viewings this week" card', (await page.locator('.stat-grid').innerText()).includes('Viewings this week'))
 
     // --- Property inventory --------------------------------------------------------------

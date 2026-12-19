@@ -1,12 +1,13 @@
 import 'server-only'
 
-import { and, asc, desc, eq, gte, inArray, isNull, max, min, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max, min, ne, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '@/db'
 import {
   activities,
   auditLog,
   bookingPayments,
+  commissionPayouts,
   crmTasks,
   deals,
   kycRecords,
@@ -44,6 +45,7 @@ import type {
 } from '@/lib/crm-types'
 import { emptyKyc, kycComplete } from '@/lib/compliance'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
+import { closedWindowStart } from '@/lib/lead-window'
 import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai-time'
 import { nationalityFlag } from '@/data/countries'
 import { AUTOMATIC_AUTHOR, STAGE_NOTE_SUMMARY, type StageRuleSettings } from '@/lib/stage-rules'
@@ -89,6 +91,8 @@ export type CRMInitialData = {
   stageHistory: StageChange[]
   /** This month's and last month's targets of the people this person sees. */
   targets: TargetItem[]
+  /** Won/lost leads older than the window (src/lib/lead-window.ts), not loaded up front. */
+  olderClosedLeads: number
 }
 
 export type AppSession = {
@@ -210,8 +214,29 @@ const lastReplyByLead = db
 
 const asDate = (value: unknown) => (value ? new Date(value as string | Date) : null)
 
+/** Open leads, and leads won or lost recently: what the screens keep in the browser. */
+export const workingSetLeads = (now = new Date()) =>
+  or(notInArray(leads.stage, ['won', 'lost']), gte(leads.updatedAt, closedWindowStart(now)))
+
+/** Won or lost leads last changed before the window (fetched page by page). */
+export const olderClosedLeads = (now = new Date()) =>
+  and(inArray(leads.stage, ['won', 'lost']), lt(leads.updatedAt, closedWindowStart(now)))
+
+/** How many non-archived leads this person may see match `extra`. */
+export async function countScopedLeads(user: DbUser, extra?: SQL) {
+  const [row] = await db
+    .select({ n: count() })
+    .from(leads)
+    .where(and(isNull(leads.archivedAt), leadScope(user), extra))
+  return Number(row?.n ?? 0)
+}
+
 /** Leads this person may see (archived ones excluded), with agent name and last contact. */
-export async function scopedLeads(user: DbUser, extra?: SQL) {
+export async function scopedLeads(
+  user: DbUser,
+  extra?: SQL,
+  page: { limit?: number; offset?: number; recentlyChangedFirst?: boolean } = {},
+) {
   const rows = await db
     .select({
       lead: leads,
@@ -226,8 +251,9 @@ export async function scopedLeads(user: DbUser, extra?: SQL) {
     .leftJoin(firstContactByLead, eq(firstContactByLead.leadId, leads.id))
     .leftJoin(lastReplyByLead, eq(lastReplyByLead.leadId, leads.id))
     .where(and(isNull(leads.archivedAt), leadScope(user), extra))
-    .orderBy(desc(leads.createdAt))
-    .limit(5000)
+    .orderBy(page.recentlyChangedFirst ? desc(leads.updatedAt) : desc(leads.createdAt))
+    .limit(page.limit ?? 5000)
+    .offset(page.offset ?? 0)
   return rows.map(({ lead, agentName, last, first, replied }) =>
     toLead(lead, agentName, asDate(last), asDate(first), asDate(replied)),
   )
@@ -251,9 +277,10 @@ function staffListScope(user: DbUser): SQL | undefined {
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules, stageHistory, targets] = await Promise.all([
+  const now = new Date()
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules, stageHistory, targets, olderCount] = await Promise.all([
     db.select().from(users).where(staffListScope(user)).orderBy(asc(users.name)).limit(500),
-    scopedLeads(user),
+    scopedLeads(user, workingSetLeads(now)),
     db
       .select({ task: crmTasks, leadName: leads.name })
       .from(crmTasks)
@@ -280,6 +307,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     loadStageRules(),
     loadStageHistory(user),
     loadTargets(user),
+    countScopedLeads(user, olderClosedLeads(now)),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -324,6 +352,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     stageRules,
     stageHistory,
     targets,
+    olderClosedLeads: olderCount,
   }
 }
 
@@ -608,7 +637,7 @@ export async function loadKyc(leadId: string): Promise<KycRecord> {
 }
 
 /** Deals this person may see, newest first, with payment schedules and KYC status. */
-export async function loadDeals(user: DbUser, extra?: SQL): Promise<DealItem[]> {
+export async function loadDeals(user: DbUser, extra?: SQL, options: { limit?: number } = {}): Promise<DealItem[]> {
   const rows = await db
     .select({
       deal: deals,
@@ -624,7 +653,7 @@ export async function loadDeals(user: DbUser, extra?: SQL): Promise<DealItem[]> 
     .leftJoin(kycRecords, eq(kycRecords.leadId, deals.leadId))
     .where(and(dealScope(user), extra))
     .orderBy(desc(deals.createdAt))
-    .limit(2000)
+    .limit(options.limit ?? 2000)
   const ids = rows.map((row) => row.deal.id)
   const paymentRows = ids.length
     ? await db
@@ -632,6 +661,14 @@ export async function loadDeals(user: DbUser, extra?: SQL): Promise<DealItem[]> 
         .from(bookingPayments)
         .where(inArray(bookingPayments.dealId, ids))
         .orderBy(asc(bookingPayments.dueAt), asc(bookingPayments.createdAt))
+    : []
+  const payoutRows = ids.length
+    ? await db
+        .select({ payout: commissionPayouts, recordedBy: users.name })
+        .from(commissionPayouts)
+        .leftJoin(users, eq(users.id, commissionPayouts.createdById))
+        .where(inArray(commissionPayouts.dealId, ids))
+        .orderBy(asc(commissionPayouts.paidAt))
     : []
   return rows.map(({ deal, leadName, propertyTitle, agentName, kyc }) => ({
     id: deal.id,
@@ -668,6 +705,15 @@ export async function loadDeals(user: DbUser, extra?: SQL): Promise<DealItem[]> 
         status: payment.status,
         receivedAt: payment.receivedAt ? payment.receivedAt.toISOString() : null,
         reference: payment.reference,
+      })),
+    payouts: payoutRows
+      .filter(({ payout }) => payout.dealId === deal.id)
+      .map(({ payout, recordedBy }) => ({
+        id: payout.id,
+        amountAED: payout.amountAED,
+        paidAt: payout.paidAt.toISOString(),
+        reference: payout.reference ?? '',
+        recordedBy: recordedBy ?? '',
       })),
     kycComplete: kycComplete(kyc ? toKyc(kyc, null) : null),
   }))

@@ -2,10 +2,11 @@
 
 // Server Actions for deals, commissions and client payment schedules.
 
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq, ne, sum } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   bookingPayments,
+  commissionPayouts,
   DEAL_STAGES,
   DEAL_TYPES,
   deals,
@@ -280,6 +281,8 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult<{ l
   try {
     const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
     if (!deal) return fail('This deal could not be found.')
+    const [paidOut] = await db.select({ id: commissionPayouts.id }).from(commissionPayouts).where(eq(commissionPayouts.dealId, deal.id)).limit(1)
+    if (paidOut) return fail('Commission has been paid to the agent on this deal, so it is kept. Cancel the deal instead.')
     await db.delete(deals).where(eq(deals.id, deal.id))
     await audit({
       actor: user,
@@ -412,5 +415,98 @@ export async function deleteDealPaymentAction(dealId: string, paymentId: string)
   } catch (error) {
     logError('deleteDealPaymentAction', error, { userId: user.id })
     return fail('The payment could not be removed.')
+  }
+}
+
+export type PayoutInput = { amountAED: number; paidAt?: string | null; reference?: string }
+
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+/** Records commission paid to the deal's agent (managers for their team, the admin anyone's). */
+export async function recordPayoutAction(dealId: string, input: PayoutInput): Promise<ActionResult<DealItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can record payouts.')
+  if (!isUuid(dealId)) return fail('This deal could not be found.')
+  const amount = money(input?.amountAED)
+  if (!amount) return fail('Enter the amount paid in AED.')
+  const paidAt = optionalDate(input?.paidAt) ?? new Date()
+  if (paidAt === 'invalid') return fail('Choose a valid payment date.')
+  if (paidAt.getTime() > Date.now() + 60 * 60 * 1000) return fail('The payment date cannot be in the future.')
+  try {
+    const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
+    if (!deal) return fail('This deal could not be found.')
+    if (deal.stage === 'cancelled') return fail('This deal was cancelled, so no commission is due.')
+    const [{ total }] = await db
+      .select({ total: sum(commissionPayouts.amountAED) })
+      .from(commissionPayouts)
+      .where(eq(commissionPayouts.dealId, deal.id))
+    const share = round2((deal.commissionAED * deal.agentSharePct) / 100)
+    const left = round2(share - Number(total ?? 0))
+    if (amount > left + 0.005) {
+      return fail(
+        left > 0
+          ? `That is more than the agent's share still unpaid (AED ${left.toLocaleString('en-US')}).`
+          : "The agent's full share has already been paid.",
+      )
+    }
+    await db.insert(commissionPayouts).values({
+      dealId: deal.id,
+      agentId: deal.agentId,
+      teamId: deal.teamId,
+      amountAED: amount,
+      paidAt,
+      reference: cleanText(input?.reference, 80) || null,
+      createdById: user.id,
+    })
+    await audit({
+      actor: user,
+      action: 'deal.payout',
+      entityType: 'deal',
+      entityId: deal.id,
+      teamId: deal.teamId,
+      summary: `Recorded agent payout of AED ${amount.toLocaleString('en-US')} on ${deal.title}`,
+    })
+    const [fresh] = await loadDeals(user, eq(deals.id, deal.id))
+    return { ok: true, data: fresh }
+  } catch (error) {
+    logError('recordPayoutAction', error, { userId: user.id })
+    return fail('The payout could not be saved.')
+  }
+}
+
+/** Removes a payout recorded by mistake. */
+export async function deletePayoutAction(dealId: string, payoutId: string): Promise<ActionResult<DealItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can change payouts.')
+  if (!isUuid(dealId) || !isUuid(payoutId)) return fail('This payout could not be found.')
+  try {
+    const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
+    if (!deal) return fail('This deal could not be found.')
+    const [payout] = await db
+      .select()
+      .from(commissionPayouts)
+      .where(and(eq(commissionPayouts.id, payoutId), eq(commissionPayouts.dealId, deal.id)))
+      .limit(1)
+    if (!payout) return fail('This payout could not be found.')
+    await db.delete(commissionPayouts).where(eq(commissionPayouts.id, payout.id))
+    await audit({
+      actor: user,
+      action: 'deal.payout_delete',
+      entityType: 'deal',
+      entityId: deal.id,
+      teamId: deal.teamId,
+      summary: `Removed agent payout of AED ${payout.amountAED.toLocaleString('en-US')} from ${deal.title}`,
+    })
+    const [fresh] = await loadDeals(user, eq(deals.id, deal.id))
+    return { ok: true, data: fresh }
+  } catch (error) {
+    logError('deletePayoutAction', error, { userId: user.id })
+    return fail('The payout could not be removed.')
   }
 }

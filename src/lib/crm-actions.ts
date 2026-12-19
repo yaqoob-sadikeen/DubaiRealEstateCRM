@@ -9,19 +9,26 @@
 
 import * as server from '@/app/(frontend)/actions'
 import * as archiveServer from '@/app/(frontend)/archive-actions'
+import * as calendarServer from '@/app/(frontend)/calendar-actions'
+import * as leadListServer from '@/app/(frontend)/lead-list-actions'
 import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
+import * as emailServer from '@/app/(frontend)/email-actions'
+import * as exportServer from '@/app/(frontend)/export-actions'
 import * as portalServer from '@/app/(frontend)/portal-actions'
 import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
 import * as mergeServer from '@/app/(frontend)/merge-actions'
+import * as sessionServer from '@/app/(frontend)/session-actions'
 import * as stageServer from '@/app/(frontend)/stage-actions'
 import * as targetServer from '@/app/(frontend)/target-actions'
 import * as whatsappServer from '@/app/(frontend)/whatsapp-actions'
 import type { Lead, TeamMember } from '@/data/mockData'
+import { accountingFile, parsePeriod } from '@/lib/accounting-export'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
+import { cleanEmailTemplates, DEFAULT_EMAIL_TEMPLATES, type EmailTemplate } from '@/lib/email-templates'
 import type { ArchivedLead, DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
-import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT } from '@/lib/deals'
+import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT, payoutLimit } from '@/lib/deals'
 import { mergeNoteText, mergeScreenLeads } from '@/lib/lead-merge'
 import { cleanTarget } from '@/lib/targets'
 import { enqueue, isNetworkError, isOffline, queueOwner, readQueue, removeFromQueue } from '@/lib/offline-queue'
@@ -82,6 +89,59 @@ const demoDetail = (leadId: string | number): LeadDetailData => {
   return detail
 }
 
+const NEEDS_ACCOUNT = 'This needs a real account; demo data stays in this browser.'
+
+// Signed-in devices: demo logins have no server session.
+export const listSessionsAction: typeof sessionServer.listSessionsAction = async () =>
+  demoMode ? { ok: true, data: [] } : sessionServer.listSessionsAction()
+export const endSessionAction: typeof sessionServer.endSessionAction = async (sessionId) =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.endSessionAction(sessionId)
+export const endOtherSessionsAction: typeof sessionServer.endOtherSessionsAction = async () =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.endOtherSessionsAction()
+export const signOutEverywhereAction: typeof sessionServer.signOutEverywhereAction = async (memberId) =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.signOutEverywhereAction(memberId)
+
+// Email from the CRM: demo logins can't send (no server), so the composer opens
+// the email app; template changes stay in this browser.
+let demoEmailTemplates: EmailTemplate[] = DEFAULT_EMAIL_TEMPLATES
+export const emailComposerAction: typeof emailServer.emailComposerAction = async () =>
+  demoMode ? { ok: true, data: { enabled: false, templates: demoEmailTemplates } } : emailServer.emailComposerAction()
+export const sendEmailAction: typeof emailServer.sendEmailAction = async (leadId, input) =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : emailServer.sendEmailAction(leadId, input)
+export const emailSetupAction: typeof emailServer.emailSetupAction = async () =>
+  demoMode
+    ? {
+        ok: true,
+        data: { connected: false, missing: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'], from: '', sentThisWeek: 0, templates: demoEmailTemplates },
+      }
+    : emailServer.emailSetupAction()
+export const saveEmailTemplatesAction: typeof emailServer.saveEmailTemplatesAction = async (input) => {
+  if (!demoMode) return emailServer.saveEmailTemplatesAction(input)
+  const cleaned = cleanEmailTemplates(input)
+  if (!cleaned.ok) return { ok: false, error: cleaned.error }
+  demoEmailTemplates = cleaned.templates.length ? cleaned.templates : DEFAULT_EMAIL_TEMPLATES
+  return { ok: true, data: demoEmailTemplates }
+}
+export const sendTestEmailAction: typeof emailServer.sendTestEmailAction = async () =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : emailServer.sendTestEmailAction()
+export const calendarLinkStatusAction: typeof calendarServer.calendarLinkStatusAction = async () =>
+  demoMode ? { ok: true, data: { active: false, createdAt: null, lastReadAt: null } } : calendarServer.calendarLinkStatusAction()
+export const createCalendarLinkAction: typeof calendarServer.createCalendarLinkAction = async () =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : calendarServer.createCalendarLinkAction()
+export const revokeCalendarLinkAction: typeof calendarServer.revokeCalendarLinkAction = async () =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : calendarServer.revokeCalendarLinkAction()
+
+// Demo data is small and all in the browser: there are no older leads on a server.
+export const olderLeadsAction: typeof leadListServer.olderLeadsAction = async (query) =>
+  demoMode ? { ok: true, data: { leads: [], total: 0 } } : leadListServer.olderLeadsAction(query)
+export const reportLeadsAction: typeof leadListServer.reportLeadsAction = async (fromISO) =>
+  demoMode ? { ok: true, data: [] } : leadListServer.reportLeadsAction(fromISO)
+export const loadLeadAction: typeof leadListServer.loadLeadAction = async (leadId) => {
+  if (!demoMode) return leadListServer.loadLeadAction(leadId)
+  const lead = demoLeads.get(String(leadId))
+  return lead ? { ok: true, data: lead } : { ok: false, error: 'This lead is not available to you.' }
+}
+
 export const refreshCRMDataAction: typeof server.refreshCRMDataAction = async () =>
   demoMode ? { ok: false, error: 'Demo data stays in this browser.' } : server.refreshCRMDataAction()
 
@@ -125,6 +185,18 @@ const demoArchive = (lead: Lead, mergedInto: string | null) => {
     },
   })
   demoLeads.delete(String(lead.id))
+}
+
+export const archiveLeadsAction: typeof archiveServer.archiveLeadsAction = async (leadIds) => {
+  if (!demoMode) return archiveServer.archiveLeadsAction(leadIds)
+  const done: string[] = []
+  for (const id of leadIds) {
+    const lead = demoLeads.get(String(id))
+    if (!lead) continue
+    demoArchive(lead, null)
+    done.push(String(id))
+  }
+  return done.length ? { ok: true, data: done } : { ok: false, error: 'This lead is not available to you.' }
 }
 
 export const listArchivedLeadsAction: typeof archiveServer.listArchivedLeadsAction = async () =>
@@ -513,6 +585,17 @@ export const seedDemoDeals = (deals: DealItem[]) => {
   for (const deal of deals) demoDealStore.set(deal.id, structuredClone(deal))
 }
 
+// The accountant's export, built in the browser from the demo deals.
+export const accountingExportAction: typeof exportServer.accountingExportAction = async (periodValue) => {
+  if (!demoMode) return exportServer.accountingExportAction(periodValue)
+  const period = parsePeriod(periodValue)
+  if (!period) return { ok: false, error: 'Choose a month or a year.' }
+  return {
+    ok: true,
+    data: accountingFile([...demoDealStore.values()], period, { preparedBy: demoUserName, covers: 'Demo data' }),
+  }
+}
+
 export const saveDealAction: typeof dealServer.saveDealAction = async (input) => {
   if (!demoMode) return dealServer.saveDealAction(input)
   if (!input.title.trim()) return { ok: false, error: 'Enter a title for the deal, e.g. the unit.' }
@@ -549,6 +632,7 @@ export const saveDealAction: typeof dealServer.saveDealAction = async (input) =>
     notes: input.notes?.trim() ?? '',
     createdAt: before?.createdAt ?? new Date().toISOString(),
     payments: before?.payments ?? [],
+    payouts: before?.payouts ?? [],
     kycComplete: before?.kycComplete ?? false,
   }
   demoDealStore.set(deal.id, deal)
@@ -557,8 +641,42 @@ export const saveDealAction: typeof dealServer.saveDealAction = async (input) =>
 
 export const deleteDealAction: typeof dealServer.deleteDealAction = async (id) => {
   if (!demoMode) return dealServer.deleteDealAction(id)
+  if (demoDealStore.get(id)?.payouts.length) {
+    return { ok: false, error: 'Commission has been paid to the agent on this deal, so it is kept. Cancel the deal instead.' }
+  }
   demoDealStore.delete(id)
   return { ok: true, data: { lead: null } }
+}
+
+export const recordPayoutAction: typeof dealServer.recordPayoutAction = async (dealId, input) => {
+  if (!demoMode) return dealServer.recordPayoutAction(dealId, input)
+  const deal = demoDealStore.get(dealId)
+  if (!deal) return { ok: false, error: 'This deal could not be found.' }
+  if (deal.stage === 'cancelled') return { ok: false, error: 'This deal was cancelled, so no commission is due.' }
+  const amount = Math.round((Number(input.amountAED) || 0) * 100) / 100
+  if (!(amount > 0)) return { ok: false, error: 'Enter the amount paid in AED.' }
+  const left = payoutLimit(deal)
+  if (amount > left + 0.005) {
+    return {
+      ok: false,
+      error: left > 0 ? `That is more than the agent's share still unpaid (AED ${left.toLocaleString('en-US')}).` : "The agent's full share has already been paid.",
+    }
+  }
+  const paidAt = input.paidAt ? new Date(input.paidAt) : new Date()
+  if (Number.isNaN(paidAt.getTime())) return { ok: false, error: 'Choose a valid payment date.' }
+  deal.payouts = [
+    ...deal.payouts,
+    { id: localId(), amountAED: amount, paidAt: paidAt.toISOString(), reference: input.reference?.trim().slice(0, 80) ?? '', recordedBy: demoUserName },
+  ].sort((a, b) => a.paidAt.localeCompare(b.paidAt))
+  return { ok: true, data: structuredClone(deal) }
+}
+
+export const deletePayoutAction: typeof dealServer.deletePayoutAction = async (dealId, payoutId) => {
+  if (!demoMode) return dealServer.deletePayoutAction(dealId, payoutId)
+  const deal = demoDealStore.get(dealId)
+  if (!deal) return { ok: false, error: 'This deal could not be found.' }
+  deal.payouts = deal.payouts.filter((payout) => payout.id !== payoutId)
+  return { ok: true, data: structuredClone(deal) }
 }
 
 export const saveDealPaymentAction: typeof dealServer.saveDealPaymentAction = async (dealId, input) => {

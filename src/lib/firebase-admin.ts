@@ -66,7 +66,7 @@ export async function verifyAppSession(sessionCookie: string): Promise<DecodedId
   return decoded
 }
 
-/** Ends every session for this person (called at sign-out). */
+/** Ends every Firebase session for this person (the admin's "Sign out everywhere"). */
 export async function revokeSessions(uid: string) {
   await firebaseAdminAuth().revokeRefreshTokens(uid)
   // Sessions issued before now are invalid; new sign-ins (later auth_time) are fine.

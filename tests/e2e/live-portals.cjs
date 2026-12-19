@@ -3,7 +3,7 @@
 // are read the way a portal would, and the phone's share menu gets the photo
 // as a file with a note on the lead's timeline. Needs fixtures (live-fixtures.cjs setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -42,6 +42,7 @@ const PNG = Buffer.from(
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`, ready)
     await page.waitForSelector(ready, { timeout: 30000 })
   }
 

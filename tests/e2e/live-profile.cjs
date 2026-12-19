@@ -5,7 +5,7 @@
 //   node --env-file=.env.local <this file>
 const fs = require('fs')
 const path = require('path')
-const { BASE, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -65,6 +65,7 @@ const photoFile = async (page) => ({
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`, '.topbar, .m-bottom-nav')
     await page.waitForSelector('.topbar', { timeout: 30000 })
     return { ctx, page }
   }

@@ -848,6 +848,11 @@ export function demoDeals(
                 { id: 'dp2', label: 'Instalment 10%', amountAED: property.priceAED / 10, dueAt: new Date(now.getTime() + 20 * day).toISOString(), status: 'pending' as const, receivedAt: null, reference: '' },
               ]
             : [],
+        // The completed deal: half the agent's share paid so far, the rest still owed.
+        payouts:
+          stage === 'completed'
+            ? [{ id: `dpo${index + 1}`, amountAED: Math.round(commission / 4), paidAt: new Date(now.getTime() - 3 * day).toISOString(), reference: 'TRF-2207', recordedBy: 'Vishwa' }]
+            : [],
         kycComplete: stage === 'completed',
       },
     ]

@@ -8,7 +8,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { pushSubscriptions, users } from '@/db/schema'
 import { fail, SESSION_EXPIRED, throttle, type ActionResult } from '@/lib/action-helpers'
-import { getCurrentAppUser } from '@/lib/app-auth'
+import { getCurrentAppUser, getSessionState } from '@/lib/app-auth'
 import { isUuid } from '@/lib/lead-validation'
 import { logError } from '@/lib/log'
 import {
@@ -89,11 +89,13 @@ export async function savePushSubscriptionAction(input: {
     return fail('This browser gave an invalid notification address. Please try again.')
   }
   const device = deviceLabel(typeof input.userAgent === 'string' ? input.userAgent.slice(0, 400) : '')
+  // Tied to this sign-in, so signing this device out from elsewhere also stops its notifications.
+  const sessionId = (await getSessionState())?.sessionId ?? null
   try {
     await db
       .insert(pushSubscriptions)
-      .values({ userId: user.id, endpoint, endpointHash: hashEndpoint(endpoint), p256dh, auth, device })
-      .onDuplicateKeyUpdate({ set: { userId: user.id, p256dh, auth, device } })
+      .values({ userId: user.id, endpoint, endpointHash: hashEndpoint(endpoint), p256dh, auth, device, sessionId })
+      .onDuplicateKeyUpdate({ set: { userId: user.id, p256dh, auth, device, sessionId } })
     return { ok: true, data: await devicesOf(user.id) }
   } catch (error) {
     logError('savePushSubscriptionAction', error, { userId: user.id })

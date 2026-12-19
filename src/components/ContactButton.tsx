@@ -1,12 +1,12 @@
 /* From Uiverse.io by NelsonDJCR - https://uiverse.io/NelsonDJCR/witty-turtle-52
    MIT License, Copyright (c) shah1345, shah1345 (Shah Newaz), NelsonDJCR (NelsonDJCR)
-   The Call and WhatsApp buttons on a lead's page (desktop and phone): a soft raised
-   button that fills from the bottom on hover or keyboard focus. WhatsApp fills
-   green-teal, Call fills burgundy; colours are the --contact-* tokens in styles.css. */
+   The Call, WhatsApp and Email buttons on a lead's page (desktop and phone): a soft
+   raised button that fills from the bottom on hover or keyboard focus. WhatsApp fills
+   green-teal, Call burgundy, Email slate; colours are the --contact-* tokens in styles.css. */
 
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes } from 'react'
 
-type Kind = 'whatsapp' | 'call'
+type Kind = 'whatsapp' | 'call' | 'email'
 
 /** WhatsApp's logo, as in the original Uiverse button. */
 function WhatsAppLogo() {
@@ -53,9 +53,23 @@ function CallBadge() {
   )
 }
 
+/** The same badge shape for Email: a white disc with a slate centre and an envelope. */
+function EmailBadge() {
+  return (
+    <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+      <circle cx="24" cy="24" r="19.5" fill="#fff" stroke="#cfd8dc" />
+      <circle className="contact-btn__disc contact-btn__disc--email" cx="24" cy="24" r="15.8" />
+      <g className="contact-btn__handset">
+        <rect x="15.5" y="18" width="17" height="12.5" rx="1.8" />
+        <path d="M16 19l8 6.2 8-6.2" />
+      </g>
+    </svg>
+  )
+}
+
 type Common = { kind: Kind; label: string; className?: string }
 
-/** A Call or WhatsApp button: an <a> when given an href (tel: or wa.me), otherwise a <button>. */
+/** A Call, WhatsApp or Email button: an <a> when given an href (tel: or wa.me), otherwise a <button>. */
 export function ContactButton(
   props: Common & (({ href: string } & AnchorHTMLAttributes<HTMLAnchorElement>) | ({ href?: undefined } & ButtonHTMLAttributes<HTMLButtonElement>)),
 ) {
@@ -64,7 +78,7 @@ export function ContactButton(
   const content = (
     <>
       {label}
-      {kind === 'whatsapp' ? <WhatsAppLogo /> : <CallBadge />}
+      {kind === 'whatsapp' ? <WhatsAppLogo /> : kind === 'email' ? <EmailBadge /> : <CallBadge />}
     </>
   )
   if (typeof rest.href === 'string') {

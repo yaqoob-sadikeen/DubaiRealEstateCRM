@@ -3,7 +3,7 @@
 // as duplicates of each other. Needs fixtures (live-fixtures.cjs setup).
 //   node --env-file=.env.local <this file>
 const { randomUUID } = require('node:crypto')
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -36,6 +36,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`, ready)
     await page.waitForSelector(ready, { timeout: 30000 })
   }
   const keep = await one("SELECT id FROM leads WHERE name = 'Test Lead A1'")

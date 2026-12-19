@@ -1266,6 +1266,23 @@
   font-size: 12px;
   font-weight: 600;
 }
+.older-leads-note {
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.bulkbar .bulk-archive {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
+  border-radius: 0;
+  color: var(--red-text);
+}
 .table-wrap {
   overflow-x: auto;
 }
@@ -3198,7 +3215,8 @@
 }
 
 .security-row,
-.security-settings form {
+.security-settings form,
+.security-settings > section {
   padding: 17px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -3219,7 +3237,8 @@
   align-items: end;
 }
 
-.security-settings form h3 {
+.security-settings form h3,
+.security-settings > section h3 {
   grid-column: 1 / -1;
   color: var(--accent-text);
   font-size: 13.5px;
@@ -5120,6 +5139,16 @@
     box-shadow:
       4px 4px 9px var(--contact-shade),
       -3px -3px 8px var(--contact-light);
+  }
+
+  /* Call, WhatsApp and Email in one row: a little smaller so every label fits. */
+  .m-detail-contact:has(.contact-btn--email) .contact-btn {
+    font-size: 13px;
+    /* The same height as before (about 46px). */
+    padding-top: 1.15em;
+    padding-bottom: 1.15em;
+    padding-left: 0.75em;
+    padding-right: 2.75em;
   }
 
   .m-segmented {
@@ -9008,9 +9037,9 @@
 
 /* From Uiverse.io by NelsonDJCR - https://uiverse.io/NelsonDJCR/witty-turtle-52
    MIT License, Copyright (c) shah1345, shah1345 (Shah Newaz), NelsonDJCR (NelsonDJCR)
-   Call and WhatsApp on a lead's page (src/components/ContactButton.tsx), desktop and
-   phone. WhatsApp fills green-teal (darkened slightly so white text stays readable),
-   Call fills burgundy. Sizes are in em, so font-size scales the whole button. */
+   Call, WhatsApp and Email on a lead's page (src/components/ContactButton.tsx), desktop
+   and phone. WhatsApp fills green-teal (darkened slightly so white text stays readable),
+   Call fills burgundy, Email slate. Sizes are in em, so font-size scales the whole button. */
 :root {
   --contact-bg: #e8e8e8;
   --contact-ink: #090909;
@@ -9021,6 +9050,7 @@
   --contact-on-fill: #ffffff;
   --contact-whatsapp: #007a72;
   --contact-call: #711323;
+  --contact-email: #3b4a5e;
   /* The dark set: dark mode, and the phone's black lead header in either mode. */
   --contact-night-bg: #242022;
   --contact-night-ink: #f7f4f5;
@@ -9037,6 +9067,7 @@
   --contact-light: var(--contact-night-light);
   --contact-ripple: var(--contact-night-ripple);
   --contact-call: #8f1a2e;
+  --contact-email: #4d5f77;
 }
 @media (prefers-color-scheme: dark) and (min-width: 768px) {
   :root[data-desktop-theme='system'] {
@@ -9047,6 +9078,7 @@
     --contact-light: var(--contact-night-light);
     --contact-ripple: var(--contact-night-ripple);
     --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
   }
 }
 @media (max-width: 767px) and (prefers-color-scheme: dark) {
@@ -9058,6 +9090,7 @@
     --contact-light: var(--contact-night-light);
     --contact-ripple: var(--contact-night-ripple);
     --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
   }
 }
 @media (max-width: 767px) {
@@ -9069,6 +9102,7 @@
     --contact-light: var(--contact-night-light);
     --contact-ripple: var(--contact-night-ripple);
     --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
   }
   :root[data-mobile-theme='light'] {
     --contact-bg: #e8e8e8;
@@ -9078,6 +9112,7 @@
     --contact-light: #ffffff;
     --contact-ripple: rgba(0, 0, 0, 0.05);
     --contact-call: #711323;
+    --contact-email: #3b4a5e;
   }
 }
 /* Phone home logo: primary on the white bar, reversed on the black one. */
@@ -9127,6 +9162,9 @@
 .contact-btn--call {
   --contact-fill: var(--contact-call);
 }
+.contact-btn--email {
+  --contact-fill: var(--contact-email);
+}
 .contact-btn > svg {
   /* Inline, so it sits right after the label as in the original (the reset makes svgs blocks). */
   display: inline;
@@ -9139,6 +9177,9 @@
 }
 .contact-btn__disc {
   fill: var(--contact-call);
+}
+.contact-btn__disc--email {
+  fill: var(--contact-email);
 }
 .contact-btn__handset {
   fill: none;
@@ -9208,4 +9249,72 @@
   .contact-btn::after {
     transition: none;
   }
+}
+
+/* Commission statement (src/components/realestate/Payouts.tsx): print only the
+   statement, black on white, whatever the screen theme. */
+@media print {
+  body:has(.print-statement) * {
+    visibility: hidden;
+  }
+  body:has(.print-statement) .print-statement,
+  body:has(.print-statement) .print-statement * {
+    visibility: visible;
+    color: #000 !important;
+    background: transparent !important;
+  }
+  .print-statement {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 16px;
+  }
+  .print-statement .no-print {
+    display: none !important;
+  }
+}
+
+/* Two-step sign-in (admins): the setup QR code and key, and recovery codes. */
+.two-step-setup {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.two-step-setup img {
+  border-radius: 6px;
+}
+.two-step-setup code {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  user-select: all;
+  word-break: break-all;
+  text-align: center;
+}
+.recovery-codes {
+  margin: 10px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.recovery-codes li {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  text-align: center;
+}
+.two-step-card .outline-btn {
+  width: 100%;
+  justify-content: center;
 }

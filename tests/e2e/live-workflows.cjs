@@ -1,7 +1,7 @@
 // Phase 0 end-to-end test: every fix, on desktop and mobile, checked against MySQL.
 // Needs fixtures from mysql-fixtures.cjs (setup). Run from the project folder:
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -72,7 +72,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('input[type=email]').fill(`admin@${DOMAIN}`)
   await page.locator('.password-wrap input').fill(PASSWORD)
   await page.getByRole('button', { name: /^Sign in/ }).click()
-  await page.waitForSelector('.sidebar', { timeout: 30000 })
+  await passTwoStep(page, `admin@${DOMAIN}`, '.sidebar')
   check('desktop: email sign-in works', true)
 
   // Dashboard numbers are real (34 test leads were all created today).
@@ -328,7 +328,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await m.locator('input[type=email]').fill(`admin@${DOMAIN}`)
   await m.locator('.password-wrap input').fill(PASSWORD)
   await m.getByRole('button', { name: /^Sign in/ }).click()
-  await m.waitForSelector('.m-bottom-nav', { timeout: 30000 })
+  await passTwoStep(m, `admin@${DOMAIN}`, '.m-bottom-nav')
   const home = await m.locator('.m-main').innerText()
   check('mobile home: no hard-coded "18 / 7 / 9 / 6" stats', !/New leads\s*18/.test(home))
   // The admin's own day is empty; "Everyone" shows the agents' overdue follow-ups.

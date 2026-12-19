@@ -34,9 +34,11 @@ const DEMO = [
   'demo-insights.cjs',
   'demo-ui-pieces.cjs',
   'demo-archive-contact.cjs',
+  'demo-payouts-calendar.cjs',
+  'demo-email-export.cjs',
 ]
 // Each live suite starts from fresh test accounts.
-const LIVE = ['live-permissions.cjs', 'live-workflows.cjs', 'live-realestate.cjs', 'live-deals.cjs', 'live-notifications.cjs', 'live-profile.cjs', 'live-portals.cjs', 'live-stages.cjs', 'live-insights.cjs']
+const LIVE = ['live-permissions.cjs', 'live-workflows.cjs', 'live-realestate.cjs', 'live-deals.cjs', 'live-notifications.cjs', 'live-profile.cjs', 'live-portals.cjs', 'live-stages.cjs', 'live-insights.cjs', 'live-extras.cjs', 'live-devices-email.cjs']
 
 function run(file, args = []) {
   return new Promise((resolve) => {

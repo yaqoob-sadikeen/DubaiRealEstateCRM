@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addStaffAction,
   archiveLeadAction,
+  archiveLeadsAction,
+  loadLeadAction,
+  olderLeadsAction,
   deleteLeadPropertyAction,
   deleteTaskAction,
   importLeadsAction,
@@ -130,8 +133,12 @@ import { StageRulesSettings } from './realestate/StageRulesSettings'
 import { TargetsPanel } from './realestate/TargetsPanel'
 import { LeadScoreBadge } from './realestate/LeadScoreBadge'
 import { ArchivedLeads } from './realestate/ArchivedLeads'
+import { CalendarLink } from './realestate/CalendarLink'
+import { SignedInDevices, SignOutEverywhere } from './realestate/SignedInDevices'
+import { TwoStepSettings } from './realestate/TwoStepSettings'
 import { DuplicateLeads } from './realestate/DuplicateLeads'
 import { ContactButton } from './ContactButton'
+import { OLDER_TAB, RECENT_CLOSED_DAYS } from '@/lib/lead-window'
 import { byScore, leadScore, scoreMap } from '@/lib/lead-score'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
@@ -150,6 +157,8 @@ import { clearOfflineCopies, registerServiceWorker } from '@/lib/service-worker'
 import { parseOpenTarget, type OpenTarget } from '@/lib/notifications'
 import { disablePush, refreshPushSubscription } from '@/lib/push-client'
 import { WhatsAppComposer } from './realestate/WhatsAppComposer'
+import { EmailComposer } from './realestate/EmailComposer'
+import { EmailSettings } from './realestate/EmailSettings'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks' | 'reports' | 'team' | 'settings'
 
@@ -157,6 +166,8 @@ type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks
 type SignInResult =
   | { ok: false; error: string; pending?: boolean; unverified?: boolean }
   | { ok: true; data: CRMInitialData & { session: AppSession } }
+  /** An admin: the two-step code comes next. */
+  | { ok: true; mfa: 'setup' | 'verify'; name: string }
 /** What a login-screen handler reports back: an error, a notice, or nothing (success/cancel). */
 type LoginFeedback = { error?: string; info?: string } | null
 
@@ -317,6 +328,188 @@ function GoogleLogo() {
         d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
       />
     </svg>
+  )
+}
+
+/** Where an admin stands after the password step (src/lib/mfa.ts). */
+type MfaPending = { step: 'setup' | 'verify'; name: string }
+type SignedInData = CRMInitialData & { session: AppSession }
+
+/**
+ * Two-step sign-in for admins: set up an authenticator app the first time (QR
+ * code or a key to type, then the first code and ten recovery codes), and give
+ * a code at every sign-in after that. Demo logins never see it.
+ */
+function TwoStepSignIn({
+  pending,
+  onSignedIn,
+  onCancel,
+}: {
+  pending: MfaPending
+  onSignedIn: (data: SignedInData) => void
+  onCancel: () => void
+}) {
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [codes, setCodes] = useState<{ list: string[]; data: SignedInData } | null>(null)
+  const call = async (body: Record<string, string>) => {
+    const response = await fetch('/api/app-auth/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return (await response.json().catch(() => ({ ok: false, error: 'Something went wrong. Please try again.' }))) as {
+      ok: boolean
+      error?: string
+      secret?: string
+      qr?: string
+      recoveryCodes?: string[]
+      recoveryLeft?: number
+      data?: SignedInData
+    }
+  }
+  useEffect(() => {
+    if (pending.step !== 'setup') return
+    void call({ action: 'setup-start' }).then((result) =>
+      result.ok && result.secret && result.qr ? setSetup({ secret: result.secret, qr: result.qr }) : setError(result.error ?? ''),
+    )
+  }, [pending.step])
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    const result = await call({ action: pending.step === 'setup' ? 'setup-confirm' : 'verify', code })
+    setBusy(false)
+    if (!result.ok || !result.data) {
+      setError(result.error ?? 'That code didn’t work.')
+      return
+    }
+    if (result.recoveryCodes) setCodes({ list: result.recoveryCodes, data: result.data })
+    else onSignedIn(result.data)
+  }
+  const grouped = setup?.secret.match(/.{1,4}/g)?.join(' ') ?? ''
+
+  return (
+    <div className="login-page">
+      <div className="login-brand-panel">
+        <div className="login-pattern" />
+        <div className="login-brand-content">
+          <Brand />
+          <div className="login-quote">
+            <span>UAE REAL ESTATE CRM</span>
+            <h1>One more step.</h1>
+            <p>Admin accounts can see every client’s documents, so they sign in with a code from their phone as well.</p>
+          </div>
+          <small>Dubai, United Arab Emirates</small>
+        </div>
+      </div>
+      <div className="login-form-panel">
+        <form
+          className="login-card two-step-card"
+          aria-label="Two-step sign-in"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (codes) onSignedIn(codes.data)
+            else void submit()
+          }}
+        >
+          <div className="mobile-login-brand">
+            <Brand light />
+          </div>
+          <span className="eyebrow">TWO-STEP SIGN-IN</span>
+          {codes ? (
+            <>
+              <h2>Save your recovery codes</h2>
+              <p>
+                If you lose your phone, each of these lets you sign in once. Keep them somewhere safe, away from your phone.
+                They won’t be shown again.
+              </p>
+              <ul className="recovery-codes" aria-label="Recovery codes">
+                {codes.list.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="outline-btn"
+                onClick={() => void navigator.clipboard?.writeText(codes.list.join('\n')).catch(() => undefined)}
+              >
+                Copy codes
+              </button>
+              <button className="primary-btn login-btn">I’ve saved them, continue</button>
+            </>
+          ) : (
+            <>
+              <h2>{pending.step === 'setup' ? 'Set up your authenticator app' : `Enter your code, ${pending.name.split(' ')[0]}`}</h2>
+              {pending.step === 'setup' ? (
+                <>
+                  <p>
+                    In Google Authenticator, Microsoft Authenticator or another authenticator app, add an account and scan
+                    this code. Then type the 6-digit code it shows.
+                  </p>
+                  {setup ? (
+                    <div className="two-step-setup">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL made on the server */}
+                      <img src={setup.qr} alt="QR code for your authenticator app" width={180} height={180} />
+                      <span>Can’t scan? Type this key:</span>
+                      <code aria-label="Setup key">{grouped}</code>
+                    </div>
+                  ) : (
+                    !error && <p>Preparing your code…</p>
+                  )}
+                </>
+              ) : (
+                <p>
+                  {useRecovery
+                    ? 'Type one of the recovery codes you saved when you set up two-step sign-in.'
+                    : 'Open your authenticator app and type the 6-digit code for Svish Realty CRM.'}
+                </p>
+              )}
+              <label>
+                {useRecovery ? 'Recovery code' : '6-digit code'}
+                <input
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  inputMode={useRecovery ? 'text' : 'numeric'}
+                  autoComplete="one-time-code"
+                  maxLength={useRecovery ? 12 : 7}
+                  required
+                  autoFocus
+                  placeholder={useRecovery ? 'xxxx-xxxx' : '123456'}
+                  aria-label={useRecovery ? 'Recovery code' : 'Two-step code'}
+                />
+              </label>
+              {error && <p className="login-error">{error}</p>}
+              <button className="primary-btn login-btn" disabled={busy || (pending.step === 'setup' && !setup)}>
+                {busy ? 'Checking…' : pending.step === 'setup' ? 'Turn on and continue' : 'Continue'}
+              </button>
+              <div className="remember-row">
+                {pending.step === 'verify' ? (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setUseRecovery(!useRecovery)
+                      setCode('')
+                      setError('')
+                    }}
+                  >
+                    {useRecovery ? 'Use the app instead' : 'Lost your phone? Use a recovery code'}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button type="button" className="link-btn" onClick={onCancel}>
+                  Sign out
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      </div>
+    </div>
   )
 }
 
@@ -720,8 +913,19 @@ function Topbar({
       setOpen(false)
       document.querySelector<HTMLElement>('.topbar .bell-ring-btn')?.focus()
     }
+    // A click or tap anywhere outside the panel (and its bell) closes it too.
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.isConnected) return
+      if (target.closest('.desktop-notifications, .topbar .bell-ring-btn')) return
+      setOpen(false)
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointer)
+    }
   }, [open])
   return (
     <header className="topbar">
@@ -1094,6 +1298,8 @@ function LeadsPage({
   onBulk,
   onImported,
   onRestored,
+  onBulkArchive,
+  olderClosed,
 }: {
   leads: Lead[]
   viewings: ViewingItem[]
@@ -1106,6 +1312,9 @@ function LeadsPage({
   onBulk: (ids: Array<string | number>, change: { agent?: TeamMember; stage?: Stage }) => Promise<void>
   onImported: (message: string) => void
   onRestored: (lead: Lead) => void
+  onBulkArchive: (ids: Array<string | number>) => Promise<void>
+  /** Won/lost leads older than the window, fetched from the server a page at a time. */
+  olderClosed: number
 }) {
   const [tab, setTab] = useState<string>(initialTab)
   const [archivedOpen, setArchivedOpen] = useState(false)
@@ -1124,7 +1333,25 @@ function LeadsPage({
   // Back to the first page whenever the filters change.
   useEffect(() => setPage(1), [tab, query, stage, source])
 
-  const tabs = LEAD_TABS
+  const tabs = olderClosed > 0 ? [...LEAD_TABS, OLDER_TAB] : LEAD_TABS
+  const older = tab === OLDER_TAB
+  const [olderResult, setOlderResult] = useState<{ leads: Lead[]; total: number; error?: string } | null>(null)
+  // Older closed leads come from the server, one page at a time (search waits for typing to pause).
+  useEffect(() => {
+    if (!older) return
+    let live = true
+    const timer = setTimeout(
+      () =>
+        void olderLeadsAction({ query, stage, source, page, pageSize: PAGE_SIZE }).then((result) => {
+          if (live) setOlderResult(result.ok ? result.data : { leads: [], total: 0, error: result.error })
+        }),
+      query ? 300 : 0,
+    )
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [older, query, stage, source, page])
   const assignable = assignableMembers(agents)
   const matchesTab = (lead: Lead, name: string) =>
     name === 'All' ||
@@ -1145,9 +1372,10 @@ function LeadsPage({
   )
   // Hottest first puts the best prospects on top; Won and Lost (no score) go last.
   const shown = sort === 'hot' ? byScore(matching, scores) : matching
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
+  const totalShown = older ? (olderResult?.total ?? 0) : shown.length
+  const pages = Math.max(1, Math.ceil(totalShown / PAGE_SIZE))
   const current = Math.min(page, pages)
-  const pageLeads = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const pageLeads = older ? (olderResult?.leads ?? []) : shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
   const pageIds = pageLeads.map((lead) => String(lead.id))
   const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
   const toggle = (id: string) =>
@@ -1163,7 +1391,7 @@ function LeadsPage({
     setBusy(false)
     setSelectedIds(new Set())
   }
-  const canBulk = role !== 'Agent'
+  const canBulk = role !== 'Agent' && !older
 
   return (
     <>
@@ -1188,7 +1416,7 @@ function LeadsPage({
           {tabs.map((t) => (
             <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
               {t}
-              <span>{leads.filter((lead) => matchesTab(lead, t)).length}</span>
+              <span>{t === OLDER_TAB ? olderClosed : leads.filter((lead) => matchesTab(lead, t)).length}</span>
             </button>
           ))}
         </div>
@@ -1208,10 +1436,12 @@ function LeadsPage({
               <option key={s}>{s}</option>
             ))}
           </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value as 'hot' | 'newest')} aria-label="Sort leads">
-            <option value="hot">Hottest first</option>
-            <option value="newest">Newest first</option>
-          </select>
+          {!older && (
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'hot' | 'newest')} aria-label="Sort leads">
+              <option value="hot">Hottest first</option>
+              <option value="newest">Newest first</option>
+            </select>
+          )}
           <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
             <option>All sources</option>
             {sources.map((s) => (
@@ -1262,11 +1492,34 @@ function LeadsPage({
             <button disabled={busy} onClick={() => void runBulk({ stage: bulkStage })}>
               Change stage
             </button>
+            <button
+              className="bulk-archive"
+              disabled={busy}
+              onClick={async () => {
+                const n = selectedIds.size
+                if (!window.confirm(`Archive ${n} lead${n === 1 ? '' : 's'}? They will be hidden from all lists. You can restore them from Archived.`)) return
+                setBusy(true)
+                await onBulkArchive([...selectedIds])
+                setBusy(false)
+                setSelectedIds(new Set())
+              }}
+            >
+              <Icon name="archive" size={14} /> Archive
+            </button>
           </div>
         )}
-        {shown.length === 0 ? (
+        {older && (
+          <p className="older-leads-note">
+            Won and lost leads last changed more than {RECENT_CLOSED_DAYS} days ago. They stay on the server and load a page at
+            a time, most recently closed first.
+            {olderResult?.error ? <strong> {olderResult.error}</strong> : null}
+          </p>
+        )}
+        {older && !olderResult ? (
+          <p className="older-leads-note">Loading older leads…</p>
+        ) : totalShown === 0 ? (
           <EmptyState
-            title={leads.length === 0 ? 'No leads yet' : 'No leads match these filters'}
+            title={leads.length === 0 && !older ? 'No leads yet' : 'No leads match these filters'}
             text={
               leads.length === 0
                 ? 'Add a lead or import a spreadsheet to get started.'
@@ -1396,8 +1649,8 @@ function LeadsPage({
             </div>
             <div className="pagination">
               <span>
-                Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, shown.length)} of{' '}
-                {shown.length} leads
+                Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, totalShown)} of{' '}
+                {totalShown} leads
               </span>
               <div>
                 <button disabled={current === 1} onClick={() => setPage(current - 1)}>
@@ -2027,6 +2280,7 @@ function LeadDetail({
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Timeline')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
   // Timeline form
   const [activityType, setActivityType] = useState<ActivityKind>('call')
   const [callOutcomeKey, setCallOutcomeKey] = useState<CallOutcome>('answered')
@@ -2166,6 +2420,7 @@ function LeadDetail({
         <div className="detail-actions">
           <ContactButton kind="call" label="Call" href={`tel:${lead.phone.replace(/\s/g, '')}`} />
           <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
+          {lead.email.trim() && <ContactButton kind="email" label="Email" onClick={() => setEmailOpen(true)} />}
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
               NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red-text)]">· OVERDUE</b>}
@@ -2686,6 +2941,25 @@ function LeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
+          }}
+        />
+      )}
+      {emailOpen && (
+        <EmailComposer
+          lead={lead}
+          agentName={userName}
+          onClose={() => setEmailOpen(false)}
           onLogged={(activity, automation) => {
             setDetail((current) =>
               current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
@@ -3543,6 +3817,9 @@ function TeamPage({
                   }
                 />
               </label>
+              {role === 'Admin' && !sameId(selectedMember.id, currentUserId) && (
+                <SignOutEverywhere memberId={selectedMember.id} name={selectedMember.name} className="outline-btn" />
+              )}
             </div>
             <div className="desktop-modal-footer">
               <button className="outline-btn" onClick={() => setSelectedMember(null)}>
@@ -3613,9 +3890,10 @@ function SettingsPage({
   const tabs = [
     'General',
     'Notifications',
+    'Calendar',
     'Pipeline & sources',
     'Security',
-    ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Portal listings', 'Audit log'] : []),
+    ...(role === 'Admin' ? ['WhatsApp templates', 'Email', 'Lead capture', 'Portal listings', 'Audit log'] : []),
   ]
   return (
     <>
@@ -3631,6 +3909,8 @@ function SettingsPage({
               <p>
                 {settingsTab === 'Notifications'
                   ? 'Reminders and new leads on your phone or computer.'
+                  : settingsTab === 'Calendar'
+                  ? 'Your viewings in Google, Apple or Outlook Calendar.'
                   : settingsTab === 'Pipeline & sources'
                   ? 'The stages, automatic stage changes and lead sources your team uses.'
                   : settingsTab === 'Security'
@@ -3639,6 +3919,8 @@ function SettingsPage({
                       ? 'Who did what, and when.'
                       : settingsTab === 'WhatsApp templates'
                         ? 'Ready-made messages your team sends from any lead.'
+                        : settingsTab === 'Email'
+                        ? 'Email clients from the CRM, with your own templates.'
                         : settingsTab === 'Lead capture'
                           ? 'Bring portal and website leads in automatically.'
                           : settingsTab === 'Portal listings'
@@ -3706,6 +3988,7 @@ function SettingsPage({
             </div>
           )}
           {settingsTab === 'Notifications' && <NotificationSettings demo={demo} />}
+          {settingsTab === 'Calendar' && <CalendarLink demo={demo} />}
           {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
           {settingsTab === 'WhatsApp templates' && role === 'Admin' && (
             <>
@@ -3713,6 +3996,7 @@ function SettingsPage({
               <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
             </>
           )}
+          {settingsTab === 'Email' && role === 'Admin' && <EmailSettings />}
           {settingsTab === 'Portal listings' && role === 'Admin' && <PortalListingsSettings />}
           {settingsTab === 'Lead capture' && role === 'Admin' && (
             <LeadCaptureSettings teams={teams} onTeamsChanged={onTeamsChanged} />
@@ -3738,6 +4022,8 @@ function SettingsPage({
                 {passwordNotice && <p className="text-xs font-medium">{passwordNotice}</p>}
                 <button className="primary-btn">Email me a reset link</button>
               </form>
+              <SignedInDevices demo={demo} />
+              {role === 'Admin' && <TwoStepSettings demo={demo} />}
             </div>
           )}
         </section>
@@ -3749,15 +4035,19 @@ function SettingsPage({
 export default function App({
   initialSession,
   initialData,
+  initialMfa = null,
   demoLoginEnabled = false,
   firebaseEnabled = false,
 }: {
   initialSession: AppSession | null
   initialData: CRMInitialData | null
+  /** An admin who signed in but hasn't given their two-step code yet. */
+  initialMfa?: MfaPending | null
   demoLoginEnabled?: boolean
   firebaseEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
+  const [mfaPending, setMfaPending] = useState<MfaPending | null>(initialMfa)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(initialData?.teamMembers ?? [])
   const [leads, setLeads] = useState<Lead[]>(initialData?.leads ?? [])
   const [tasks, setTasks] = useState<TaskItem[]>(() => regroupTasks(initialData?.tasks ?? []))
@@ -3770,6 +4060,8 @@ export default function App({
   const [stageRules, setStageRules] = useState<StageRuleSettings>(initialData?.stageRules ?? DEFAULT_STAGE_RULES)
   const [stageHistory, setStageHistory] = useState<StageChange[]>(initialData?.stageHistory ?? [])
   const [targets, setTargets] = useState<TargetItem[]>(initialData?.targets ?? [])
+  /** Won/lost leads older than the window, left on the server (Leads → Older closed). */
+  const [olderClosed, setOlderClosed] = useState(initialData?.olderClosedLeads ?? 0)
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3836,6 +4128,7 @@ export default function App({
     setStageRules(result.data.stageRules)
     setStageHistory(result.data.stageHistory)
     setTargets(result.data.targets)
+    setOlderClosed(result.data.olderClosedLeads)
     return true
   }, [session])
 
@@ -3980,6 +4273,40 @@ export default function App({
     [deals, visibleLeads, role, session],
   )
   const selected = selectedId != null ? (visibleLeads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
+
+  /**
+   * Makes sure a lead is in the screen's list: older closed leads are not loaded
+   * up front, so one opened from a deal, task or the Older closed tab is fetched.
+   */
+  const ensureLead = useCallback(
+    async (target: Lead | string | number) => {
+      const id = typeof target === 'object' ? target.id : target
+      if (leads.some((lead) => sameId(lead.id, id))) return true
+      if (typeof target === 'object') {
+        setLeads((items) => (items.some((item) => sameId(item.id, id)) ? items : [...items, target]))
+        return true
+      }
+      const result = await loadLeadAction(String(id))
+      if (!result.ok) return false
+      setLeads((items) => (items.some((item) => sameId(item.id, result.data.id)) ? items : [...items, result.data]))
+      return true
+    },
+    [leads],
+  )
+  // A lead opened by id that isn't loaded yet (an older closed one): fetch it.
+  useEffect(() => {
+    if (selectedId == null || !session || leads.some((lead) => sameId(lead.id, selectedId))) return
+    let live = true
+    void ensureLead(selectedId).then((found) => {
+      if (live && !found) {
+        showNotice('This lead is no longer available to you')
+        setSelectedId(null)
+      }
+    })
+    return () => {
+      live = false
+    }
+  }, [selectedId, session, leads, ensureLead])
   const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
@@ -4100,6 +4427,19 @@ export default function App({
     )
   }
 
+  /** Archives the leads ticked on the Leads page. */
+  const archiveMany = async (ids: Array<string | number>) => {
+    const result = await archiveLeadsAction(ids.map(String))
+    if (!result.ok) return showNotice(result.error)
+    const done = new Set(result.data)
+    setLeads((items) => items.filter((item) => !done.has(String(item.id))))
+    setTasks((items) =>
+      items.map((task) => (task.leadId != null && done.has(String(task.leadId)) ? { ...task, lead: 'General', leadId: null } : task)),
+    )
+    const skipped = ids.length - done.size
+    showNotice(`${done.size} lead${done.size === 1 ? '' : 's'} archived${skipped ? ` · ${skipped} could not be archived` : ''}`)
+  }
+
   const removeArchived = (lead: Lead) => {
     setLeads((items) => items.filter((item) => !sameId(item.id, lead.id)))
     setTasks((items) => items.map((task) => (sameId(task.leadId, lead.id) ? { ...task, lead: 'General', leadId: null } : task)))
@@ -4186,6 +4526,7 @@ export default function App({
     setStageRules(data.stageRules)
     setStageHistory(data.stageHistory)
     setTargets(data.targets)
+    setOlderClosed(data.olderClosedLeads)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -4216,6 +4557,7 @@ export default function App({
     setStageRules(resetDemoStageRules())
     setStageHistory(demoStageHistory(sampleLeads))
     setTargets(demoTargets(team, monthKey()))
+    setOlderClosed(0)
     setTeams(
       tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
     )
@@ -4262,6 +4604,21 @@ export default function App({
     if (tab) setLeadsTab(tab)
   }
 
+  if (!session && mfaPending) {
+    return (
+      <TwoStepSignIn
+        pending={mfaPending}
+        onSignedIn={(data) => {
+          setMfaPending(null)
+          startSession(data)
+        }}
+        onCancel={() => {
+          setMfaPending(null)
+          void fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
+        }}
+      />
+    )
+  }
   if (!session) {
     /** Turns a verified Firebase ID token into an app session. */
     const exchangeToken = async (idToken: string): Promise<LoginFeedback> => {
@@ -4272,7 +4629,8 @@ export default function App({
       })
       const result = (await response.json()) as SignInResult
       if (!result.ok) return result.pending ? { info: result.error } : { error: result.error }
-      startSession(result.data)
+      if ('mfa' in result) setMfaPending({ step: result.mfa, name: result.name })
+      else startSession(result.data)
       return null
     }
     const asFeedback = (error: unknown, fallback: string): LoginFeedback => ({
@@ -4381,6 +4739,8 @@ export default function App({
         onTargetsSaved={setTargets}
         onLeadsMerged={onLeadsMerged}
         onLeadRestored={restoreLead}
+        olderClosed={olderClosed}
+        onEnsureLead={ensureLead}
         dealProps={dealProps}
         pendingChanges={pendingChanges}
         demo={Boolean(session.demo)}
@@ -4499,7 +4859,11 @@ export default function App({
                   currentUserId={session.id}
                   agents={teamMembers}
                   initialTab={leadsTab}
-                  onOpen={(lead) => setSelectedId(lead.id)}
+                  onOpen={(lead) => {
+                    // Older closed leads come from the server page: keep the one opened.
+                    void ensureLead(lead)
+                    setSelectedId(lead.id)
+                  }}
                   onAdd={openAddLead}
                   onBulk={persistBulk}
                   onImported={(message) => {
@@ -4507,6 +4871,8 @@ export default function App({
                     void refresh()
                   }}
                   onRestored={restoreLead}
+                  onBulkArchive={archiveMany}
+                  olderClosed={olderClosed}
                 />
               )}
               {page === 'pipeline' && (
@@ -4555,6 +4921,7 @@ export default function App({
                     activityDaily={activityDaily}
                     role={role}
                     stageHistory={stageHistory}
+                    olderClosed={olderClosed}
                   />
                 </>
               )}

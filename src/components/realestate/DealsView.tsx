@@ -32,6 +32,8 @@ import {
 } from '@/lib/deals'
 import { isoFromDubai } from '@/lib/dubai-time'
 import { formatMoney } from '@/lib/money'
+import { AccountsExport } from './AccountsExport'
+import { DealPayouts, PayoutsPanel } from './Payouts'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
 
 const STAGE_TONE: Record<DealStage, 'blue' | 'amber' | 'green' | 'neutral'> = {
@@ -113,7 +115,8 @@ export function DealsView(props: DealsShared) {
             </option>
           ))}
         </select>
-        <button className={`${btn.primary} ml-auto`} onClick={() => setEditing('new')}>
+        {role !== 'Agent' ? <AccountsExport /> : <span className="ml-auto" />}
+        <button className={btn.primary} onClick={() => setEditing('new')}>
           + New deal
         </button>
       </div>
@@ -165,6 +168,7 @@ export function DealsView(props: DealsShared) {
           </div>
         </section>
       )}
+      <PayoutsPanel deals={deals} role={role} />
       {open && (
         <DealDetail
           {...props}
@@ -417,6 +421,7 @@ export function DealDetail({
               })}
             </ul>
           </section>
+          <DealPayouts deal={deal} role={role} onChanged={replace} notify={notify} />
         </div>
       </Dialog>
       {paymentOpen && (

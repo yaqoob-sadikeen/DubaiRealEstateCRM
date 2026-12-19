@@ -19,7 +19,7 @@ process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = 'test-public-key'
 process.env.VAPID_PRIVATE_KEY = 'test-private-key'
 
 const session = vi.hoisted(() => ({ user: null as DbUser | null }))
-vi.mock('@/lib/app-auth', () => ({ getCurrentAppUser: async () => session.user }))
+vi.mock('@/lib/app-auth', () => ({ getCurrentAppUser: async () => session.user, getSessionState: async () => null }))
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': '10.0.0.4' }),
   cookies: async () => ({ get: () => undefined }),

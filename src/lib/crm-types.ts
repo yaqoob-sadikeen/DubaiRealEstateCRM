@@ -167,6 +167,16 @@ export type DealPayment = {
   reference: string
 }
 
+/** Commission paid to the agent on a deal. */
+export type DealPayout = {
+  id: string
+  amountAED: number
+  paidAt: string
+  reference: string
+  /** Who recorded it. */
+  recordedBy: string
+}
+
 export type DealItem = {
   id: string
   leadId: string
@@ -194,6 +204,8 @@ export type DealItem = {
   notes: string
   createdAt: string
   payments: DealPayment[]
+  /** Commission paid to the agent so far. */
+  payouts: DealPayout[]
   /** Whether the client's KYC checklist is complete. */
   kycComplete: boolean
 }

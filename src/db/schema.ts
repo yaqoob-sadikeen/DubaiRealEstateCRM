@@ -127,6 +127,17 @@ export const users = mysqlTable(
      */
     avatarId: varchar({ length: 36 }),
     avatarType: varchar({ length: 20 }),
+    /**
+     * Two-step sign-in (admins): the authenticator-app secret, encrypted with
+     * MFA_SECRET_KEY (src/lib/mfa.ts). Set but not yet confirmed while
+     * `mfaEnabledAt` is empty.
+     */
+    mfaSecret: varchar({ length: 200 }),
+    mfaEnabledAt: datetime({ mode: 'date', fsp: 3 }),
+    /** SHA-256 hashes of the unused one-time recovery codes. */
+    mfaRecoveryCodes: json().$type<string[]>(),
+    /** The last 30-second step a code was accepted for, so a code works only once. */
+    mfaLastStep: int(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -187,6 +198,8 @@ export const leads = mysqlTable(
     index('leads_follow_up_idx').on(t.nextFollowUp),
     index('leads_agent_idx').on(t.assignedAgentId),
     index('leads_team_idx').on(t.teamId),
+    // The screens load open leads and recently closed ones (src/lib/lead-window.ts).
+    index('leads_stage_updated_idx').on(t.stage, t.updatedAt),
   ],
 )
 
@@ -595,6 +608,54 @@ export const deals = mysqlTable(
   ],
 )
 
+/**
+ * Commission paid to the agent on a deal (one row per payment; a share can be
+ * paid in parts as the company receives its commission). Kept with the deal:
+ * a deal with payouts cannot be deleted, only cancelled.
+ */
+export const commissionPayouts = mysqlTable(
+  'commission_payouts',
+  {
+    id: id(),
+    dealId: ref()
+      .notNull()
+      .references(() => deals.id, { onDelete: 'restrict' }),
+    agentId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    teamId: ref()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'restrict' }),
+    amountAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
+    paidAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    /** e.g. bank transfer reference. */
+    reference: varchar({ length: 80 }),
+    createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('commission_payouts_deal_idx').on(t.dealId),
+    index('commission_payouts_agent_idx').on(t.agentId),
+    index('commission_payouts_paid_idx').on(t.paidAt),
+  ],
+)
+
+/**
+ * A person's private calendar link (viewings they run), for Google, Apple or
+ * Outlook Calendar to subscribe to. Only a SHA-256 hash of the secret is kept.
+ */
+export const calendarFeeds = mysqlTable('calendar_feeds', {
+  id: id(),
+  userId: ref()
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: varchar({ length: 64 }).notNull().unique(),
+  /** When a calendar app last read it. */
+  lastReadAt: datetime({ mode: 'date', fsp: 3 }),
+  createdAt: createdAt(),
+})
+
 /** Know-your-customer checks for a lead (one record per lead). */
 export const kycRecords = mysqlTable('kyc_records', {
   id: id(),
@@ -643,6 +704,33 @@ export const propertyPhotos = mysqlTable(
 )
 
 // ---------------------------------------------------------------------------
+// Signed-in devices
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per sign-in (browser or phone). The session cookie is only accepted
+ * while its row exists, so a device can be signed out from another one
+ * (Settings → Security) or by an admin. Only a SHA-256 hash of the cookie is kept.
+ */
+export const userSessions = mysqlTable(
+  'user_sessions',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sessionHash: varchar({ length: 64 }).notNull().unique(),
+    /** e.g. "Chrome on Windows". */
+    device: varchar({ length: 120 }),
+    ip: varchar({ length: 45 }),
+    lastSeenAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    expiresAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('user_sessions_user_idx').on(t.userId), index('user_sessions_expires_idx').on(t.expiresAt)],
+)
+
+// ---------------------------------------------------------------------------
 // Push notifications
 // ---------------------------------------------------------------------------
 
@@ -662,6 +750,12 @@ export const pushSubscriptions = mysqlTable(
     auth: varchar({ length: 255 }).notNull(),
     /** e.g. "Chrome on Android", shown in Settings. */
     device: varchar({ length: 120 }),
+    /**
+     * The sign-in that last registered this device, so signing that device out
+     * from elsewhere also stops its notifications. Kept (set null) when the
+     * session simply runs out: reminders still arrive between sign-ins.
+     */
+    sessionId: ref().references(() => userSessions.id, { onDelete: 'set null' }),
     lastSentAt: datetime({ mode: 'date', fsp: 3 }),
     createdAt: createdAt(),
   },

@@ -1,8 +1,10 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { OLDER_TAB, RECENT_CLOSED_DAYS } from '@/lib/lead-window'
 import {
+  olderLeadsAction,
   archiveLeadAction,
   deleteLeadPropertyAction,
   saveActivityAction,
@@ -68,6 +70,7 @@ import { BellButton } from '../components/BellButton'
 import { TaskTick } from '../components/TaskTick'
 import { GlassRadio } from '../components/GlassRadio'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
+import { EmailComposer } from '../components/realestate/EmailComposer'
 import { PersonAvatar, ProfilePhotoEditor } from '../components/realestate/ProfilePhoto'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
 import {
@@ -108,6 +111,9 @@ import type { TargetItem } from '@/lib/targets'
 import { TargetsPanel } from '../components/realestate/TargetsPanel'
 import { DuplicateLeads } from '../components/realestate/DuplicateLeads'
 import { ContactButton } from '../components/ContactButton'
+import { CalendarLink } from '../components/realestate/CalendarLink'
+import { SignedInDevices, SignOutEverywhere } from '../components/realestate/SignedInDevices'
+import { TwoStepSettings } from '../components/realestate/TwoStepSettings'
 import { byScore, leadScore, scoreMap, type LeadScore } from '@/lib/lead-score'
 import { LeadScoreBadge } from '../components/realestate/LeadScoreBadge'
 import {
@@ -165,6 +171,10 @@ type MobileAppProps = {
   onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
   /** An archived lead brought back (More → Archived leads). */
   onLeadRestored: (lead: Lead) => void
+  /** Won/lost leads older than the window, left on the server. */
+  olderClosed: number
+  /** Puts a lead in the list (fetching it by id if needed); false when it isn't available. */
+  onEnsureLead: (target: Lead | string | number) => Promise<boolean>
   /** Deals and their shared screen props (from the desktop shell). */
   dealProps: DealsShared
   /** Changes made offline that haven't been sent yet. */
@@ -817,6 +827,7 @@ function MobileLeads({
   openActions,
   moveLead,
   onRefresh,
+  olderClosed,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -824,6 +835,8 @@ function MobileLeads({
   role: Role
   currentUserId: string | number
   filters: LeadFilters
+  /** Won/lost leads older than the window, fetched from the server (the "Older closed" chip). */
+  olderClosed: number
   openLead: (lead: Lead) => void
   openFilters: () => void
   openActions: (lead: Lead) => void
@@ -837,6 +850,28 @@ function MobileLeads({
   const [mode, setMode] = useState<'List' | 'Board' | 'Calendar'>('List')
   const [sort, setSort] = useState<'hot' | 'newest'>('hot')
   const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
+  const older = view === OLDER_TAB
+  const [olderList, setOlderList] = useState<{ leads: Lead[]; total: number; page: number; error?: string } | null>(null)
+  const [olderBusy, setOlderBusy] = useState(false)
+  const loadOlder = useCallback(
+    async (page: number) => {
+      setOlderBusy(true)
+      const result = await olderLeadsAction({ query, stage: filters.stage, source: filters.source, page, pageSize: 20 })
+      setOlderBusy(false)
+      setOlderList((current) =>
+        !result.ok
+          ? { leads: current?.leads ?? [], total: current?.total ?? 0, page, error: result.error }
+          : { leads: page === 1 ? result.data.leads : [...(current?.leads ?? []), ...result.data.leads], total: result.data.total, page },
+      )
+    },
+    [query, filters.stage, filters.source],
+  )
+  // Older closed leads: the first page whenever the search or filters change (after typing pauses).
+  useEffect(() => {
+    if (!older) return
+    const timer = setTimeout(() => void loadOlder(1), query ? 300 : 0)
+    return () => clearTimeout(timer)
+  }, [older, loadOlder, query])
   const touchY = useRef(0)
   const sentinel = useRef<HTMLDivElement>(null)
   const text = query.trim().toLowerCase()
@@ -926,13 +961,36 @@ function MobileLeads({
             </button>
           </div>
           <div className="m-view-chips">
-            {['All', 'My leads', 'Overdue'].map((item) => (
+            {['All', 'My leads', 'Overdue', ...(olderClosed > 0 ? [OLDER_TAB] : [])].map((item) => (
               <button className={view === item ? 'active' : ''} onClick={() => setView(item)} key={item}>
                 {item}
+                {item === OLDER_TAB ? ` (${olderClosed})` : ''}
               </button>
             ))}
           </div>
-          <div className="m-sort-row">
+          {older && (
+            <div className="m-older-leads">
+              <p className="m-swipe-hint">
+                Won and lost leads last changed more than {RECENT_CLOSED_DAYS} days ago, most recently closed first.
+              </p>
+              {olderList?.error && <p className="m-empty text-sm">{olderList.error}</p>}
+              {!olderList && <p className="m-empty py-6 text-center text-sm text-[var(--m-muted)]">Loading older leads…</p>}
+              {olderList && olderList.leads.length === 0 && !olderList.error && (
+                <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">No older leads match.</p>
+              )}
+              <div className="m-lead-list">
+                {(olderList?.leads ?? []).map((lead) => (
+                  <SwipeLeadCard lead={lead} openLead={openLead} openActions={openActions} score={undefined} key={lead.id} />
+                ))}
+              </div>
+              {olderList && olderList.leads.length < olderList.total && (
+                <button className="m-load-more" disabled={olderBusy} onClick={() => void loadOlder(olderList.page + 1)}>
+                  {olderBusy ? 'Loading…' : `Load more older leads (${olderList.total - olderList.leads.length} more)`}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="m-sort-row" hidden={older}>
             <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
             <label className="m-sort">
               <span>Sort</span>
@@ -942,12 +1000,12 @@ function MobileLeads({
               </select>
             </label>
           </div>
-          {filtered.length === 0 && (
+          {filtered.length === 0 && !older && (
             <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">
               {leads.length === 0 ? 'No leads yet. Tap + to add one.' : 'No leads match.'}
             </p>
           )}
-          <div className="m-lead-list">
+          <div className="m-lead-list" hidden={older}>
             {filtered.slice(0, visible).map((lead) => (
               <SwipeLeadCard
                 lead={lead}
@@ -958,7 +1016,7 @@ function MobileLeads({
               />
             ))}
           </div>
-          {visible < filtered.length && (
+          {visible < filtered.length && !older && (
             <button className="m-load-more" onClick={() => setVisible((count) => count + 15)}>
               Load more leads ({filtered.length - visible} more)
             </button>
@@ -1023,6 +1081,7 @@ function MobileLeadDetail({
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Overview')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
   const [sheet, setSheet] = useState<'log' | 'edit' | 'followup' | 'lost' | 'property' | null>(null)
   const [logType, setLogType] = useState<ActivityKind>('call')
   const [property, setProperty] = useState<LeadProperty | null>(null)
@@ -1109,6 +1168,7 @@ function MobileLeadDetail({
         <div className="m-detail-contact">
           <ContactButton kind="call" label="Call" href={telLink(lead)} onClick={() => rememberCall(lead)} />
           <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
+          {lead.email.trim() && <ContactButton kind="email" label="Email" onClick={() => setEmailOpen(true)} />}
         </div>
       </header>
       <div className="m-segmented" role="tablist">
@@ -1488,6 +1548,25 @@ function MobileLeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
+          }}
+        />
+      )}
+      {emailOpen && (
+        <EmailComposer
+          lead={lead}
+          agentName={userName}
+          onClose={() => setEmailOpen(false)}
           onLogged={(activity, automation) => {
             setDetail((current) =>
               current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
@@ -1941,6 +2020,9 @@ function MobileTeam({
                 Save profile
               </button>
             )}
+            {role === 'Admin' && !sameId(selected.id, currentUserId) && (
+              <SignOutEverywhere memberId={selected.id} name={selected.name} className="m-secondary" />
+            )}
           </div>
         </BottomSheet>
       )}
@@ -2009,10 +2091,12 @@ function MobileSettings({
   userEmail,
   notify,
   demo,
+  role,
 }: {
   userEmail: string
   notify: (message: string) => void
   demo: boolean
+  role: Role
 }) {
   const [theme, setTheme] = useState<'Light' | 'Dark' | 'System'>(
     () => (localStorage.getItem('svish-theme') as 'Light' | 'Dark' | 'System') || 'System',
@@ -2039,6 +2123,12 @@ function MobileSettings({
         <h2>NOTIFICATIONS</h2>
         <div className="m-settings-card">
           <NotificationSettings demo={demo} />
+        </div>
+      </section>
+      <section className="m-settings-block">
+        <h2>CALENDAR</h2>
+        <div className="m-settings-card">
+          <CalendarLink demo={demo} />
         </div>
       </section>
       <section className="m-settings-block">
@@ -2073,6 +2163,14 @@ function MobileSettings({
             </form>
           )}
         </div>
+        <div className="m-settings-card mt-2">
+          <SignedInDevices demo={demo} />
+        </div>
+        {role === 'Admin' && (
+          <div className="m-settings-card mt-2">
+            <TwoStepSettings demo={demo} />
+          </div>
+        )}
       </section>
       <section className="m-settings-block">
         <h2>ABOUT</h2>
@@ -2794,6 +2892,8 @@ export default function MobileApp({
   onTargetsSaved,
   onLeadsMerged,
   onLeadRestored,
+  olderClosed,
+  onEnsureLead,
   dealProps: sharedDealProps,
   pendingChanges,
   demo,
@@ -2910,7 +3010,14 @@ export default function MobileApp({
     if (leads.some((lead) => sameId(lead.id, id))) {
       setFeature(null)
       setSelectedId(id)
-    } else notify('This lead is no longer available to you')
+      return
+    }
+    // An older closed lead (not loaded up front): fetch it first.
+    void onEnsureLead(id).then((found) => {
+      if (!found) return notify('This lead is no longer available to you')
+      setFeature(null)
+      setSelectedId(id)
+    })
   }
   const toggleTask = async (task: TaskItem) => {
     setTasks((items) =>
@@ -3015,6 +3122,7 @@ export default function MobileApp({
             onStageRulesSaved,
             stageHistory,
             onLeadRestored,
+            olderClosed,
           }}
         />
         {callSheet}
@@ -3172,7 +3280,11 @@ export default function MobileApp({
             role={role}
             currentUserId={userId}
             filters={filters}
-            openLead={(lead) => setSelectedId(lead.id)}
+            olderClosed={olderClosed}
+            openLead={(lead) => {
+              void onEnsureLead(lead)
+              setSelectedId(lead.id)
+            }}
             openFilters={() => setSheet('filters')}
             openActions={(lead) => {
               setActionLead(lead)
@@ -3217,7 +3329,7 @@ export default function MobileApp({
             notify={notify}
           />
         )}
-        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} />}
+        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} role={role} />}
         {page === 'more' && (
           <MobileMore
             role={role}

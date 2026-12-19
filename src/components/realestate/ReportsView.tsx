@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Lead, Role } from '@/data/mockData'
 import type { DailyCount, DealItem, ViewingItem } from '@/lib/crm-types'
 import { commissionSummary } from '@/lib/deals'
@@ -19,6 +19,8 @@ import {
   type ReportPeriod,
 } from '@/lib/reports'
 import { OPEN_PIPELINE, STALL_DAYS, stageTimeReport, type StageChange } from '@/lib/stage-time'
+import { reportLeadsAction } from '@/lib/crm-actions'
+import { periodNeedsOlderLeads } from '@/lib/lead-window'
 
 /** Real reports from the leads, viewings and deals this person may see. */
 export function ReportsView({
@@ -28,6 +30,7 @@ export function ReportsView({
   activityDaily,
   role,
   stageHistory = [],
+  olderClosed = 0,
 }: {
   leads: Lead[]
   viewings: ViewingItem[]
@@ -36,11 +39,34 @@ export function ReportsView({
   role: Role
   /** Stage changes (from the audit log), for "Time in each stage". */
   stageHistory?: StageChange[]
+  /** Won/lost leads not loaded up front; long periods fetch the ones they need. */
+  olderClosed?: number
 }) {
   const [period, setPeriod] = useState<ReportPeriod>('month')
+  // Older closed leads for "This year" / "All time", fetched once per period.
+  const [older, setOlder] = useState<Partial<Record<ReportPeriod, Lead[]>>>({})
+  const [olderError, setOlderError] = useState('')
+  const needsOlder = olderClosed > 0 && periodNeedsOlderLeads(periodStart(period))
+  const loadingOlder = needsOlder && !older[period]
+  useEffect(() => {
+    if (!needsOlder || older[period]) return
+    let live = true
+    const from = periodStart(period)
+    void reportLeadsAction(from ? from.toISOString() : null).then((result) => {
+      if (!live) return
+      if (result.ok) setOlder((current) => ({ ...current, [period]: result.data }))
+      else setOlderError(result.error)
+    })
+    return () => {
+      live = false
+    }
+  }, [needsOlder, older, period])
   const report = useMemo(() => {
     const from = periodStart(period)
-    const periodLeads = leadsInPeriod(leads, from)
+    const extra = (needsOlder && older[period]) || []
+    const known = new Set(leads.map((lead) => String(lead.id)))
+    const allLeads = extra.length ? [...leads, ...extra.filter((lead) => !known.has(String(lead.id)))] : leads
+    const periodLeads = leadsInPeriod(allLeads, from)
     const fromKey = from ? dubaiDayKey(from) : ''
     return {
       periodLeads,
@@ -53,7 +79,7 @@ export function ReportsView({
       activities: activityDaily.filter((day) => day.date >= fromKey).reduce((sum, day) => sum + day.count, 0),
       stageTime: stageTimeReport(periodLeads, stageHistory),
     }
-  }, [period, leads, viewings, deals, activityDaily, stageHistory])
+  }, [period, leads, viewings, deals, activityDaily, stageHistory, needsOlder, older])
   const won = report.periodLeads.filter((lead) => lead.stage === 'Won').length
   const total = report.periodLeads.length
   const maxLost = Math.max(1, ...report.lost.map((row) => row.count))
@@ -75,6 +101,11 @@ export function ReportsView({
           </button>
         ))}
       </div>
+      {(loadingOlder || olderError) && (
+        <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]" role="status">
+          {olderError || 'Loading older won and lost leads for this period…'}
+        </p>
+      )}
       {period !== 'all' && (
         <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]">
           {period === 'month' || period === '30d' ? 'Activity counts cover up to the last 90 days. ' : ''}

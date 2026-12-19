@@ -1,7 +1,7 @@
 // Signs in as each test person through the real Firebase email/password flow
 // and the app's /api/app-auth/session route, then checks what they can see.
 // Run from the project folder: node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, nextTotpCode, TEST_RECOVERY_CODE } = require('./lib.cjs')
 assertLocalDatabase()
 const DOMAIN = 'svish-test.example.com'
 const PASSWORD = 'Test-Passw0rd-' + 'svish'
@@ -30,15 +30,28 @@ async function idTokenFor(key) {
   return json.idToken
 }
 
-async function session(key) {
+const cookieOf = (res, name) =>
+  (res.headers.getSetCookie?.() ?? [res.headers.get('set-cookie') || '']).map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1) ?? ''
+
+/** The password step only (admins stop at the two-step code). */
+async function firstStep(key) {
   const res = await fetch(`${BASE}/api/app-auth/session`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken: await idTokenFor(key) }),
   })
-  const json = await res.json()
-  const cookie = (res.headers.get('set-cookie') || '').split(';')[0]
-  return { status: res.status, json, cookie }
+  return { status: res.status, json: await res.json(), cookie: cookieOf(res, 'fb-session') }
+}
+
+const mfa = (cookie, body) =>
+  fetch(`${BASE}/api/app-auth/mfa`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) })
+
+/** Signs in fully: for the admin, also the two-step code. */
+async function session(key) {
+  const first = await firstStep(key)
+  if (!first.json.ok || !first.json.mfa) return first
+  const res = await mfa(first.cookie, { action: 'verify', code: await nextTotpCode(`${key.toLowerCase()}@${DOMAIN}`) })
+  return { status: res.status, json: await res.json(), cookie: `${first.cookie}; ${cookieOf(res, 'svish-mfa')}` }
 }
 
 const expectations = {
@@ -90,6 +103,35 @@ const expectations = {
     }
     check(`${key}: session cookie is httpOnly`, /fb-session=/.test(cookie))
   }
+
+  // ---- Two-step sign-in (admins) ----
+  const adminFirst = await firstStep('admin')
+  check('admin: the password step asks for a two-step code', adminFirst.json.ok && adminFirst.json.mfa === 'verify' && !adminFirst.json.data, JSON.stringify(adminFirst.json).slice(0, 120))
+  const halfPage = await fetch(`${BASE}/`, { headers: { cookie: adminFirst.cookie } }).then((r) => r.text())
+  check('admin: no client data before the code', !halfPage.includes('Test Lead') && halfPage.includes('Two-step'), halfPage.slice(0, 80))
+  const halfDoc = await fetch(`${BASE}/api/documents/00000000-0000-0000-0000-000000000000`, { headers: { cookie: adminFirst.cookie } })
+  check('admin: documents refused before the code', halfDoc.status === 401, String(halfDoc.status))
+  const wrong = await mfa(adminFirst.cookie, { action: 'verify', code: '000000' })
+  check('admin: a wrong code is refused', wrong.status === 400)
+  const goodCode = await nextTotpCode(`admin@${DOMAIN}`)
+  const good = await mfa(adminFirst.cookie, { action: 'verify', code: goodCode })
+  const goodJson = await good.json()
+  const fullCookie = `${adminFirst.cookie}; ${cookieOf(good, 'svish-mfa')}`
+  check('admin: the right code signs in with data', good.ok && goodJson.data?.leads?.some((l) => l.name === 'Test Lead B'))
+  const fullPage = await fetch(`${BASE}/`, { headers: { cookie: fullCookie } }).then((r) => r.text())
+  check('admin: after the code the page shows data', fullPage.includes('Test Lead B'))
+  const second = await firstStep('admin')
+  const replay = await mfa(second.cookie, { action: 'verify', code: goodCode })
+  check('admin: the same code cannot be used twice', replay.status === 400, String(replay.status))
+  const borrowed = await fetch(`${BASE}/`, { headers: { cookie: `${second.cookie}; ${cookieOf(good, 'svish-mfa')}` } }).then((r) => r.text())
+  check('admin: a code cookie from another session does not work', !borrowed.includes('Test Lead B'))
+  const recovery = await mfa(second.cookie, { action: 'verify', code: TEST_RECOVERY_CODE })
+  check('admin: a recovery code works', recovery.ok && (await recovery.json()).recoveryLeft === 0)
+  const third = await firstStep('admin')
+  const recoveryAgain = await mfa(third.cookie, { action: 'verify', code: TEST_RECOVERY_CODE })
+  check('admin: a recovery code works only once', recoveryAgain.status === 400)
+  const managerFirst = await firstStep('managerA')
+  check('managers sign in without a code', managerFirst.json.ok && !managerFirst.json.mfa && Boolean(managerFirst.json.data))
 
   // A task on a lead the agent can't open must not reveal that lead's name.
   const agentTasks = (await session('agentA1')).json.data.tasks

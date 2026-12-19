@@ -9,7 +9,7 @@
 // so on Windows the agent uses Microsoft Edge with its own profile, in a window
 // placed off-screen. Windows may briefly show the test notifications. Elsewhere
 // the real-push checks are skipped.
-const { BASE, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const os = require('os')
@@ -51,6 +51,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`)
   }
   /** Notifications the service worker is showing right now. */
   const shown = (page) =>

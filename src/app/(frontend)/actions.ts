@@ -26,6 +26,7 @@ import {
   viewings,
   VIEWING_STATUSES,
   type DbUser,
+  pushSubscriptions,
 } from '@/db/schema'
 import {
   isAdmin,
@@ -84,6 +85,7 @@ import {
 import { hashKey } from '@/lib/integration-keys'
 import { logError } from '@/lib/log'
 import { phoneKey } from '@/lib/phone'
+import { endSessions } from '@/lib/sessions'
 import { applyStageEvent } from '@/lib/stage-automation'
 import { activityEvent, type LeadAutomation } from '@/lib/stage-rules'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
@@ -925,6 +927,11 @@ export async function updateStaffAction(
       }
       await tx.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
     })
+    if (member.active && !active) {
+      // Deactivated: off every device now, and no more notifications.
+      await endSessions({ userId: member.id })
+      await db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, member.id))
+    }
     const changes = diff(member, { role, active, teamId }, ['role', 'active', 'teamId'])
     if (Object.keys(changes).length) {
       await audit({

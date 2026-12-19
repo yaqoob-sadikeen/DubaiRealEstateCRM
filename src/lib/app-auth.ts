@@ -1,15 +1,17 @@
 import 'server-only'
 
-import { eq } from 'drizzle-orm'
+import { and, eq, gt } from 'drizzle-orm'
 import { cookies } from 'next/headers'
 import { cache } from 'react'
 import { db } from '@/db'
-import { users, type DbUser } from '@/db/schema'
+import { users, userSessions, type DbUser } from '@/db/schema'
 import {
   FIREBASE_SESSION_COOKIE,
   isFirebaseServerConfigured,
   verifyAppSession,
 } from '@/lib/firebase-admin'
+import { MFA_COOKIE, mfaStateFor, type MfaState } from '@/lib/mfa'
+import { hashSession, touchSession } from '@/lib/sessions'
 
 /** Options for the httpOnly session cookie set after a Firebase sign-in. */
 export const sessionCookieOptions = {
@@ -62,18 +64,51 @@ export async function createPendingStaff(uid: string, name: string, email: strin
 }
 
 /**
- * The signed-in, active staff member for this request, or null. Cached per
- * request so pages and actions can call it freely.
+ * The signed-in, active staff member for this request and whether they still
+ * owe the two-step code (admins: src/lib/mfa.ts), or null. The session must
+ * still be on record (user_sessions: src/lib/sessions.ts), so a device signed
+ * out from elsewhere stops working at once. Cached per request.
+ */
+export const getSessionState = cache(
+  async (): Promise<{ user: DbUser; mfa: MfaState; sessionCookie: string; sessionId: string } | null> => {
+    const jar = await cookies()
+    const sessionCookie = jar.get(FIREBASE_SESSION_COOKIE)?.value
+    if (!sessionCookie || !isFirebaseServerConfigured()) return null
+    try {
+      // Also rejects sessions revoked in Firebase or disabled accounts.
+      const decoded = await verifyAppSession(sessionCookie)
+      const [row] = await db
+        .select({ user: users, session: userSessions })
+        .from(userSessions)
+        .innerJoin(users, eq(users.id, userSessions.userId))
+        .where(
+          and(
+            eq(userSessions.sessionHash, hashSession(sessionCookie)),
+            eq(users.firebaseUid, decoded.uid),
+            gt(userSessions.expiresAt, new Date()),
+          ),
+        )
+        .limit(1)
+      if (!row || !row.user.active) return null
+      void touchSession(row.session)
+      return {
+        user: row.user,
+        mfa: mfaStateFor(row.user, sessionCookie, jar.get(MFA_COOKIE)?.value),
+        sessionCookie,
+        sessionId: row.session.id,
+      }
+    } catch {
+      return null
+    }
+  },
+)
+
+/**
+ * The signed-in, active staff member for this request, or null — also null for
+ * an admin who hasn't given their two-step code yet, so no data reaches them.
+ * Cached per request so pages and actions can call it freely.
  */
 export const getCurrentAppUser = cache(async (): Promise<DbUser | null> => {
-  const sessionCookie = (await cookies()).get(FIREBASE_SESSION_COOKIE)?.value
-  if (!sessionCookie || !isFirebaseServerConfigured()) return null
-  try {
-    // Also rejects sessions revoked at sign-out or disabled in Firebase.
-    const decoded = await verifyAppSession(sessionCookie)
-    const [user] = await db.select().from(users).where(eq(users.firebaseUid, decoded.uid)).limit(1)
-    return user && user.active ? user : null
-  } catch {
-    return null
-  }
+  const state = await getSessionState()
+  return state && state.mfa === 'ok' ? state.user : null
 })

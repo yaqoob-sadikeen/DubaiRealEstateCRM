@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
 import { ArchivedLeads } from '../components/realestate/ArchivedLeads'
+import { EmailSettings } from '../components/realestate/EmailSettings'
 import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from '../components/realestate/AdminSettings'
 import { DealsView, type DealsShared } from '../components/realestate/DealsView'
 import { PersonAvatar } from '../components/realestate/ProfilePhoto'
@@ -34,6 +35,7 @@ export type FeatureKey =
   | 'properties'
   | 'audit'
   | 'templates'
+  | 'email'
   | 'leadcapture'
   | 'portals'
   | 'stages'
@@ -48,6 +50,7 @@ const featureTitles: Record<FeatureKey, string> = {
   properties: 'Properties',
   audit: 'Audit log',
   templates: 'WhatsApp templates',
+  email: 'Email',
   leadcapture: 'Lead capture',
   portals: 'Portal listings',
   stages: 'Automatic stages',
@@ -100,6 +103,7 @@ export function MobileMore({
             title: 'ADMIN',
             items: [
               ['templates', 'WhatsApp templates', 'message'],
+              ['email', 'Email', 'message'],
               ['leadcapture', 'Lead capture', 'upload'],
               ['portals', 'Portal listings', 'building'],
               ['audit', 'Audit log', 'lock'],
@@ -167,6 +171,7 @@ export type FeatureContext = {
   onStageRulesSaved: (rules: StageRuleSettings) => void
   stageHistory: StageChange[]
   onLeadRestored: (lead: Lead) => void
+  olderClosed: number
 }
 
 export function FeaturePage({
@@ -231,6 +236,7 @@ export function FeaturePage({
             activityDaily={activityDaily}
             role={role}
             stageHistory={context.stageHistory}
+            olderClosed={context.olderClosed}
           />
         )}
         {feature === 'deals' && <DealsView {...context.deals} />}
@@ -270,6 +276,11 @@ export function FeaturePage({
           <section className="m-card p-4">
             <WhatsAppConnection />
             <TemplatesEditor templates={context.templates} onSaved={context.setTemplates} />
+          </section>
+        )}
+        {feature === 'email' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <EmailSettings />
           </section>
         )}
         {feature === 'portals' && role === 'Admin' && (
