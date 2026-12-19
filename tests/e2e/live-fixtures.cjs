@@ -1,6 +1,6 @@
 // Test fixtures for the MySQL backend: `setup` or `teardown`.
 // Run from the project folder with: node --env-file=.env.local <this file> setup
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, sealMfaSecret, TEST_MFA_SECRET, TEST_RECOVERY_CODE, recoveryHash } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -46,13 +46,13 @@ async function teardown() {
   if (teamIds.length) {
     // Deals first (they reference leads); their payments and KYC records go with them.
     await db.query('DELETE FROM kyc_records WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
-    for (const table of ['deals', 'viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
+    for (const table of ['commission_payouts', 'deals', 'viewings', 'integration_keys', 'crm_tasks', 'activities', 'protected_documents', 'booking_payments']) {
       await db.query(`DELETE FROM ${table} WHERE team_id IN (?)`, [teamIds])
     }
-    await db.query('DELETE FROM private_notes WHERE lead_id IN (SELECT id FROM leads WHERE team_id IN (?))', [teamIds])
     await db.query('DELETE FROM leads WHERE team_id IN (?)', [teamIds])
   }
   if (userIds.length) {
+    await db.query('DELETE FROM portal_feeds WHERE created_by_id IN (?)', [userIds])
     await db.query('DELETE FROM crm_tasks WHERE assignee_id IN (?)', [userIds])
     await db.query('DELETE FROM users WHERE id IN (?)', [userIds])
   }
@@ -84,6 +84,13 @@ async function setup() {
       [ids[key], emailOf(key), `Test ${key}`, p.role, team[p.team], p.active !== false, '["English"]'],
     )
   }
+  // The test admin has two-step sign-in on, with a known key and recovery code (lib.cjs).
+  await db.query('UPDATE users SET mfa_secret = ?, mfa_enabled_at = ?, mfa_recovery_codes = ? WHERE id = ?', [
+    sealMfaSecret(TEST_MFA_SECRET),
+    new Date(),
+    JSON.stringify([recoveryHash(TEST_RECOVERY_CODE)]),
+    ids.admin,
+  ])
   const lead = async (name, teamKey, agentKey) => {
     const id = randomUUID()
     await db.query(
@@ -95,7 +102,7 @@ async function setup() {
   const leads = {
     L1: await lead('Test Lead A1', 'A', 'agentA1'),
     L2: await lead('Test Lead A2', 'A', 'agentA2'),
-    L3: await lead('Test Lead A-unassigned', 'A', null),
+    L3: await lead('Test Lead A-manager', 'A', 'managerA'),
     L4: await lead('Test Lead B', 'B', 'agentB'),
   }
   const task = (title, teamKey, assignee, leadId) =>

@@ -85,7 +85,6 @@ describe.skipIf(!enabled)('Phase 3 with a real database', () => {
       'properties',
       'lead_properties',
       'activities',
-      'private_notes',
       'crm_tasks',
       'protected_documents',
       'booking_payments',
@@ -140,7 +139,7 @@ describe.skipIf(!enabled)('Phase 3 with a real database', () => {
   const leadRow = async (id: string) => (await db.select().from(schema.leads).where(eq(schema.leads.id, id)))[0]
   const propertyRow = async (id: string) => (await db.select().from(schema.properties).where(eq(schema.properties.id, id)))[0]
 
-  it('creates a deal with standard commission for agents, moving the lead and reserving the property', async () => {
+  it('creates a deal with standard commission for agents, winning the lead and reserving the property', async () => {
     const leadId = await leadOf('agentA1')
     const propertyId = await propertyAs('managerA')
     as('agentA1')
@@ -164,9 +163,9 @@ describe.skipIf(!enabled)('Phase 3 with a real database', () => {
       teamId: teams.A,
       propertyTitle: 'Marina Vista 1204',
     })
-    expect(result.data.lead?.stage).toBe('Negotiation')
+    expect(result.data.lead?.stage).toBe('Won')
     expect(result.data.property).toEqual({ id: propertyId, status: 'reserved' })
-    expect((await leadRow(leadId)).stage).toBe('negotiation')
+    expect((await leadRow(leadId)).stage).toBe('won')
     expect((await propertyRow(propertyId)).status).toBe('reserved')
     const log = await db.select().from(schema.auditLog).where(eq(schema.auditLog.action, 'deal.create'))
     expect(log).toHaveLength(1)
@@ -210,7 +209,8 @@ describe.skipIf(!enabled)('Phase 3 with a real database', () => {
     if (!done.ok) throw new Error(done.error)
     expect(done.data.deal).toMatchObject({ stage: 'completed', commissionAED: 80_000, agentSharePct: 40, commissionReceivedAED: 80_000 })
     expect(done.data.deal.closedAt).not.toBeNull()
-    expect(done.data.lead?.stage).toBe('Won')
+    expect(done.data.lead).toBeNull() // already Won since the deal was created
+    expect((await leadRow(leadId)).stage).toBe('won')
     expect((await propertyRow(propertyId)).status).toBe('sold')
     const updates = await db.select().from(schema.auditLog).where(eq(schema.auditLog.action, 'deal.update'))
     expect(updates[0].changes).toMatchObject({ stage: ['reserved', 'completed'], commissionPct: [5, 4] })

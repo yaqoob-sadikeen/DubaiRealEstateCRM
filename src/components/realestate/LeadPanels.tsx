@@ -16,6 +16,7 @@ import {
 import { addDaysToKey, dubaiDayKey, formatDateTime, isPast } from '@/lib/dubai-time'
 import { matchPropertiesForLead, propertySummary } from '@/lib/matching'
 import { formatMoney } from '@/lib/money'
+import { withAutomation, withStageNotice } from '@/lib/stage-rules'
 import { btn, ErrorText, inputClass, Pill } from './ui'
 import { WhatsAppComposer } from './WhatsAppComposer'
 
@@ -155,6 +156,7 @@ export function ViewingsPanel({
   const [confirming, setConfirming] = useState<ViewingItem | null>(null)
   const [finishing, setFinishing] = useState<ViewingItem | null>(null)
   const [outcome, setOutcome] = useState('')
+  const [offer, setOffer] = useState(false)
 
   const matching = matchPropertiesForLead(lead, properties, 10).map((match) => match.item)
   const others = properties.filter((p) => p.status === 'available' && !matching.some((m) => m.id === p.id))
@@ -175,8 +177,8 @@ export function ViewingsPanel({
       location: result.data.viewing.location || location || (property ? `${property.title}, ${property.area}` : ''),
     }
     setViewings((items) => [...items, viewing])
+    // The server says whether the lead moved to Viewing (that rule can be off).
     if (result.data.lead) onLeadChanged(result.data.lead)
-    else if (['New', 'Contacted', 'Qualified'].includes(lead.stage)) onLeadChanged({ ...lead, stage: 'Viewing' })
     setOpen(false)
     setError('')
     setLocation('')
@@ -185,11 +187,13 @@ export function ViewingsPanel({
     setConfirming(viewing)
   }
 
-  const update = async (viewing: ViewingItem, status: ViewingStatus, text = '') => {
-    const result = await updateViewingAction(viewing.id, { status, outcome: text })
+  const update = async (viewing: ViewingItem, status: ViewingStatus, text = '', makingOffer = false) => {
+    const result = await updateViewingAction(viewing.id, { status, outcome: text, offer: makingOffer })
     if (!result.ok) return notify(result.error)
-    setViewings((items) => items.map((item) => (item.id === viewing.id ? { ...item, ...result.data } : item)))
-    notify(`Viewing marked ${VIEWING_STATUS_LABELS[status].toLowerCase()}`)
+    const { automation, ...changes } = result.data
+    setViewings((items) => items.map((item) => (item.id === viewing.id ? { ...item, ...changes } : item)))
+    if (automation?.stage || automation?.missedCalls !== undefined) onLeadChanged(withAutomation(lead, automation))
+    notify(withStageNotice(`Viewing marked ${VIEWING_STATUS_LABELS[status].toLowerCase()}`, automation))
   }
 
   return (
@@ -282,6 +286,7 @@ export function ViewingsPanel({
                   onClick={() => {
                     setFinishing(viewing)
                     setOutcome('')
+                    setOffer(false)
                   }}
                 >
                   Completed
@@ -303,11 +308,15 @@ export function ViewingsPanel({
                   onChange={(e) => setOutcome(e.target.value)}
                   aria-label="Viewing feedback"
                 />
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={offer} onChange={(e) => setOffer(e.target.checked)} />
+                  Client is making an offer
+                </label>
                 <div className="flex gap-2">
                   <button
                     className={btn.primary}
                     onClick={async () => {
-                      await update(viewing, 'completed', outcome)
+                      await update(viewing, 'completed', outcome, offer)
                       setFinishing(null)
                     }}
                   >

@@ -50,6 +50,7 @@ const TTL_SECONDS: Record<NotificationKind | 'test', number> = {
   reminders: 60 * 60,
   assignments: 24 * 60 * 60,
   summary: 3 * 60 * 60,
+  messages: 6 * 60 * 60,
   test: 10 * 60,
 }
 

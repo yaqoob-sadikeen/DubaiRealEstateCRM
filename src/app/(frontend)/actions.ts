@@ -1,7 +1,7 @@
 'use server'
 
 import { randomBytes } from 'crypto'
-import { and, asc, desc, eq, inArray, isNull, like, lt, ne, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   ACTIVITY_TYPES,
@@ -14,7 +14,6 @@ import {
   leadProperties,
   leads,
   messageTemplates,
-  privateNotes,
   properties,
   propertyPhotos,
   PROPERTY_MARKETS,
@@ -27,6 +26,7 @@ import {
   viewings,
   VIEWING_STATUSES,
   type DbUser,
+  pushSubscriptions,
 } from '@/db/schema'
 import {
   isAdmin,
@@ -64,12 +64,12 @@ import type {
   LeadDetailData,
   LeadDocument,
   LeadProperty,
-  PrivateNote,
   PropertyItem,
   TemplateItem,
   ViewingItem,
 } from '@/lib/crm-types'
-import { pickAgentForTeam } from '@/lib/assignment'
+import { fallbackOwnerForTeam, pickAgentForTeam } from '@/lib/assignment'
+import { createTeamFor, leaveTeam, managerOfTeam, moveLeadsToTeam } from '@/lib/team-structure'
 import { messages } from '@/lib/notifications'
 import { pushLater, sendPush } from '@/lib/push'
 import { audit, diff } from '@/lib/audit'
@@ -85,6 +85,9 @@ import {
 import { hashKey } from '@/lib/integration-keys'
 import { logError } from '@/lib/log'
 import { phoneKey } from '@/lib/phone'
+import { endSessions } from '@/lib/sessions'
+import { applyStageEvent } from '@/lib/stage-automation'
+import { activityEvent, type LeadAutomation } from '@/lib/stage-rules'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
 import type { Lead, Role, TeamMember } from '@/data/mockData'
 
@@ -106,15 +109,29 @@ const AUDITED_LEAD_FIELDS = [
 ] as const satisfies readonly (keyof typeof leads.$inferSelect)[]
 
 /** The active agent with this id that the current user is allowed to assign. */
+/**
+ * Someone this person may give a lead to: an active manager or agent in a team,
+ * among the colleagues they can see. Admins never own leads.
+ */
 async function resolveAgent(user: DbUser, agentId: unknown) {
   if (!isUuid(agentId)) return undefined
   const [agent] = await db
     .select()
     .from(users)
-    .where(and(eq(users.id, agentId), eq(users.role, 'agent'), eq(users.active, true), userScope(user)))
+    .where(
+      and(
+        eq(users.id, agentId),
+        eq(users.active, true),
+        inArray(users.role, ['agent', 'manager']),
+        isNotNull(users.teamId),
+        userScope(user),
+      ),
+    )
     .limit(1)
   return agent
 }
+
+const CHOOSE_OWNER = 'Choose a manager or agent to own this lead.'
 
 /** The lead as the screens show it, freshly read back from the database. */
 async function readLead(user: DbUser, leadId: string) {
@@ -173,29 +190,39 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const isNew = typeof input.id !== 'string' || input.id.startsWith('new-')
     const existing = isNew ? undefined : await findLeadInScope(user, input.id)
     if (!isNew && !existing) return fail('This lead no longer exists or you no longer have access to it.')
-
-    let agent: DbUser | undefined
-    if (input.agentId != null && input.agentId !== '') {
-      agent = await resolveAgent(user, input.agentId)
-      if (!agent) return fail('Choose an active agent from your team.')
-    } else if (user.role === 'agent') {
-      // Agents only see leads assigned to them, so their leads stay with them.
-      agent = user
+    // A lead is won by converting it into a deal, which records the sale at the same time.
+    if (values.stage === 'won' && existing?.stage !== 'won') {
+      return fail('Use “Convert to deal” to mark a lead as won.')
     }
 
-    // Admins may file leads under any team (taken from the agent when there is one);
-    // everyone else works inside their own team.
-    const team = isAdmin(user)
-      ? (agent?.teamId ?? existing?.teamId ?? (isUuid(input.teamId) ? input.teamId : null) ?? user.teamId)
-      : user.teamId
-    if (!team) return fail('A lead must belong to a team. Select an agent first.')
-    if (agent && agent.teamId !== team) return fail('That agent belongs to a different team.')
+    // Every lead has an owner, a manager or an agent: the person chosen, or else
+    // whoever saves it. Admins never own leads, so they always choose someone.
+    const picked = input.agentId != null && input.agentId !== '' ? String(input.agentId) : null
+    let agent: DbUser | undefined
+    if (picked && picked === existing?.assignedAgentId) {
+      ;[agent] = await db.select().from(users).where(eq(users.id, picked)).limit(1)
+    } else if (picked && picked !== user.id) {
+      agent = await resolveAgent(user, picked)
+      if (!agent) return fail(isAdmin(user) ? CHOOSE_OWNER : 'Choose an active agent from your team, or yourself.')
+    } else if (!isAdmin(user)) {
+      agent = user
+    }
+    if (!agent || agent.role === 'admin') return fail(CHOOSE_OWNER)
 
-    const data = { ...values, assignedAgentId: agent?.id ?? null, teamId: team }
+    // Admins file the lead under the owner's team; everyone else works in their own.
+    const team = isAdmin(user) ? (agent.teamId ?? existing?.teamId ?? null) : user.teamId
+    if (!team) {
+      return fail(isAdmin(user) ? CHOOSE_OWNER : 'You are not in a manager’s team yet. Ask the admin to add you.')
+    }
+    if (agent.teamId !== team) return fail('That person works in a different team.')
+
+    const data = { ...values, assignedAgentId: agent.id, teamId: team }
     let id: string
     if (existing) {
       await db.update(leads).set(data).where(and(eq(leads.id, existing.id), leadScope(user)))
       id = existing.id
+      // Given to someone in another team: its tasks, documents and deals go along.
+      if (existing.teamId !== team) await moveLeadsToTeam([id], team)
       const changes = diff(existing, data, AUDITED_LEAD_FIELDS)
       if ('assignedAgentId' in changes) {
         // Record agent names rather than ids.
@@ -203,7 +230,12 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
           ? await db.select({ name: users.name }).from(users).where(eq(users.id, existing.assignedAgentId)).limit(1)
           : []
         delete changes.assignedAgentId
-        changes.agent = [previous?.name ?? 'Unassigned', agent?.name ?? 'Unassigned']
+        changes.agent = [previous?.name ?? 'Nobody', agent.name]
+      }
+      // Budget, area or bedrooms filled in on a lead whose stage was left alone.
+      const detailsChanged = Object.keys(diff(existing, data, ['budget', 'area', 'bedrooms'])).length > 0
+      if (detailsChanged && values.stage === existing.stage) {
+        await applyStageEvent({ ...existing, ...data }, { kind: 'details', reason: 'budget and area added' }, user)
       }
       if (Object.keys(changes).length) {
         await audit({
@@ -225,12 +257,12 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
         entityType: 'lead',
         entityId: id,
         teamId: team,
-        summary: `Created lead ${values.name}${agent ? `, assigned to ${agent.name}` : ''}`,
+        summary: `Created lead ${values.name}, assigned to ${agent.id === user.id ? 'themselves' : agent.name}`,
       })
     }
     // Tell the agent when someone else gives them the lead.
     const assignee = agent
-    if (assignee && assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
+    if (assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
       const lead = { id, name: values.name, source: values.source }
       pushLater(() => sendPush([assignee.id], messages.leadAssigned(lead, user.name), { kind: 'assignments' }))
     }
@@ -238,7 +270,7 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const saved = await readLead(user, id)
     return {
       ok: true,
-      data: saved ?? { ...input, id, agent: agent?.name ?? 'Unassigned', agentId: agent?.id ?? null },
+      data: saved ?? { ...input, id, agent: agent.name, agentId: agent.id },
     }
   } catch (error) {
     logError('saveLeadAction', error, { userId: user.id })
@@ -303,15 +335,31 @@ export type ImportResult = {
  * Imports leads from a spreadsheet. Rows whose phone already exists (or repeats
  * within the file) are skipped as duplicates; invalid rows are reported.
  */
-export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult<ImportResult>> {
+export async function importLeadsAction(
+  rows: ImportRow[],
+  /** Admins: the manager whose team receives the leads. */
+  managerId?: string | null,
+): Promise<ActionResult<ImportResult>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
   if (limited) return limited
   if (!Array.isArray(rows) || rows.length === 0) return fail('The file has no leads to import.')
   if (rows.length > 1000) return fail('Import up to 1,000 leads at a time.')
-  const team = user.teamId
-  if (!team) return fail('Your account must belong to a team before importing.')
+  let team = user.teamId
+  let teamManager: DbUser | null = user.role === 'manager' ? user : null
+  if (isAdmin(user)) {
+    if (!isUuid(managerId)) return fail('Choose the manager whose team gets these leads.')
+    const [manager] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, managerId), eq(users.role, 'manager'), eq(users.active, true)))
+      .limit(1)
+    if (!manager?.teamId) return fail('Choose the manager whose team gets these leads.')
+    team = manager.teamId
+    teamManager = manager
+  }
+  if (!team) return fail('You are not in a manager’s team yet, so you cannot import leads.')
 
   const errors: ImportResult['errors'] = []
   const duplicates: string[] = []
@@ -352,11 +400,16 @@ export async function importLeadsAction(rows: ImportRow[]): Promise<ActionResult
       seen.add(key)
       return true
     })
-    // Agents keep imported leads; otherwise the team's routing (if on) shares them out.
+    // Agents keep imported leads; otherwise the team's routing (if on) shares them out,
+    // and with routing off they go to the team's manager.
     const owners: Array<string | null> = []
     if (toInsert.length > 0) {
       for (let i = 0; i < toInsert.length; i++) {
-        owners.push(user.role === 'agent' ? user.id : ((await pickAgentForTeam(team))?.id ?? null))
+        owners.push(
+          user.role === 'agent'
+            ? user.id
+            : ((await pickAgentForTeam(team))?.id ?? teamManager?.id ?? (await fallbackOwnerForTeam(team))?.id ?? null),
+        )
       }
       await db.transaction(async (tx) => {
         for (const [index, { values }] of toInsert.entries()) {
@@ -464,32 +517,8 @@ export async function deleteLeadPropertyAction(
 }
 
 // ---------------------------------------------------------------------------
-// Notes, activities and tasks
+// Activities and tasks
 // ---------------------------------------------------------------------------
-
-export async function savePrivateNoteAction(
-  leadId: Lead['id'],
-  bodyValue: string,
-): Promise<ActionResult<PrivateNote>> {
-  const user = await getCurrentAppUser()
-  if (!user) return fail(SESSION_EXPIRED)
-  const limited = throttle(user)
-  if (limited) return limited
-  const body = cleanText(bodyValue, 5000)
-  if (!body) return fail('Enter a private note before saving.')
-
-  try {
-    const lead = await findLeadInScope(user, leadId)
-    if (!lead) return fail(NOT_AVAILABLE)
-    const id = crypto.randomUUID()
-    const createdAt = new Date()
-    await db.insert(privateNotes).values({ id, body, leadId: lead.id, ownerId: user.id, createdAt })
-    return { ok: true, data: { id, body, createdAt: createdAt.toISOString() } }
-  } catch (error) {
-    logError('savePrivateNoteAction', error, { userId: user.id })
-    return fail('The private note could not be saved.')
-  }
-}
 
 /**
  * Logs a call, WhatsApp, email, meeting, viewing or note on a lead. Optionally
@@ -501,7 +530,7 @@ export async function saveActivityAction(
   notesValue: string,
   nextFollowUp?: string | null,
   occurredAtValue?: string | null,
-): Promise<ActionResult<LeadActivity>> {
+): Promise<ActionResult<LeadActivity & { automation?: LeadAutomation }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -538,9 +567,12 @@ export async function saveActivityAction(
         await tx.update(leads).set({ nextFollowUp: followUp }).where(eq(leads.id, lead.id))
       }
     })
+    // Calls, meetings and messages move the lead forward (Settings → Pipeline & sources).
+    const event = activityEvent(type, notes)
+    const automation = event ? await applyStageEvent(lead, event, user, { at: occurredAt }) : undefined
     return {
       ok: true,
-      data: { id, type, notes, occurredAt: occurredAt.toISOString(), author: user.name },
+      data: { id, type, notes, occurredAt: occurredAt.toISOString(), author: user.name, automation },
     }
   } catch (error) {
     logError('saveActivityAction', error, { userId: user.id })
@@ -779,14 +811,29 @@ const roleFrom = (value: unknown) => {
   return oneOf(ROLES, role) ? role : null
 }
 
+/** Number of leads someone owns, and agents someone manages. */
+async function ownedLeadCount(memberId: string) {
+  const [row] = await db.select({ value: count() }).from(leads).where(eq(leads.assignedAgentId, memberId))
+  return row?.value ?? 0
+}
+async function agentsUnder(manager: DbUser) {
+  if (!manager.teamId) return 0
+  const [row] = await db
+    .select({ value: count() })
+    .from(users)
+    .where(and(eq(users.teamId, manager.teamId), eq(users.role, 'agent')))
+  return row?.value ?? 0
+}
+
 /**
- * Adds a staff member ahead of their first sign-in. They join the admin's team
- * and can sign in with Google or create an account with this email.
+ * Adds a staff member ahead of their first sign-in. A manager gets a team of
+ * their own; an agent joins the chosen manager's team (or none yet).
  */
 export async function addStaffAction(
   nameValue: string,
   emailValue: string,
   roleValue: Role,
+  managerId?: string | number | null,
 ): Promise<ActionResult<TeamMember>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
@@ -803,17 +850,30 @@ export async function addStaffAction(
   try {
     const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
     if (taken) return fail('A staff member with this email already exists.')
+    let manager: DbUser | undefined
+    if (role === 'agent' && managerId != null && managerId !== '') {
+      if (!isUuid(managerId)) return fail('Choose a manager from the list.')
+      ;[manager] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, managerId), eq(users.role, 'manager'), isNotNull(users.teamId)))
+        .limit(1)
+      if (!manager) return fail('Choose a manager from the list.')
+    }
     const id = crypto.randomUUID()
-    await db
-      .insert(users)
-      .values({ id, name, email, role, teamId: user.teamId, active: true, languages: ['English'] })
+    await db.transaction(async (tx) => {
+      const teamId =
+        role === 'manager' ? await createTeamFor(name, tx) : role === 'admin' ? user.teamId : (manager?.teamId ?? null)
+      await tx.insert(users).values({ id, name, email, role, teamId, active: true, languages: ['English'] })
+    })
     const [created] = await db.select().from(users).where(eq(users.id, id)).limit(1)
     await audit({
       actor: user,
       action: 'staff.add',
       entityType: 'user',
       entityId: id,
-      summary: `Added ${name} as ${role}`,
+      teamId: created.teamId,
+      summary: `Added ${name} as ${role}${manager ? ` under ${manager.name}` : ''}`,
     })
     return { ok: true, data: toTeamMember(created) }
   } catch (error) {
@@ -822,7 +882,11 @@ export async function addStaffAction(
   }
 }
 
-/** Changes a staff member's role or approves/deactivates their account. */
+/**
+ * Changes a staff member's role or approves/deactivates their account, keeping
+ * the hierarchy whole: a new manager gets a team of their own; a manager can only
+ * stop being one once their agents work under someone else; admins own no leads.
+ */
 export async function updateStaffAction(
   memberId: string | number,
   roleValue: Role,
@@ -843,9 +907,31 @@ export async function updateStaffAction(
   try {
     const [member] = await db.select().from(users).where(eq(users.id, memberId)).limit(1)
     if (!member) return fail('This staff member could not be found.')
-    // Approved sign-ups without a team join the approving admin's team.
-    const teamId = member.teamId ?? (active ? user.teamId : null)
-    await db.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
+    if (role !== member.role) {
+      if (member.role === 'manager' && (await agentsUnder(member)) > 0) {
+        return fail(`Move ${member.name}’s agents to another manager first.`)
+      }
+      if (role === 'admin') {
+        const owned = await ownedLeadCount(member.id)
+        if (owned > 0) return fail(`${member.name} still owns ${owned} lead${owned === 1 ? '' : 's'}. Give them to someone else first.`)
+      }
+    }
+    let teamId = member.teamId
+    await db.transaction(async (tx) => {
+      if (role === 'manager' && member.role !== 'manager') {
+        // A new manager runs a new team; their own clients follow the usual hand-over rule.
+        teamId = await createTeamFor(member.name, tx)
+        await leaveTeam(member, teamId, tx)
+      } else if (role === 'admin' && !teamId) {
+        teamId = user.teamId
+      }
+      await tx.update(users).set({ role, active, teamId }).where(eq(users.id, memberId))
+    })
+    if (member.active && !active) {
+      // Deactivated: off every device now, and no more notifications.
+      await endSessions({ userId: member.id })
+      await db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, member.id))
+    }
     const changes = diff(member, { role, active, teamId }, ['role', 'active', 'teamId'])
     if (Object.keys(changes).length) {
       await audit({
@@ -864,6 +950,76 @@ export async function updateStaffAction(
   } catch (error) {
     logError('updateStaffAction', error, { userId: user.id })
     return fail('The staff member could not be updated.')
+  }
+}
+
+/**
+ * Puts an agent under a manager, or takes them out (managerId null). Managers
+ * choose their own agents: they can take on an agent nobody manages and let their
+ * own agents go, but never take another manager's agent. Admins can move anyone.
+ * The agent's clients stay with their old manager (see leaveTeam).
+ */
+export async function setAgentManagerAction(
+  agentId: string | number,
+  managerId: string | number | null,
+): Promise<ActionResult<TeamMember>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can choose who works in a team.')
+  if (!isUuid(agentId)) return fail('This agent could not be found.')
+  if (managerId !== null && !isUuid(managerId)) return fail('Choose a manager from the list.')
+
+  try {
+    const [agent] = await db.select().from(users).where(and(eq(users.id, agentId), eq(users.role, 'agent'))).limit(1)
+    if (!agent) return fail('This agent could not be found.')
+    const current = await managerOfTeam(agent.teamId)
+    let manager: DbUser | null = null
+    if (managerId) {
+      ;[manager] = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, managerId), eq(users.role, 'manager'), isNotNull(users.teamId)))
+        .limit(1)
+      if (!manager) return fail('Choose a manager from the list.')
+    }
+    if (!isAdmin(user)) {
+      if (managerId && managerId !== user.id) return fail('You can only add agents to your own team.')
+      if (managerId && current && current.id !== user.id) {
+        return fail(`${agent.name} already works under ${current.name}. An agent works under one manager at a time.`)
+      }
+      if (!managerId && current?.id !== user.id) return fail(`${agent.name} does not work under you.`)
+    }
+    if (manager && current?.id === manager.id) return { ok: true, data: toTeamMember(agent) }
+
+    const teamId = manager?.teamId ?? null
+    const result = await db.transaction(async (tx) => {
+      const handOver = await leaveTeam(agent, teamId, tx)
+      await tx.update(users).set({ teamId }).where(eq(users.id, agent.id))
+      return handOver
+    })
+    const clients =
+      result.handedOver > 0
+        ? `; ${result.handedOver} lead${result.handedOver === 1 ? '' : 's'} handed to ${result.to?.name}`
+        : result.moved > 0
+          ? `; ${result.moved} lead${result.moved === 1 ? '' : 's'} moved with them`
+          : ''
+    await audit({
+      actor: user,
+      action: 'staff.team',
+      entityType: 'user',
+      entityId: agent.id,
+      teamId: teamId ?? agent.teamId,
+      summary: manager
+        ? `${agent.name} now works under ${manager.name}${clients}`
+        : `${agent.name} no longer works under ${current?.name ?? 'a manager'}${clients}`,
+      changes: { manager: [current?.name ?? null, manager?.name ?? null] },
+    })
+    return { ok: true, data: toTeamMember({ ...agent, teamId }) }
+  } catch (error) {
+    logError('setAgentManagerAction', error, { userId: user.id })
+    return fail('The team could not be changed.')
   }
 }
 
@@ -1041,6 +1197,13 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
     permitNumber: cleanText(input.permitNumber, 40) || null,
     description: cleanText(input.description, 3000) || null,
   }
+  // Portal listings use the brokerage's paid listing credits: managers and admins decide.
+  const portals = isAdminOrManager(user)
+    ? { publishPropertyFinder: input.publishPropertyFinder === true, publishBayut: input.publishBayut === true }
+    : null
+  if (portals && (portals.publishPropertyFinder || portals.publishBayut) && !values.permitNumber) {
+    return fail('Add the DLD / Trakheesi permit number before listing the property on the portals.')
+  }
   try {
     let id: string
     if (input.id) {
@@ -1051,9 +1214,20 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
         .where(and(eq(properties.id, input.id), propertyEditScope(user)))
         .limit(1)
       if (!existing) return fail('Only managers, admins or whoever added this property can change it.')
-      await db.update(properties).set(values).where(eq(properties.id, existing.id))
+      if (!portals && (existing.publishPropertyFinder || existing.publishBayut) && !values.permitNumber) {
+        return fail('This property is listed on the portals, so it needs its permit number.')
+      }
+      const update = { ...values, ...(portals ?? {}) }
+      await db.update(properties).set(update).where(eq(properties.id, existing.id))
       id = existing.id
-      const changes = diff(existing, values, ['title', 'priceAED', 'status', 'area', 'bedrooms'])
+      const changes = diff(existing, update, [
+        'title',
+        'priceAED',
+        'status',
+        'area',
+        'bedrooms',
+        ...(portals ? (['publishPropertyFinder', 'publishBayut'] as const) : []),
+      ])
       if (Object.keys(changes).length) {
         await audit({
           actor: user,
@@ -1066,7 +1240,7 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
       }
     } else {
       id = crypto.randomUUID()
-      await db.insert(properties).values({ id, ...values, createdById: user.id })
+      await db.insert(properties).values({ id, ...values, ...(portals ?? {}), createdById: user.id })
       await audit({
         actor: user,
         action: 'property.create',
@@ -1126,7 +1300,6 @@ export async function deletePropertyAction(propertyId: string): Promise<ActionRe
 // Viewings
 // ---------------------------------------------------------------------------
 
-const EARLY_STAGES = new Set(['new', 'contacted', 'qualified'])
 
 const viewingNotice = (viewing: ViewingItem) => ({
   leadId: viewing.leadId,
@@ -1135,7 +1308,11 @@ const viewingNotice = (viewing: ViewingItem) => ({
   at: new Date(viewing.scheduledAt),
 })
 
-/** Schedules a viewing; leads in an early stage move to "Viewing". */
+/** "21 Dec" in Dubai time (for timeline notes that stay true after the day passes). */
+const dubaiShortDate = (date: Date) =>
+  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dubai' }).format(date)
+
+/** Schedules a viewing; leads in an early stage move to "Viewing" (when that rule is on). */
 export async function scheduleViewingAction(input: {
   leadId: Lead['id']
   propertyId?: string | null
@@ -1172,18 +1349,7 @@ export async function scheduleViewingAction(input: {
       agentId,
       teamId: lead.teamId,
     })
-    if (EARLY_STAGES.has(lead.stage)) {
-      await db.update(leads).set({ stage: 'viewing' }).where(eq(leads.id, lead.id))
-      await audit({
-        actor: user,
-        action: 'lead.update',
-        entityType: 'lead',
-        entityId: lead.id,
-        teamId: lead.teamId,
-        summary: `Updated ${lead.name} (stage)`,
-        changes: { stage: [lead.stage, 'viewing'] },
-      })
-    }
+    await applyStageEvent(lead, { kind: 'viewing-booked', reason: `viewing booked for ${dubaiShortDate(scheduledAt)}` }, user)
     await audit({
       actor: user,
       action: 'viewing.schedule',
@@ -1209,8 +1375,8 @@ export async function scheduleViewingAction(input: {
 /** Reschedules a viewing or records its result (completed with feedback, cancelled, no-show). */
 export async function updateViewingAction(
   viewingId: string,
-  input: { status?: string; outcome?: string; scheduledAt?: string },
-): Promise<ActionResult<ViewingItem>> {
+  input: { status?: string; outcome?: string; scheduledAt?: string; offer?: boolean },
+): Promise<ActionResult<ViewingItem & { automation?: LeadAutomation }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -1233,7 +1399,9 @@ export async function updateViewingAction(
         ...(scheduledAt ? { scheduledAt } : {}),
       })
       .where(and(eq(viewings.id, viewingId), viewingScope(user)))
-    const [lead] = await db.select({ teamId: leads.teamId }).from(leads).where(eq(leads.id, current.leadId)).limit(1)
+    const [lead] = await db.select().from(leads).where(eq(leads.id, current.leadId)).limit(1)
+    const offer = status === 'completed' && input.offer === true
+    let automation: LeadAutomation | undefined
     if (status && status !== current.status && (status === 'completed' || status === 'no-show') && lead) {
       // The result goes on the lead's timeline too.
       await db.insert(activities).values({
@@ -1241,13 +1409,20 @@ export async function updateViewingAction(
         type: 'viewing',
         notes:
           status === 'completed'
-            ? `Viewing of ${current.propertyTitle || current.location}${outcome ? ` — ${outcome}` : ''}`
+            ? `Viewing of ${current.propertyTitle || current.location}${offer ? ' · Making an offer' : ''}${outcome ? ` — ${outcome}` : ''}`
             : `Client did not attend the viewing of ${current.propertyTitle || current.location}`,
         occurredAt: new Date(),
         leadId: current.leadId,
         authorId: user.id,
         teamId: lead.teamId,
       })
+      if (status === 'completed') {
+        automation = await applyStageEvent(
+          lead,
+          offer ? { kind: 'offer', reason: 'viewing done, making an offer' } : { kind: 'viewing-done', reason: 'viewing done' },
+          user,
+        )
+      }
     }
     if (status && status !== current.status) {
       await audit({
@@ -1265,7 +1440,7 @@ export async function updateViewingAction(
       const booked = viewingNotice(updated)
       pushLater(() => sendPush([updated.agentId], messages.viewingBooked(booked, user.name, true), { kind: 'assignments' }))
     }
-    return { ok: true, data: updated }
+    return { ok: true, data: { ...updated, automation } }
   } catch (error) {
     logError('updateViewingAction', error, { userId: user.id })
     return fail('The viewing could not be updated.')

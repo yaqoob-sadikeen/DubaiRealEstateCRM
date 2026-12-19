@@ -23,6 +23,30 @@
   --surface-2: #f6f4f4;
   --ink: #171719;
   --ink-2: #332e30;
+  /* Galaxy button (Convert to deal): its own colours, the same in light and dark. */
+  /* Glass switch gliders (phone List / Board / Calendar): silver, gold, platinum. */
+  --glass-silver-from: #c0c0c055;
+  --glass-silver-to: #e0e0e0;
+  --glass-silver-glow: rgba(192, 192, 192, 0.5);
+  --glass-gold-from: #ffd70055;
+  --glass-gold-to: #ffcc00;
+  --glass-gold-glow: rgba(255, 215, 0, 0.5);
+  --glass-platinum-from: #d0e7ff55;
+  --glass-platinum-to: #a0d8ff;
+  --glass-platinum-glow: rgba(160, 216, 255, 0.5);
+  --glass-shine: rgba(255, 255, 255, 0.4);
+  --glass-shade: rgba(0, 0, 0, 0.3);
+  /* Text on the light gliders (white would be unreadable on silver and gold). */
+  --glass-on: #17161a;
+  --galaxy-bg: #0c0c14;
+  --galaxy-text: #ffffff;
+  /* The glow around "Convert to deal": the CRM's burgundy with black (light
+     theme) or white (dark theme, overridden below). */
+  --galaxy-primary: #711323;
+  --galaxy-secondary: #000000;
+  --galaxy-accent: #9b1b30;
+  --galaxy-shadow: rgba(113, 19, 35, 0.45);
+  /* Notification bell (Uiverse button): dark circle, white bell, in both themes. */
   --accent-text: #711323;
   --gold-text: #7a1021;
   --green-text: #137c5b;
@@ -80,8 +104,10 @@
   inset: 0 auto 0 0;
   z-index: 30;
   width: 252px;
-  background: #0b0b0d;
-  color: white;
+  /* White in light mode (with the primary logo), dark in dark mode (reversed logo). */
+  background: var(--surface);
+  color: var(--ink);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   transition:
@@ -100,8 +126,25 @@
   align-items: center;
   justify-content: center;
   padding: 0 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
   position: relative;
+}
+.brand-for-dark {
+  display: none;
+}
+:root[data-desktop-theme='dark'] .brand-for-light {
+  display: none;
+}
+:root[data-desktop-theme='dark'] .brand-for-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-desktop-theme='system'] .brand-for-light {
+    display: none;
+  }
+  :root[data-desktop-theme='system'] .brand-for-dark {
+    display: block;
+  }
 }
 .brand {
   display: flex;
@@ -165,35 +208,83 @@
 }
 .nav-label {
   display: block;
-  color: #7f8ba1;
+  color: var(--muted);
   letter-spacing: 0.14em;
   font-size: 12.5px;
   font-weight: 700;
   padding: 0 12px 10px;
 }
+/*
+ * Sidebar buttons.
+ * From Uiverse.io by barisdogansutcu - https://uiverse.io/barisdogansutcu/fuzzy-bullfrog-72
+ * MIT License, Copyright (c) barisdogansutcu (Barış Doğan Sütçü)
+ * Adapted: pill buttons that spread their letters and fill burgundy (--navy) on
+ * hover, and sink when pressed; sized for the sidebar, colours from theme tokens.
+ */
 .sidebar nav button {
   width: 100%;
   height: 46px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #b9c2d0;
+  border-radius: 50px;
+  background-color: var(--surface);
+  color: var(--ink-2);
+  box-shadow: rgb(0 0 0 / 5%) 0 0 8px;
   display: flex;
   align-items: center;
   gap: 13px;
-  padding: 0 13px;
-  margin: 3px 0;
+  padding: 0 18px;
+  margin: 5px 0;
   text-align: left;
-  font-size: 14px;
-  font-weight: 500;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.5s ease;
 }
 .sidebar nav button:hover {
-  color: white;
-  background: rgba(255, 255, 255, 0.06);
+  letter-spacing: 3px;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: var(--navy) 0px 7px 29px 0px;
 }
+.sidebar nav button:active {
+  letter-spacing: 3px;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: var(--navy) 0px 0px 0px 0px;
+  transform: translateY(10px);
+  transition: 100ms;
+}
+/* The page you are on stays burgundy. */
 .sidebar nav button.active {
-  background: rgba(184, 146, 58, 0.17);
-  color: #efd690;
+  background-color: var(--navy);
+  color: #ffffff;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--navy) 30%, transparent);
+}
+/* The task count stays readable on the burgundy fill. */
+.sidebar nav button em {
+  letter-spacing: 0;
+  transition: inherit;
+}
+.sidebar nav button:hover em,
+.sidebar nav button.active em {
+  color: var(--navy);
+  background: #ffffff;
+}
+.sidebar nav button.active:hover {
+  box-shadow: var(--navy) 0px 7px 29px 0px;
+}
+.sidebar nav button:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar nav button,
+  .sidebar nav button:active {
+    transition: none;
+    transform: none;
+  }
 }
 .sidebar nav button em {
   margin-left: auto;
@@ -252,7 +343,7 @@
 }
 .sidebar-user {
   height: 73px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--line);
   display: flex;
   gap: 10px;
   align-items: center;
@@ -283,14 +374,14 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: #c7bdc0;
+  color: var(--muted);
   background: transparent;
 }
 
 .sidebar-account-trigger:hover,
 .sidebar-account-trigger[aria-expanded='true'] {
-  color: white;
-  background: rgb(255 255 255 / 0.08);
+  color: var(--ink);
+  background: var(--surface-2);
 }
 
 .sidebar-account-menu {
@@ -300,11 +391,11 @@
   left: 14px;
   width: 224px;
   padding: 7px;
-  border: 1px solid rgb(255 255 255 / 0.12);
+  border: 1px solid var(--line);
   border-radius: 11px;
-  color: white;
-  background: #191719;
-  box-shadow: 0 18px 45px rgb(0 0 0 / 0.38);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 18px 45px rgb(0 0 0 / 0.18);
 }
 
 .sidebar-account-menu > div {
@@ -312,7 +403,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  border-bottom: 1px solid var(--line);
 }
 
 .sidebar-account-menu > div > span {
@@ -333,7 +424,7 @@
 
 .sidebar-account-menu small {
   margin-top: 3px;
-  color: #9e9396;
+  color: var(--muted);
   font-size: 11px;
 }
 
@@ -347,24 +438,37 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  color: #f1b7c1;
+  color: var(--red-text);
   background: transparent;
   font-size: 12.5px;
   font-weight: 600;
   text-align: left;
 }
 
+.sidebar-account-menu > button.account-photo {
+  color: var(--ink-2);
+}
+
 .sidebar-account-menu > button:hover {
-  background: #35151c;
+  background: var(--surface-2);
 }
 
 .collapsed .sidebar-account-trigger {
   display: none;
 }
 .sidebar-user span {
-  color: #8e9aaf;
+  color: var(--muted);
   font-size: 12.5px;
   margin-top: 2px;
+}
+/* The avatar is a span too: keep it a centred circle, not a line of text. */
+.sidebar-user > .avatar,
+.sidebar-account-menu .avatar {
+  display: inline-grid;
+  margin-top: 0;
+  color: #5f4513;
+  font-size: 12.5px;
+  text-overflow: clip;
 }
 .avatar {
   display: inline-grid;
@@ -388,6 +492,47 @@
 .avatar-lg {
   width: 54px;
   height: 54px;
+  font-size: 15px;
+}
+/* Profile pictures fill the round avatar. */
+.avatar.has-photo,
+.m-avatar.has-photo,
+.m-profile-mark.has-photo {
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.avatar > img,
+.m-avatar > img,
+.m-profile-mark > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.profile-photo-editor {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profile-photo-editor > .profile-photo-preview {
+  width: 88px;
+  height: 88px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--accent-text);
+  background: var(--gold-soft);
+  font-size: 26px;
+  font-weight: 700;
+}
+.team-profile-body > .profile-photo-editor {
+  grid-column: 1 / -1;
+}
+.team-profile-body > .profile-photo-editor span.avatar {
+  display: inline-grid;
+  color: #5f4513;
   font-size: 15px;
 }
 .app-main {
@@ -521,7 +666,7 @@
   font-weight: 700;
 }
 
-.desktop-notifications > button {
+.notification-list .notification-row {
   width: 100%;
   min-height: 76px;
   padding: 11px 14px;
@@ -535,11 +680,11 @@
   text-align: left;
 }
 
-.desktop-notifications > button.unread {
+.notification-list .notification-row.unread {
   background: var(--gold-soft);
 }
 
-.desktop-notifications > button > span {
+.notification-list .notification-row > span {
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -778,8 +923,12 @@
   grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
   gap: 15px;
 }
-.pipeline-snapshot {
+.pipeline-snapshot,
+.dashboard-grid > .agent-table {
   grid-column: 1/-1;
+}
+.dashboard-grid > .agent-table .agent-row {
+  grid-template-columns: 30px minmax(130px, 220px) 1fr 28px;
 }
 .followup-row {
   width: 100%;
@@ -1004,39 +1153,8 @@
   font-size: 12.5px;
   font-weight: 700;
 }
-.unassigned-row {
-  min-height: 62px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.unassigned-row:last-child {
-  border-bottom: 0;
-}
 .flag {
   font-size: 18px;
-}
-.unassigned-row div {
-  flex: 1;
-}
-.unassigned-row button > strong,
-.unassigned-row button > span {
-  display: block;
-}
-.unassigned-row strong {
-  font-size: 12.5px;
-}
-.unassigned-row button > span {
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 4px;
-}
-.unassigned-row .outline-btn {
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
 }
 
 .inline-agent-select,
@@ -1147,6 +1265,23 @@
   background: transparent;
   font-size: 12px;
   font-weight: 600;
+}
+.older-leads-note {
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.bulkbar .bulk-archive {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
+  border-radius: 0;
+  color: var(--red-text);
 }
 .table-wrap {
   overflow-x: auto;
@@ -1589,25 +1724,9 @@
   align-items: stretch;
   gap: 7px;
 }
-.call-btn,
-.wa-btn {
-  min-height: 42px;
-  padding: 0 14px;
-  border-radius: 7px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  text-decoration: none;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.call-btn {
-  background: var(--navy);
-  color: white;
-}
-.wa-btn {
-  background: #0f7a5a;
-  color: white;
+.detail-actions .contact-btn {
+  align-self: center;
+  font-size: 14px;
 }
 .detail-actions > label {
   position: relative;
@@ -2132,17 +2251,6 @@
 .task-row:last-child {
   border: 0;
 }
-.task-check {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--green-text);
-  display: grid;
-  place-items: center;
-}
 .task-row strong {
   display: block;
   color: var(--ink-2);
@@ -2354,24 +2462,88 @@
   align-items: start;
 }
 .settings-nav {
-  display: grid;
-  gap: 4px;
+  min-width: 0;
 }
-.settings-nav button {
-  height: 40px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
+/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
+   MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
+   The Settings section list (src/components/SettingsNav.tsx). The yellow is the
+   app's burgundy text token, so it follows light and dark mode; the glider's
+   position comes from --glider-index / --glider-total instead of nth-of-type rules. */
+.glider-radio {
+  --main-color: var(--accent-text);
+  --main-color-opacity: color-mix(in srgb, var(--accent-text) 11%, transparent);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding-left: 0.5rem;
+}
+.glider-radio label {
+  position: relative;
+  cursor: pointer;
+  padding: 1rem;
   color: var(--muted);
-  text-align: left;
-  padding: 0 12px;
   font-size: 12.5px;
+  transition: all 0.3s ease-in-out;
 }
-.settings-nav button.active {
-  background: var(--surface);
-  color: var(--accent-text);
-  font-weight: 600;
-  box-shadow: 0 1px 4px #71132314;
+/* The real radio covers its label: clicks, taps and arrow keys all work. */
+.glider-radio input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.glider-radio label.is-checked {
+  color: var(--main-color);
+}
+.glider-radio label:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+  border-radius: 7px;
+}
+.glider-radio-track {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(0deg, transparent 0%, var(--line-strong) 50%, transparent 100%);
+  pointer-events: none;
+}
+.glider-radio-glider {
+  position: relative;
+  height: calc(100% / var(--glider-total, 1));
+  width: 100%;
+  background: linear-gradient(0deg, transparent 0%, var(--main-color) 50%, transparent 100%);
+  transform: translateY(calc(var(--glider-index, 0) * 100%));
+  transition: transform 0.5s cubic-bezier(0.37, 1.95, 0.66, 0.56);
+}
+.glider-radio-glider::before {
+  content: '';
+  position: absolute;
+  height: 60%;
+  width: 300%;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--main-color);
+  filter: blur(10px);
+}
+.glider-radio-glider::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 100%;
+  width: 150px;
+  background: linear-gradient(90deg, var(--main-color-opacity) 0%, transparent 100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .glider-radio label,
+  .glider-radio-glider {
+    transition: none;
+  }
 }
 .settings-panel {
   padding: 0 22px 25px;
@@ -2423,6 +2595,10 @@
 .editable-row input:focus {
   border-color: var(--line-strong);
   outline: 0;
+}
+.editable-row.stage-row {
+  grid-template-columns: 12px 1fr auto;
+  gap: 12px;
 }
 .stage-type {
   color: var(--muted);
@@ -3039,7 +3215,8 @@
 }
 
 .security-row,
-.security-settings form {
+.security-settings form,
+.security-settings > section {
   padding: 17px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -3060,7 +3237,8 @@
   align-items: end;
 }
 
-.security-settings form h3 {
+.security-settings form h3,
+.security-settings > section h3 {
   grid-column: 1 / -1;
   color: var(--accent-text);
   font-size: 13.5px;
@@ -3101,13 +3279,15 @@
 .team-profile-body {
   padding: 22px;
   display: grid;
-  grid-template-columns: 70px 1fr 1fr;
-  gap: 17px;
-  align-items: center;
+  /* Photo across the top, then the details two to a row; minmax(0, …) lets a
+     long email wrap instead of running under the next column. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 17px 22px;
+  align-items: start;
 }
 
 .team-profile-body > .avatar {
-  grid-row: 1 / 3;
+  grid-column: 1 / -1;
 }
 
 .team-profile-body > div span,
@@ -3124,6 +3304,7 @@
   margin-top: 4px;
   color: var(--ink-2);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .team-profile-body label {
@@ -3300,7 +3481,8 @@
   .dashboard-grid {
     grid-template-columns: 1fr;
   }
-  .pipeline-snapshot {
+  .pipeline-snapshot,
+  .dashboard-grid > .agent-table {
     grid-column: auto;
   }
   .pipeline-legend {
@@ -3527,11 +3709,22 @@
     grid-template-columns: 1fr;
   }
   .settings-nav {
-    display: flex;
     overflow-x: auto;
   }
-  .settings-nav button {
+  /* Narrow windows: the sections sit in a row, the chosen one underlined. */
+  .glider-radio {
+    flex-direction: row;
+    padding-left: 0;
+  }
+  .glider-radio label {
+    padding: 0.7rem 0.9rem;
     white-space: nowrap;
+  }
+  .glider-radio label.is-checked {
+    box-shadow: inset 0 -2px var(--main-color);
+  }
+  .glider-radio-track {
+    display: none;
   }
   .kanban {
     margin-right: -15px;
@@ -3606,10 +3799,8 @@
     width: 42px;
     height: 42px;
   }
-  .detail-actions .call-btn,
-  .detail-actions .wa-btn {
+  .detail-actions .contact-btn {
     flex: 1;
-    justify-content: center;
   }
   .info-grid {
     grid-template-columns: 1fr 1fr;
@@ -3724,7 +3915,7 @@
 :root[data-desktop-theme='dark'] .settings-panel,
 :root[data-desktop-theme='dark'] .desktop-modal,
 :root[data-desktop-theme='dark'] .desktop-notifications,
-:root[data-desktop-theme='dark'] .desktop-notifications > button {
+:root[data-desktop-theme='dark'] .notification-list .notification-row {
   color: #f7f4f5;
   background: #171719;
 }
@@ -3742,6 +3933,10 @@
 :root[data-desktop-theme='dark'] .desktop-more-groups section > div > button,
 :root[data-desktop-theme='dark'] .desktop-notifications strong {
   color: #ffffff;
+}
+
+:root[data-desktop-theme='dark'] .notification-list .notification-row.unread {
+  background: var(--gold-soft);
 }
 
 :root[data-desktop-theme='dark'] input,
@@ -3834,6 +4029,13 @@
     --m-navy: #711323;
     --m-gold: #7a1021;
     --m-safe: env(safe-area-inset-bottom, 0px);
+    /* Phone top bars (home, lead page, inner pages): white in light mode, black in dark. */
+    --m-head-bg: #ffffff;
+    --m-head-ink: #151517;
+    --m-head-kicker: #711323;
+    --m-head-soft: rgb(21 21 23 / 0.06);
+    --m-head-line: #e3dcde;
+    --m-head-shadow: 0 1px 0 #e9e3e5, 0 5px 18px rgb(21 21 23 / 0.06);
   }
 
   body {
@@ -3876,8 +4078,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    color: white;
-    background: color-mix(in srgb, #0b0b0d 96%, transparent);
+    color: var(--m-head-ink);
+    background: color-mix(in srgb, var(--m-head-bg) 96%, transparent);
+    box-shadow: var(--m-head-shadow);
     backdrop-filter: blur(16px);
   }
 
@@ -3903,7 +4106,7 @@
 
   .m-topbar span {
     display: block;
-    color: #d69aa6;
+    color: var(--m-head-kicker);
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.16em;
@@ -3922,15 +4125,15 @@
   }
 
   .m-topbar button,
-  .m-detail-header button {
+  .m-detail-header button:where(:not(.contact-btn)) {
     width: 44px;
     height: 44px;
     border: 0;
     border-radius: 50%;
     display: grid;
     place-items: center;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
   }
 
   .m-bottom-nav {
@@ -4234,49 +4437,11 @@
     font-size: 8px;
   }
 
-  .m-manager-mobile-panel {
-    margin-top: 18px;
-    padding: 18px;
-  }
 
-  .m-manager-lead-row {
-    min-height: 64px;
-    border-top: 1px solid var(--m-line);
-    display: grid;
-    grid-template-columns: 34px 1fr auto;
-    gap: 9px;
-    align-items: center;
-  }
 
-  .m-manager-lead-row > button {
-    min-height: 44px;
-    border: 0;
-    color: var(--m-text);
-    background: transparent;
-    text-align: left;
-  }
 
-  .m-manager-lead-row > button strong,
-  .m-manager-lead-row > button small {
-    display: block;
-  }
 
-  .m-manager-lead-row > button small {
-    margin-top: 3px;
-    color: var(--m-muted);
-    font-size: 9px;
-  }
 
-  .m-manager-lead-row > select {
-    max-width: 112px;
-    min-height: 42px;
-    border: 1px solid var(--m-line);
-    border-radius: 8px;
-    color: var(--m-gold);
-    background: var(--m-card);
-    font-size: 11px;
-    font-weight: 700;
-  }
 
   .m-search {
     height: 50px;
@@ -4910,9 +5075,9 @@
     inset: 0 0 auto;
     min-height: 138px;
     padding: max(10px, env(safe-area-inset-top)) 14px 12px;
-    color: white;
-    background: #0b0b0d;
-    box-shadow: 0 5px 18px rgb(15 31 61 / 0.2);
+    color: var(--m-head-ink);
+    background: var(--m-head-bg);
+    box-shadow: var(--m-head-shadow);
   }
 
   .m-detail-name,
@@ -4948,10 +5113,10 @@
     max-width: 112px;
     min-height: 40px;
     padding: 0 8px;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    border: 1px solid var(--m-head-line);
     border-radius: 8px;
-    color: white;
-    background: #1b3157;
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
     font-size: 13px;
   }
 
@@ -4960,27 +5125,30 @@
     gap: 9px;
   }
 
-  .m-detail-contact button,
-  .m-detail-contact a {
-    width: auto;
-    min-height: 46px;
+  .m-detail-contact .contact-btn {
+    /* Not the phone's usual flex buttons: the logo must follow the label. */
+    display: block;
     flex: 1;
-    border: 1px solid rgb(255 255 255 / 0.2);
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: 700;
+    min-width: 0;
+    /* Same height for the link and the button (about 46px), text centred by padding. */
+    min-height: 0;
+    font-size: 15px;
+    padding-top: 0.85em;
+    padding-bottom: 0.85em;
+    padding-left: 1em;
+    box-shadow:
+      4px 4px 9px var(--contact-shade),
+      -3px -3px 8px var(--contact-light);
   }
 
-  .m-detail-contact a {
-    border-color: #158866;
-    background: #158866;
+  /* Call, WhatsApp and Email in one row: a little smaller so every label fits. */
+  .m-detail-contact:has(.contact-btn--email) .contact-btn {
+    font-size: 13px;
+    /* The same height as before (about 46px). */
+    padding-top: 1.15em;
+    padding-bottom: 1.15em;
+    padding-left: 0.75em;
+    padding-right: 2.75em;
   }
 
   .m-segmented {
@@ -5173,11 +5341,6 @@
     border-bottom: 1px solid var(--m-line);
   }
 
-  .m-detail-tasks input {
-    width: 22px;
-    height: 22px;
-  }
-
   .m-detail-tasks strong,
   .m-detail-tasks small {
     display: block;
@@ -5278,17 +5441,6 @@
     gap: 9px;
     align-items: center;
     background: var(--m-card);
-  }
-
-  .m-task-group label > button {
-    width: 26px;
-    height: 26px;
-    border: 1px solid #cbd1d9;
-    border-radius: 7px;
-    display: grid;
-    place-items: center;
-    color: #158866;
-    background: transparent;
   }
 
   .m-task-group strong,
@@ -6008,8 +6160,9 @@
     display: grid;
     grid-template-columns: 44px 1fr 44px;
     align-items: center;
-    color: white;
-    background: #0b0b0d;
+    color: var(--m-head-ink);
+    background: var(--m-head-bg);
+    box-shadow: var(--m-head-shadow);
   }
 
   .m-feature-header button {
@@ -6017,8 +6170,8 @@
     height: 44px;
     border: 0;
     border-radius: 50%;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
     font-size: 28px;
   }
 
@@ -6053,7 +6206,8 @@
     background: var(--m-card);
   }
 
-  .m-feature-list > button {
+  .m-feature-list > button,
+  .m-notification-list .notification-row {
     width: 100%;
     min-height: 76px;
     padding: 11px 14px;
@@ -6068,11 +6222,13 @@
     text-align: left;
   }
 
-  .m-feature-list > button:last-child {
+  .m-feature-list > button:last-child,
+  .m-notification-list > .swipe-row:last-child .notification-row {
     border: 0;
   }
 
-  .m-feature-list > button.unread {
+  .m-feature-list > button.unread,
+  .m-notification-list .notification-row.unread {
     background: color-mix(in srgb, var(--m-gold) 8%, var(--m-card));
   }
 
@@ -7078,11 +7234,12 @@
     --m-muted: #aaa3a5;
     --m-line: #302b2d;
     --m-navy: #711323;
-  }
-
-  .m-topbar,
-  .m-detail-header {
-    background: #050506;
+    --m-head-bg: #050506;
+    --m-head-ink: #ffffff;
+    --m-head-kicker: #d69aa6;
+    --m-head-soft: rgb(255 255 255 / 0.08);
+    --m-head-line: rgb(255 255 255 / 0.2);
+    --m-head-shadow: 0 5px 18px rgb(0 0 0 / 0.4);
   }
 
   .m-followup-card {
@@ -7118,6 +7275,12 @@
     --m-text: #151517;
     --m-muted: #746c6e;
     --m-line: #e9e3e5;
+    --m-head-bg: #ffffff;
+    --m-head-ink: #151517;
+    --m-head-kicker: #711323;
+    --m-head-soft: rgb(21 21 23 / 0.06);
+    --m-head-line: #e3dcde;
+    --m-head-shadow: 0 1px 0 #e9e3e5, 0 5px 18px rgb(21 21 23 / 0.06);
     color-scheme: light;
   }
 
@@ -7127,13 +7290,13 @@
     --m-text: #ffffff;
     --m-muted: #aaa3a5;
     --m-line: #302b2d;
+    --m-head-bg: #050506;
+    --m-head-ink: #ffffff;
+    --m-head-kicker: #d69aa6;
+    --m-head-soft: rgb(255 255 255 / 0.08);
+    --m-head-line: rgb(255 255 255 / 0.2);
+    --m-head-shadow: 0 5px 18px rgb(0 0 0 / 0.4);
     color-scheme: dark;
-  }
-
-  :root[data-mobile-theme='dark'] .m-topbar,
-  :root[data-mobile-theme='dark'] .m-detail-header,
-  :root[data-mobile-theme='dark'] .m-feature-header {
-    background: #050506;
   }
 }
 
@@ -7181,36 +7344,6 @@
   color: var(--accent-text);
   font-size: 11px;
   font-weight: 700;
-}
-.private-notes,
-.m-private-notes {
-  display: grid;
-  gap: 16px;
-}
-.private-notes > div,
-.m-private-notes > div {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-.private-notes span,
-.m-private-notes span {
-  display: grid;
-  gap: 3px;
-}
-.private-notes small,
-.m-private-notes small {
-  color: var(--muted);
-}
-.private-notes textarea,
-.m-private-notes textarea {
-  min-height: 190px;
-  resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 14px;
-  background: transparent;
-  color: inherit;
 }
 .feature-form,
 .developer-folders {
@@ -7786,4 +7919,1402 @@
   .ui-scope * {
     color: var(--ui-text);
   }
+}
+
+/* ---- Phone: My day (home) and "How did the call go?" ---- */
+@media (max-width: 767px) {
+  .m-my-day {
+    margin-bottom: 4px;
+  }
+  .m-my-day > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .m-my-day > header span {
+    color: var(--m-gold);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+  }
+  .m-my-day > header h2 {
+    margin-top: 3px;
+    color: var(--m-text);
+    font-size: 21px;
+    letter-spacing: -0.02em;
+  }
+  .m-my-day > header p {
+    margin-top: 3px;
+    color: var(--m-muted);
+    font-size: 13px;
+  }
+  .m-day-scope {
+    flex: none;
+    display: flex;
+    padding: 3px;
+    border: 1px solid var(--m-line);
+    border-radius: 18px;
+    background: var(--m-card);
+  }
+  .m-day-scope button {
+    min-height: 32px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 15px;
+    color: var(--m-muted);
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .m-day-scope button.active {
+    color: #ffffff;
+    background: var(--m-navy);
+  }
+  .m-day-group {
+    margin-bottom: 14px;
+    border: 1px solid var(--m-line);
+    border-radius: 16px;
+    background: var(--m-card);
+    overflow: hidden;
+  }
+  .m-day-group h3 {
+    padding: 11px 14px 9px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--m-text);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .m-day-group h3 span {
+    min-width: 22px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    display: inline-grid;
+    place-items: center;
+    color: var(--tone-neutral-fg);
+    background: var(--tone-neutral-bg);
+    font-size: 11px;
+  }
+  .m-day-group h3.is-overdue,
+  .m-day-group h3.is-overdue span {
+    color: var(--tone-red-fg);
+  }
+  .m-day-group h3.is-overdue span {
+    background: var(--tone-red-bg);
+  }
+  .m-day-row {
+    min-height: 64px;
+    padding: 8px 10px 8px 14px;
+    border-top: 1px solid var(--m-line);
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+  }
+  .m-day-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--m-gold);
+    background: var(--m-bg);
+  }
+  .m-day-row.is-overdue .m-day-icon {
+    color: var(--tone-red-fg);
+    background: var(--tone-red-bg);
+  }
+  .m-day-main {
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    color: var(--m-text);
+    background: transparent;
+    text-align: left;
+  }
+  .m-day-main strong {
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-day-main small {
+    overflow: hidden;
+    color: var(--m-muted);
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .m-day-main time {
+    color: var(--m-text);
+    font-weight: 600;
+  }
+  .m-day-row.is-overdue .m-day-main time {
+    color: var(--tone-red-fg);
+  }
+  .m-day-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .m-day-actions a,
+  .m-day-actions button {
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--m-line);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--m-text);
+    background: var(--m-card);
+  }
+  .m-day-actions a[aria-label^='WhatsApp'] {
+    color: var(--tone-green-fg);
+  }
+  .m-day-actions button.is-lost {
+    color: var(--tone-red-fg);
+  }
+  .m-day-hint {
+    margin: -4px 14px 6px;
+    color: var(--m-muted);
+    font-size: 12px;
+  }
+  .m-day-more {
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    border-top: 1px solid var(--m-line);
+    color: var(--m-gold);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .m-day-empty {
+    margin-bottom: 14px;
+    padding: 18px;
+    border: 1px dashed var(--m-line);
+    border-radius: 16px;
+    color: var(--m-muted);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .m-call-who {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .m-call-who strong {
+    color: var(--m-text);
+    font-size: 18px;
+  }
+  .m-call-who span {
+    color: var(--m-muted);
+    font-size: 13px;
+  }
+  .m-outcome-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  /* An odd one out (Making an offer) takes the whole last row. */
+  .m-outcome-grid button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .m-outcome-grid button {
+    min-height: 52px;
+    border: 1px solid var(--m-line);
+    border-radius: 12px;
+    color: var(--m-text);
+    background: var(--m-card);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .m-outcome-grid button.active {
+    border-color: var(--m-navy);
+    color: #ffffff;
+    background: var(--m-navy);
+  }
+  .m-call-outcome textarea {
+    width: 100%;
+    margin-top: 7px;
+    padding: 10px 12px;
+    border: 1px solid var(--m-line);
+    border-radius: 10px;
+    outline: 0;
+    color: var(--m-text);
+    background: var(--m-card);
+    font-size: 16px;
+    font-weight: 400;
+    resize: vertical;
+  }
+  .m-call-buttons {
+    position: sticky;
+    bottom: 0;
+    padding-top: 6px;
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: 10px;
+    background: var(--m-card);
+  }
+}
+
+/* Profile picture editor on the phone: picture above the buttons, centred. */
+.mobile-app .profile-photo-editor {
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+.mobile-app .profile-photo-editor > div {
+  align-items: center;
+}
+.mobile-app .profile-photo-editor > div > div {
+  justify-content: center;
+}
+.mobile-app .profile-photo-editor > .m-profile-photo {
+  display: inline-grid;
+  width: 88px;
+  height: 88px;
+  margin: 0 auto;
+  font-size: 24px;
+}
+
+/* Swipe-left actions: "Mark as lost" and the reason prompt. */
+.mobile-app .m-action-menu > button.m-action-danger {
+  color: var(--tone-red-fg);
+}
+.mobile-app .m-sheet-hint {
+  margin: 0 0 4px;
+  color: var(--m-muted);
+  font-size: 13px;
+}
+
+/* "Convert to deal" at the bottom of a lead: the only way a lead becomes Won. */
+.convert-deal {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.convert-deal > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mobile-app .m-convert-deal .m-galaxy-wide {
+  width: 100%;
+}
+.mobile-app .m-convert-deal .m-galaxy-wide .galaxy-btn__content {
+  justify-content: center;
+}
+.mobile-app .m-convert-deal {
+  margin-top: 16px;
+  display: grid;
+  gap: 6px;
+}
+.mobile-app .m-convert-deal small {
+  color: var(--m-muted);
+  font-size: 12px;
+}
+
+/* Team page: the hierarchy (admin, each manager's team, agents without a manager). */
+.team-section + .team-section {
+  margin-top: 30px;
+}
+.team-section-head {
+  margin-bottom: 12px;
+}
+.team-section-head h2 {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+}
+.team-section-head p {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.team-manager-select {
+  margin: 12px 0 10px;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.team-manager-select select {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.team-move-btn {
+  width: 100%;
+  min-height: 36px;
+  margin: 12px 0 8px;
+  border: 1px solid var(--navy);
+  border-radius: 7px;
+  color: var(--accent-text);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.team-move-btn:hover:not(:disabled) {
+  color: #fff;
+  background: var(--navy);
+}
+.mobile-app .m-team-group + .m-team-group {
+  margin-top: 18px;
+}
+.mobile-app .m-team-group h2 {
+  margin: 0 4px 8px;
+  color: var(--m-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.mobile-app .m-team-empty {
+  margin: 0 4px 8px;
+  color: var(--m-muted);
+  font-size: 13px;
+}
+
+/* From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/tricky-bullfrog-41
+   MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
+   Notification bell button (src/components/BellButton.tsx); classes renamed
+   from .button/.bell. No background circle: just the ringing bell, in the
+   text colour of the bar it sits in (ink on desktop, the phone bar's ink on the phone). */
+.bell-ring-btn,
+.mobile-app .m-topbar .bell-ring-btn {
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  transition-duration: 0.3s;
+  box-shadow: none;
+  border: none;
+}
+.mobile-app .m-topbar .bell-ring-btn {
+  color: inherit;
+}
+.bell-ring-icon {
+  width: 18px;
+}
+.bell-ring-icon path {
+  fill: currentColor;
+}
+.bell-ring-btn:hover .bell-ring-icon {
+  animation: bellRing 0.9s both;
+}
+@keyframes bellRing {
+  0%,
+  100% {
+    transform-origin: top;
+  }
+  15% {
+    transform: rotateZ(10deg);
+  }
+  30% {
+    transform: rotateZ(-10deg);
+  }
+  45% {
+    transform: rotateZ(5deg);
+  }
+  60% {
+    transform: rotateZ(-5deg);
+  }
+  75% {
+    transform: rotateZ(2deg);
+  }
+}
+.bell-ring-btn:active {
+  transform: scale(0.8);
+}
+.bell-ring-btn:focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: 2px;
+}
+/* Unread dot, on the bell's shoulder. */
+.bell-ring-btn.notification i,
+.mobile-app .m-topbar .bell-ring-btn i {
+  top: 12px;
+  right: 13px;
+  width: 9px;
+  height: 9px;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bell-ring-btn:hover .bell-ring-icon {
+    animation: none;
+  }
+}
+/* Phone home header: room for the 50px bell. */
+.mobile-app .m-topbar-home {
+  grid-template-columns: 50px minmax(0, 1fr) 50px;
+}
+.mobile-app .m-topbar-home::before {
+  width: 50px;
+}
+
+/* From Uiverse.io by zaby_4213 - https://uiverse.io/zaby_4213/tough-lionfish-7
+   MIT License, Copyright (c) zaby_4213 (Ferro)
+   "Convert to deal" (src/components/GalaxyButton.tsx). The glow uses the CRM's
+   burgundy with black (light) or white (dark): the --galaxy-* tokens. */
+/* Dark theme: burgundy and white glow (desktop and phone). */
+:root[data-desktop-theme='dark'] {
+  --galaxy-primary: #8f1a2e;
+  --galaxy-secondary: #ffffff;
+  --galaxy-accent: #b3233d;
+  --galaxy-shadow: rgba(255, 255, 255, 0.25);
+}
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] {
+    --galaxy-primary: #8f1a2e;
+    --galaxy-secondary: #ffffff;
+    --galaxy-accent: #b3233d;
+    --galaxy-shadow: rgba(255, 255, 255, 0.25);
+  }
+  :root[data-mobile-theme='light'] {
+    --galaxy-primary: #711323;
+    --galaxy-secondary: #000000;
+    --galaxy-accent: #9b1b30;
+    --galaxy-shadow: rgba(113, 19, 35, 0.45);
+  }
+}
+.galaxy-btn {
+  --btn-bg: var(--galaxy-bg);
+  --btn-text: var(--galaxy-text);
+  --btn-primary: var(--galaxy-primary);
+  --btn-secondary: var(--galaxy-secondary);
+  --btn-accent: var(--galaxy-accent);
+  --btn-font-size: 16px;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: var(--btn-font-size);
+  padding: 0.9em 2em;
+  border-radius: 0.75em;
+  border: none;
+  background: var(--btn-bg);
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  z-index: 1;
+  transition: transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  box-shadow: 0 0.5em 1.5em -0.5em var(--galaxy-shadow);
+}
+.galaxy-btn:focus-visible {
+  outline: 2px solid var(--btn-primary);
+  outline-offset: 4px;
+}
+.galaxy-btn:active {
+  transform: scale(0.96);
+}
+.galaxy-btn__content {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  position: relative;
+  z-index: 2;
+  color: var(--btn-text);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.galaxy-btn__icon {
+  width: 1.25em;
+  height: 1.25em;
+  transition: transform 0.3s ease;
+  fill: var(--btn-text);
+}
+.galaxy-btn:hover .galaxy-btn__icon {
+  transform: translateX(0.25em) rotate(-10deg);
+}
+.galaxy-btn::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  z-index: 0;
+  background: conic-gradient(
+    from 0deg,
+    var(--btn-bg) 0deg,
+    var(--btn-primary) 60deg,
+    var(--btn-secondary) 120deg,
+    var(--btn-bg) 180deg,
+    var(--btn-accent) 240deg,
+    var(--btn-primary) 300deg,
+    var(--btn-bg) 360deg
+  );
+  border-radius: 0.75em;
+  animation: galaxy-rotate-nebula 4s linear infinite;
+  filter: blur(8px);
+  opacity: 0.7;
+  transition: opacity 0.3s ease;
+}
+.galaxy-btn:hover::before {
+  opacity: 1;
+  animation-duration: 2s;
+}
+.galaxy-btn::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  background: var(--btn-bg);
+  border-radius: 0.6em;
+  z-index: 1;
+}
+.galaxy-btn__stars {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 20% 30%, var(--btn-text) 1px, transparent 1.5px),
+    radial-gradient(circle at 80% 70%, var(--btn-text) 1px, transparent 1.5px),
+    radial-gradient(circle at 40% 80%, var(--btn-text) 0.5px, transparent 1px);
+  background-size: 120% 120%;
+  opacity: 0.3;
+  transition:
+    opacity 0.3s ease,
+    background-position 0.3s ease;
+}
+.galaxy-btn:hover .galaxy-btn__stars {
+  opacity: 0.8;
+  animation: galaxy-star-drift 5s linear infinite alternate;
+}
+@keyframes galaxy-rotate-nebula {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes galaxy-star-drift {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.1) translate(-2%, -2%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .galaxy-btn::before,
+  .galaxy-btn:hover .galaxy-btn__stars {
+    animation: none;
+  }
+}
+
+/* From Uiverse.io by SelfMadeSystem - https://uiverse.io/SelfMadeSystem/green-bobcat-29
+   MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem)
+   Task tick boxes (src/components/TaskTick.tsx), desktop and phone. The outline
+   is the muted text colour; the tick is green (--tone-green-fg) instead of white.
+   The checkbox is invisible but covers the drawing, so it stays focusable. */
+.task-tick {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.task-tick input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.task-tick svg {
+  display: block;
+  overflow: visible;
+}
+.task-tick-path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    stroke-dasharray 0.5s ease,
+    stroke-dashoffset 0.5s ease,
+    stroke 0.5s ease;
+  stroke-dasharray: 241 9999999;
+  stroke-dashoffset: 0;
+}
+.task-tick input:checked ~ svg .task-tick-path {
+  stroke: var(--tone-green-fg);
+  stroke-dasharray: 70.5096664428711 9999999;
+  stroke-dashoffset: -262.2723388671875;
+}
+.task-tick:has(input:focus-visible) svg {
+  outline: 2px solid var(--navy);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.mobile-app .task-tick {
+  color: var(--m-muted);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-tick-path {
+    transition: none;
+  }
+}
+
+/* From Uiverse.io by chase2k25 - https://uiverse.io/chase2k25/slimy-chipmunk-97
+   MIT License, Copyright (c) chase2k25 (chandu.exe)
+   Phone List / Board / Calendar switch (src/components/GlassRadio.tsx). The glass
+   follows the phone theme (text-tinted glass, muted labels); the glider keeps its
+   silver / gold / platinum colours, with dark text on it so it stays readable.
+   Positions come from --glass-index / --glass-count instead of per-id rules. */
+.mobile-app .m-view-switch-glass {
+  margin-bottom: 14px;
+}
+.glass-radio-group {
+  --bg: color-mix(in srgb, var(--m-text, var(--ink)) 6%, transparent);
+  --text: var(--m-muted, var(--muted));
+
+  display: flex;
+  position: relative;
+  width: 100%;
+  background: var(--bg);
+  border-radius: 1rem;
+  backdrop-filter: blur(12px);
+  box-shadow:
+    inset 1px 1px 4px color-mix(in srgb, var(--glass-shine) 50%, transparent),
+    inset -1px -1px 6px var(--glass-shade),
+    0 4px 12px color-mix(in srgb, var(--glass-shade) 50%, transparent);
+  overflow: hidden;
+}
+.glass-radio-group label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 80px;
+  font-size: 14px;
+  padding: 0.8rem 1.6rem;
+  cursor: pointer;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text);
+  position: relative;
+  z-index: 2;
+  transition: color 0.3s ease-in-out;
+}
+.glass-radio-group label:hover {
+  color: var(--m-text, var(--ink));
+}
+.glass-radio-group label.is-checked {
+  color: var(--glass-on);
+}
+.glass-radio-group input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.glass-radio-group label:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+  border-radius: 1rem;
+}
+.glass-glider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% / var(--glass-count, 3));
+  border-radius: 1rem;
+  z-index: 1;
+  transform: translateX(calc(var(--glass-index, 0) * 100%));
+  transition:
+    transform 0.5s cubic-bezier(0.37, 1.95, 0.66, 0.56),
+    background 0.4s ease-in-out,
+    box-shadow 0.4s ease-in-out;
+}
+.glass-glider[data-tone='0'] {
+  background: linear-gradient(135deg, var(--glass-silver-from), var(--glass-silver-to));
+  box-shadow:
+    0 0 18px var(--glass-silver-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+.glass-glider[data-tone='1'] {
+  background: linear-gradient(135deg, var(--glass-gold-from), var(--glass-gold-to));
+  box-shadow:
+    0 0 18px var(--glass-gold-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+.glass-glider[data-tone='2'] {
+  background: linear-gradient(135deg, var(--glass-platinum-from), var(--glass-platinum-to));
+  box-shadow:
+    0 0 18px var(--glass-platinum-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-glider,
+  .glass-radio-group label {
+    transition: none;
+  }
+}
+
+/* Phone leads list: swipe hint and the sort choice on one line. */
+.mobile-app .m-sort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-app .m-sort-row .m-swipe-hint {
+  flex: 1;
+  min-width: 0;
+}
+.mobile-app .m-sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--m-muted);
+  font-size: 12px;
+}
+.mobile-app .m-sort select {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--m-line);
+  border-radius: 10px;
+  color: var(--m-text);
+  background: var(--m-card);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Phone home: the targets card sits between My day and the stats. */
+.mobile-app .m-home-targets {
+  margin-bottom: 14px;
+}
+
+/* From React Bits - https://reactbits.dev (TimeWheel)
+   React Bits licence: MIT + Commons Clause, Copyright (c) David Haz.
+   The time wheel in every due-time field (src/components/TimeWheel.tsx, opened
+   from DueDateTimePicker). Colours come from the picker tokens, so it follows
+   the light and dark themes on desktop and phone. */
+.time-wheel {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: flex;
+  max-width: 100%;
+  user-select: none;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 14px;
+  padding: 6px 12px;
+  font-family: inherit;
+  letter-spacing: -0.035em;
+  font-weight: 520;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.tw-selection {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 8px;
+  border-radius: 10px;
+  /* The chosen row: burgundy outline over the soft picker highlight. */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 35%, transparent);
+}
+.tw-colon {
+  position: relative;
+  padding-bottom: 3px;
+  opacity: 0.6;
+}
+.tw-column {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  touch-action: none;
+  cursor: grab;
+  overflow: hidden;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+}
+.tw-column:active {
+  cursor: grabbing;
+}
+.tw-column[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+.tw-column:focus-visible {
+  outline-offset: -3px;
+  outline: 2px solid var(--accent-text);
+}
+.tw-digit {
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  display: grid;
+  place-items: center;
+}
+
+/* From React Bits - https://reactbits.dev (SwipeRow)
+   React Bits licence: MIT + Commons Clause, Copyright (c) David Haz.
+   Swipe a notification left to delete it (src/components/SwipeRow.tsx), desktop
+   and phone. Colours come from the --sr-* values the component sets from theme
+   tokens; a row without a fixed height takes the height of its content. */
+.swipe-row {
+  --sr-r: 16px;
+  --sr-a: 80px;
+  --sr-row: var(--surface);
+  --sr-text: var(--ink);
+  --sr-drawer: var(--surface-2);
+  --sr-on-drawer: var(--ink);
+  --sr-action: var(--navy);
+  --sr-on-action: #ffffff;
+  --sr-collapse: 200ms;
+  --sr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  position: relative;
+  height: var(--sr-h, auto);
+  border-radius: var(--sr-r);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    height var(--sr-collapse) var(--sr-ease-out),
+    margin-bottom var(--sr-collapse) var(--sr-ease-out),
+    opacity var(--sr-collapse) var(--sr-ease-out);
+}
+.swipe-row[data-phase='collapsing'] {
+  height: 0 !important;
+  margin-bottom: 0 !important;
+  opacity: 0;
+}
+.swipe-row[data-disabled] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.swipe-row__clip {
+  position: relative;
+  height: var(--sr-h, auto);
+  border-radius: var(--sr-r);
+  overflow: hidden;
+  background: var(--sr-row);
+}
+.swipe-row__rail {
+  position: absolute;
+  inset: 0;
+  background: var(--sr-drawer);
+}
+.swipe-row__action {
+  position: absolute;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: var(--sr-a);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--sr-drawer);
+  color: var(--sr-on-drawer);
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.swipe-row__action::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .swipe-row__action::after {
+    transition: opacity 150ms ease;
+  }
+  .swipe-row__action:hover::after {
+    opacity: 0.08;
+  }
+}
+.swipe-row__glyph {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  transition: transform 160ms var(--sr-ease-out);
+}
+.swipe-row__icon {
+  display: inline-flex;
+}
+.swipe-row__action:active .swipe-row__glyph {
+  transform: scale(0.92);
+}
+.swipe-row__block {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--sr-action);
+}
+.swipe-row[data-direction='left'] .swipe-row__block {
+  left: calc(100% - var(--sr-a));
+}
+.swipe-row[data-direction='right'] .swipe-row__block {
+  right: calc(100% - var(--sr-a));
+}
+.swipe-row__action--commit {
+  background: transparent;
+  color: var(--sr-on-action);
+}
+.swipe-row[data-direction='left'] .swipe-row__action--commit {
+  left: 0;
+}
+.swipe-row[data-direction='right'] .swipe-row__action--commit {
+  right: 0;
+}
+.swipe-row__surface {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  height: var(--sr-h, auto);
+  background: var(--sr-row);
+  color: var(--sr-text);
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.swipe-row[data-dragging] .swipe-row__surface,
+.swipe-row[data-open] .swipe-row__surface {
+  box-shadow: 0 1px 8px rgb(11 11 13 / 0.15);
+}
+@media (hover: hover) and (pointer: fine) {
+  .swipe-row[data-dragging] .swipe-row__surface {
+    cursor: grabbing;
+  }
+}
+@media (pointer: coarse) {
+  .swipe-row__surface {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+.swipe-row[data-dragging] .swipe-row__surface,
+.swipe-row[data-dragging] .swipe-row__surface * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.swipe-row__toggle {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  background: transparent;
+  color: var(--sr-text);
+  font: inherit;
+  outline: none;
+}
+.swipe-row[data-direction='left'] .swipe-row__toggle {
+  right: 12px;
+}
+.swipe-row[data-direction='right'] .swipe-row__toggle {
+  left: 12px;
+}
+.swipe-row__toggle:focus-visible {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  overflow: visible;
+  clip-path: none;
+  background: color-mix(in srgb, var(--sr-text) 12%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+.swipe-row__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.swipe-row__action:focus-visible::after {
+  background: transparent;
+  opacity: 0.5;
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row__action:active .swipe-row__glyph {
+    transform: none;
+  }
+}
+
+/* Notification lists: the row's button fills the swipe surface. */
+.notification-list .swipe-row,
+.m-notification-list .swipe-row {
+  border-radius: 0;
+}
+.notification-list .swipe-row__surface > .notification-row,
+.m-notification-list .swipe-row__surface > .notification-row {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .m-swipe-hint {
+    margin: 0 4px 8px;
+    color: var(--m-muted);
+    font-size: 11px;
+  }
+}
+
+/* From Uiverse.io by NelsonDJCR - https://uiverse.io/NelsonDJCR/witty-turtle-52
+   MIT License, Copyright (c) shah1345, shah1345 (Shah Newaz), NelsonDJCR (NelsonDJCR)
+   Call, WhatsApp and Email on a lead's page (src/components/ContactButton.tsx), desktop
+   and phone. WhatsApp fills green-teal (darkened slightly so white text stays readable),
+   Call fills burgundy, Email slate. Sizes are in em, so font-size scales the whole button. */
+:root {
+  --contact-bg: #e8e8e8;
+  --contact-ink: #090909;
+  --contact-ink-pressed: #595959;
+  --contact-shade: #c5c5c5;
+  --contact-light: #ffffff;
+  --contact-ripple: rgba(0, 0, 0, 0.05);
+  --contact-on-fill: #ffffff;
+  --contact-whatsapp: #007a72;
+  --contact-call: #711323;
+  --contact-email: #3b4a5e;
+  /* The dark set: dark mode, and the phone's black lead header in either mode. */
+  --contact-night-bg: #242022;
+  --contact-night-ink: #f7f4f5;
+  --contact-night-ink-pressed: #c9c1c3;
+  --contact-night-shade: #050405;
+  --contact-night-light: #373134;
+  --contact-night-ripple: rgba(255, 255, 255, 0.06);
+}
+:root[data-desktop-theme='dark'] {
+  --contact-bg: var(--contact-night-bg);
+  --contact-ink: var(--contact-night-ink);
+  --contact-ink-pressed: var(--contact-night-ink-pressed);
+  --contact-shade: var(--contact-night-shade);
+  --contact-light: var(--contact-night-light);
+  --contact-ripple: var(--contact-night-ripple);
+  --contact-call: #8f1a2e;
+  --contact-email: #4d5f77;
+}
+@media (prefers-color-scheme: dark) and (min-width: 768px) {
+  :root[data-desktop-theme='system'] {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
+    --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
+  }
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
+    --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
+    --contact-call: #8f1a2e;
+    --contact-email: #4d5f77;
+  }
+  :root[data-mobile-theme='light'] {
+    --contact-bg: #e8e8e8;
+    --contact-ink: #090909;
+    --contact-ink-pressed: #595959;
+    --contact-shade: #c5c5c5;
+    --contact-light: #ffffff;
+    --contact-ripple: rgba(0, 0, 0, 0.05);
+    --contact-call: #711323;
+    --contact-email: #3b4a5e;
+  }
+}
+/* Phone home logo: primary on the white bar, reversed on the black one. */
+.m-logo-for-dark {
+  display: none !important;
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) .m-logo-for-light {
+    display: none !important;
+  }
+  :root:not([data-mobile-theme='light']) .m-logo-for-dark {
+    display: block !important;
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] .m-logo-for-light {
+    display: none !important;
+  }
+  :root[data-mobile-theme='dark'] .m-logo-for-dark {
+    display: block !important;
+  }
+}
+.contact-btn {
+  --contact-fill: var(--contact-whatsapp);
+  display: inline-block;
+  font-family: inherit;
+  transition: all 0.2s ease-in;
+  position: relative;
+  overflow: hidden;
+  z-index: 1;
+  color: var(--contact-ink);
+  padding: 0.7em 3.3em 0.7em 1.7em;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  border-radius: 0.5em;
+  background: var(--contact-bg);
+  border: 1px solid var(--contact-bg);
+  box-shadow:
+    6px 6px 12px var(--contact-shade),
+    -6px -6px 12px var(--contact-light);
+}
+.contact-btn--call {
+  --contact-fill: var(--contact-call);
+}
+.contact-btn--email {
+  --contact-fill: var(--contact-email);
+}
+.contact-btn > svg {
+  /* Inline, so it sits right after the label as in the original (the reset makes svgs blocks). */
+  display: inline;
+  width: auto;
+  vertical-align: baseline;
+  height: 1.67em;
+  position: absolute;
+  padding: 0 0.28em;
+  margin-top: -0.25em;
+}
+.contact-btn__disc {
+  fill: var(--contact-call);
+}
+.contact-btn__disc--email {
+  fill: var(--contact-email);
+}
+.contact-btn__handset {
+  fill: none;
+  stroke: var(--contact-on-fill);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.contact-btn:active {
+  color: var(--contact-ink-pressed);
+  box-shadow:
+    inset 4px 4px 12px var(--contact-shade),
+    inset -4px -4px 12px var(--contact-light);
+}
+.contact-btn::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%) scaleY(1) scaleX(1.25);
+  top: 100%;
+  width: 140%;
+  height: 180%;
+  background-color: var(--contact-ripple);
+  border-radius: 50%;
+  display: block;
+  transition: all 0.5s 0.1s cubic-bezier(0.55, 0, 0.1, 1);
+  z-index: -1;
+}
+.contact-btn::after {
+  content: '';
+  position: absolute;
+  left: 55%;
+  transform: translateX(-50%) scaleY(1) scaleX(1.45);
+  top: 180%;
+  width: 160%;
+  height: 190%;
+  background-color: var(--contact-fill);
+  border-radius: 50%;
+  display: block;
+  transition: all 0.5s 0.1s cubic-bezier(0.55, 0, 0.1, 1);
+  z-index: -1;
+}
+.contact-btn:hover,
+.contact-btn:focus-visible {
+  color: var(--contact-on-fill);
+  border: 1px solid var(--contact-fill);
+}
+.contact-btn:focus-visible {
+  outline: 2px solid var(--contact-fill);
+  outline-offset: 3px;
+}
+.contact-btn:hover::before,
+.contact-btn:focus-visible::before {
+  top: -35%;
+  background-color: var(--contact-fill);
+  transform: translateX(-50%) scaleY(1.3) scaleX(0.8);
+}
+.contact-btn:hover::after,
+.contact-btn:focus-visible::after {
+  top: -45%;
+  background-color: var(--contact-fill);
+  transform: translateX(-50%) scaleY(1.3) scaleX(0.8);
+}
+@media (prefers-reduced-motion: reduce) {
+  .contact-btn,
+  .contact-btn::before,
+  .contact-btn::after {
+    transition: none;
+  }
+}
+
+/* Commission statement (src/components/realestate/Payouts.tsx): print only the
+   statement, black on white, whatever the screen theme. */
+@media print {
+  body:has(.print-statement) * {
+    visibility: hidden;
+  }
+  body:has(.print-statement) .print-statement,
+  body:has(.print-statement) .print-statement * {
+    visibility: visible;
+    color: #000 !important;
+    background: transparent !important;
+  }
+  .print-statement {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 16px;
+  }
+  .print-statement .no-print {
+    display: none !important;
+  }
+}
+
+/* Two-step sign-in (admins): the setup QR code and key, and recovery codes. */
+.two-step-setup {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.two-step-setup img {
+  border-radius: 6px;
+}
+.two-step-setup code {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  user-select: all;
+  word-break: break-all;
+  text-align: center;
+}
+.recovery-codes {
+  margin: 10px 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.recovery-codes li {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  text-align: center;
+}
+.two-step-card .outline-btn {
+  width: 100%;
+  justify-content: center;
 }

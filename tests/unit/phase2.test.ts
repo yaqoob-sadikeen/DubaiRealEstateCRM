@@ -52,6 +52,8 @@ const property = (over: Partial<PropertyItem> = {}): PropertyItem => ({
   paymentPlan: '',
   permitNumber: '',
   description: '',
+  publishPropertyFinder: false,
+  publishBayut: false,
   createdById: null,
   createdBy: '',
   photos: [],
@@ -159,7 +161,7 @@ describe('viewings in dashboard, reminders and calendar', () => {
   })
 
   it('reminds about today’s viewings and asks for results of past ones', () => {
-    const kinds = buildAlerts([], [], { canAssign: false }, NOW, [later, past, cancelled]).map((a) => a.kind)
+    const kinds = buildAlerts([], [], NOW, [later, past, cancelled]).map((a) => a.kind)
     expect(kinds).toEqual(['viewing-result', 'viewing-today'])
   })
 

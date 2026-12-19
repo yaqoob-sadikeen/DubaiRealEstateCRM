@@ -9,7 +9,7 @@
 // so on Windows the agent uses Microsoft Edge with its own profile, in a window
 // placed off-screen. Windows may briefly show the test notifications. Elsewhere
 // the real-push checks are skipped.
-const { BASE, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const os = require('os')
@@ -51,6 +51,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`)
   }
   /** Notifications the service worker is showing right now. */
   const shown = (page) =>
@@ -90,17 +91,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await agent.waitForSelector('.sidebar', { timeout: 30000 })
   const openSettings = async () => {
     await agent.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await agent.locator('.settings-nav button', { hasText: 'Notifications' }).click()
+    await agent.getByRole('radio', { name: 'Notifications', exact: true }).click()
     await agent.getByText('What to send me').waitFor()
   }
   await openSettings()
   const panel = agent.locator('.settings-panel')
-  check('Settings has a Notifications tab with the three choices, all on', await (async () => {
+  check('Settings has a Notifications tab with the four choices, all on', await (async () => {
     const boxes = panel.getByRole('checkbox')
-    if ((await boxes.count()) !== 3) return false
-    for (let i = 0; i < 3; i++) if (!(await boxes.nth(i).isChecked())) return false
+    if ((await boxes.count()) !== 4) return false
+    for (let i = 0; i < 4; i++) if (!(await boxes.nth(i).isChecked())) return false
     const text = await panel.innerText()
-    return text.includes('New leads and viewings for me') && text.includes('Reminders') && text.includes('Morning summary')
+    return ['New leads and viewings for me', 'Reminders', 'Morning summary', 'WhatsApp replies'].every((label) => text.includes(label))
   })())
   check('this device starts with notifications off', (await panel.innerText()).includes('This device doesn’t get notifications yet.'))
 

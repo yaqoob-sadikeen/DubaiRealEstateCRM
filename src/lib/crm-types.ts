@@ -10,8 +10,6 @@ export type LeadActivity = {
   author: string
 }
 
-export type PrivateNote = { id: string; body: string; createdAt: string }
-
 export type LeadDocument = {
   id: string
   title: string
@@ -28,7 +26,6 @@ export type LeadProperty = { id: string; name: string; detail: string; price: st
 /** Everything shown on one lead's detail screen beyond the lead itself. */
 export type LeadDetailData = {
   activities: LeadActivity[]
-  notes: PrivateNote[]
   documents: LeadDocument[]
   properties: LeadProperty[]
   /** Whether this person may open documents (admins and managers). */
@@ -84,6 +81,10 @@ export type PropertyItem = {
   paymentPlan: string
   permitNumber: string
   description: string
+  /** Sent to Property Finder through the portal feed (while available, with a permit). */
+  publishPropertyFinder: boolean
+  /** Sent to Bayut & dubizzle through the portal feed. */
+  publishBayut: boolean
   createdById: string | null
   createdBy: string
   photos: PropertyPhoto[]
@@ -166,6 +167,16 @@ export type DealPayment = {
   reference: string
 }
 
+/** Commission paid to the agent on a deal. */
+export type DealPayout = {
+  id: string
+  amountAED: number
+  paidAt: string
+  reference: string
+  /** Who recorded it. */
+  recordedBy: string
+}
+
 export type DealItem = {
   id: string
   leadId: string
@@ -193,12 +204,30 @@ export type DealItem = {
   notes: string
   createdAt: string
   payments: DealPayment[]
+  /** Commission paid to the agent so far. */
+  payouts: DealPayout[]
   /** Whether the client's KYC checklist is complete. */
   kycComplete: boolean
 }
 
 export type KycCheckKey = 'id-document' | 'proof-of-address' | 'source-of-funds' | 'pep-screening' | 'sanctions-screening'
 export type RiskLevel = 'low' | 'medium' | 'high'
+export type IdType = 'emirates-id' | 'passport' | 'id-card'
+export const ID_TYPE_LABELS: Record<IdType, string> = {
+  'emirates-id': 'Emirates ID',
+  passport: 'Passport',
+  'id-card': 'Other ID card',
+}
+
+/** The client's ID document, as recorded for KYC. Dates are YYYY-MM-DD. */
+export type KycIdDetails = {
+  idType: IdType | null
+  idNumber: string
+  idExpiry: string
+  dateOfBirth: string
+  /** ISO 3166 alpha-3, e.g. "IND". */
+  idNationality: string
+}
 
 export type KycRecord = {
   checks: Partial<Record<KycCheckKey, { at: string; by: string }>>
@@ -208,7 +237,7 @@ export type KycRecord = {
   sanctionsMatch: boolean
   updatedAt: string | null
   updatedBy: string
-}
+} & KycIdDetails
 
 export type PropertyPhoto = { id: string; url: string }
 
@@ -233,3 +262,18 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   mixed: 'Mixed (part cash)',
 }
 export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = { low: 'Low', medium: 'Medium', high: 'High' }
+
+/** An archived lead, as the Archived leads list shows it (managers and the admin). */
+export type ArchivedLead = {
+  id: string
+  name: string
+  phone: string
+  source: string
+  stage: string
+  agent: string
+  archivedAtISO: string
+  /** Who archived it (from the audit log), when known. */
+  archivedBy: string | null
+  /** The lead it was merged into, for duplicates archived by a merge. Those cannot be restored. */
+  mergedInto: string | null
+}

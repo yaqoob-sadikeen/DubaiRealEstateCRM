@@ -2,7 +2,7 @@
 // flag, reports, property photos, "add to calendar" and offline mode, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -52,6 +52,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`${who}@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
+    if (who === 'admin') await passTwoStep(page, `admin@${DOMAIN}`)
   }
 
   // ============================ AGENT (desktop) ============================
@@ -61,26 +62,26 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await signIn(agent, 'agenta1')
   await agent.waitForSelector('.sidebar', { timeout: 30000 })
   const nav = await agent.locator('.sidebar nav').innerText()
-  check('sidebar has Deals and Reports', nav.includes('Deals') && nav.includes('Reports'))
+  check('sidebar has Deals and Reports', /deals/i.test(nav) && /reports/i.test(nav))
   await agent.locator('.sidebar nav button', { hasText: 'Leads' }).click()
   await agent.locator('.leads-table tbody tr', { hasText: 'Test Lead A1' }).click()
   await agent.waitForSelector('.detail-header')
 
-  // Create a deal from the lead; agents get standard terms.
-  const dealsCard = agent.locator('.info-card', { hasText: 'Deals' }).filter({ has: agent.getByRole('button', { name: '+ Create deal' }) })
-  await dealsCard.getByRole('button', { name: '+ Create deal' }).click()
-  const form = agent.getByRole('dialog', { name: 'New deal' })
+  // Convert the lead into a deal from the bottom of the lead; agents get standard terms.
+  check('the stage list has no "Won" to pick by hand', !(await agent.getByLabel('Stage', { exact: true }).locator('option').allTextContents()).includes('Won'))
+  await agent.locator('.convert-deal').getByRole('button', { name: 'Convert to deal' }).click()
+  const form = agent.getByRole('dialog', { name: 'Convert Test Lead A1 to a deal' })
   check('agents don’t get commission fields', (await form.getByLabel('Commission (%)').count()) === 0 && (await form.innerText()).includes('your manager sets the terms'))
   await form.getByLabel('Deal title').fill(DEAL)
   await form.getByLabel('Price (AED)').fill('2400000')
-  await form.getByRole('button', { name: 'Create deal' }).click()
+  await form.getByRole('button', { name: 'Convert to deal' }).click()
   const deal = await poll('SELECT * FROM deals WHERE title = ?', [DEAL])
   check(
     'deal saved with standard 2% commission and the agent',
     deal && Number(deal.commission_pct) === 2 && Number(deal.commission_aed) === 48000 && deal.agent_id === agentA1.id && deal.stage === 'reserved',
     JSON.stringify(deal),
   )
-  check('creating a deal moves the lead to Negotiation', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'negotiation'))?.stage === 'negotiation')
+  check('converting to a deal marks the lead Won', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
   const dealDialog = agent.getByRole('dialog', { name: DEAL })
   await dealDialog.waitFor()
   check('new deal opens with a KYC warning', (await dealDialog.innerText()).includes('KYC checklist isn’t complete'))
@@ -113,7 +114,40 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const checks = record && (typeof record.checks === 'string' ? JSON.parse(record.checks) : record.checks)
   check('KYC saved with all five checks, by the agent', checks && Object.keys(checks).length === 5 && checks['id-document'].by === 'Test agentA1' && record.risk_level === 'low')
   await kyc.getByText('KYC complete').waitFor({ timeout: 10000 })
+  const dealsCard = agent.locator('.info-card').filter({ has: agent.locator('h2, h3', { hasText: /^Deals$/ }) }).first()
   check('deal no longer shows "KYC incomplete"', (await dealsCard.innerText()).includes(DEAL) && !(await dealsCard.innerText()).includes('KYC incomplete'))
+
+  // The client's ID (typed here; the phone can also read it from a photo: demo-mobile-day.cjs).
+  await kyc.getByLabel('ID type').selectOption('emirates-id')
+  await kyc.getByLabel('ID number').fill('784-1990-12345')
+  await kyc.getByRole('button', { name: 'Save KYC' }).click()
+  await kyc.getByText('An Emirates ID number has 15 digits and starts with 784.').waitFor({ timeout: 10000 })
+  check('a short Emirates ID number is refused by the server', true)
+  const soon = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10)
+  await kyc.getByLabel('ID number').fill('784 1990 1234567 1')
+  await kyc.getByLabel('Expiry date').fill(soon)
+  await kyc.getByLabel('Date of birth').fill('1990-03-15')
+  await kyc.getByLabel('Nationality on ID').fill('ind')
+  await kyc.getByRole('button', { name: 'Save KYC' }).click()
+  const withId = await poll('SELECT * FROM kyc_records WHERE lead_id = ?', [lead.id], (row) => row && row.id_number)
+  check(
+    'ID details saved, Emirates ID number formatted',
+    withId &&
+      withId.id_type === 'emirates-id' &&
+      withId.id_number === '784-1990-1234567-1' &&
+      withId.id_expiry === soon &&
+      withId.date_of_birth === '1990-03-15' &&
+      withId.id_nationality === 'IND',
+    withId && [withId.id_type, withId.id_number, withId.id_expiry, withId.date_of_birth, withId.id_nationality].join(' | '),
+  )
+  check('KYC still complete with the ID added', withId && withId.risk_level === 'low')
+  await kyc.getByText(/ID expires in (19|20) days/).waitFor({ timeout: 10000 })
+  check('an ID expiring soon is flagged', true)
+  const idAudit = await poll(
+    "SELECT summary, changes FROM audit_log WHERE action = 'lead.kyc' AND entity_id = ? AND JSON_EXTRACT(changes, '$.idDetails') IS NOT NULL",
+    [lead.id],
+  )
+  check('audit log records the ID change but never the number or dates', idAudit && !/1234567|1990-03-15/.test(JSON.stringify(idAudit)))
 
   // Add to calendar on the scheduled viewing.
   await agent.locator('.activity-tabs button', { hasText: 'Viewings' }).click()
@@ -133,9 +167,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await agent.getByRole('button', { name: 'Add activity' }).click()
   await agent.getByText('1 change waiting to sync').waitFor({ timeout: 10000 }).catch(() => undefined)
   check('offline: the call waits on the device', (await agent.locator('.app-main').innerText()).includes('1 change waiting to sync'))
-  check('offline: nothing reached the server yet', !(await one("SELECT id FROM activities WHERE notes = 'E2E offline call'")))
+  check('offline: nothing reached the server yet', !(await one("SELECT id FROM activities WHERE notes = 'Answered — E2E offline call'")))
   await actx.setOffline(false)
-  const synced = await poll("SELECT id, type FROM activities WHERE notes = 'E2E offline call'")
+  const synced = await poll("SELECT id, type FROM activities WHERE notes = 'Answered — E2E offline call'")
   check('back online: the call is saved', synced && synced.type === 'call')
   await agent.getByText('waiting to sync').waitFor({ state: 'detached', timeout: 10000 }).catch(() => undefined)
   check('back online: the waiting banner goes away', !(await agent.locator('.app-main').innerText()).includes('waiting to sync'))
@@ -178,7 +212,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   }
   const completed = await poll('SELECT stage, closed_at FROM deals WHERE id = ?', [deal.id], (r) => r?.stage === 'completed')
   check('deal completed with a closing date', completed && completed.stage === 'completed' && completed.closed_at)
-  check('completing the deal marks the lead Won', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
+  check('the lead stays Won when the deal completes', (await poll('SELECT stage FROM leads WHERE id = ?', [lead.id], (r) => r?.stage === 'won'))?.stage === 'won')
   check('deal changes are in the audit log', Boolean(await one("SELECT id FROM audit_log WHERE action = 'deal.update' AND entity_id = ?", [deal.id])))
   await detail.getByRole('button', { name: 'Close' }).last().click()
   await manager.getByRole('combobox', { name: 'Deal stage' }).selectOption('completed')

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Lead, Role } from '@/data/mockData'
 import type { DailyCount, DealItem, ViewingItem } from '@/lib/crm-types'
 import { commissionSummary } from '@/lib/deals'
@@ -18,6 +18,9 @@ import {
   sourcePerformance,
   type ReportPeriod,
 } from '@/lib/reports'
+import { OPEN_PIPELINE, STALL_DAYS, stageTimeReport, type StageChange } from '@/lib/stage-time'
+import { reportLeadsAction } from '@/lib/crm-actions'
+import { periodNeedsOlderLeads } from '@/lib/lead-window'
 
 /** Real reports from the leads, viewings and deals this person may see. */
 export function ReportsView({
@@ -26,17 +29,44 @@ export function ReportsView({
   deals,
   activityDaily,
   role,
+  stageHistory = [],
+  olderClosed = 0,
 }: {
   leads: Lead[]
   viewings: ViewingItem[]
   deals: DealItem[]
   activityDaily: DailyCount[]
   role: Role
+  /** Stage changes (from the audit log), for "Time in each stage". */
+  stageHistory?: StageChange[]
+  /** Won/lost leads not loaded up front; long periods fetch the ones they need. */
+  olderClosed?: number
 }) {
   const [period, setPeriod] = useState<ReportPeriod>('month')
+  // Older closed leads for "This year" / "All time", fetched once per period.
+  const [older, setOlder] = useState<Partial<Record<ReportPeriod, Lead[]>>>({})
+  const [olderError, setOlderError] = useState('')
+  const needsOlder = olderClosed > 0 && periodNeedsOlderLeads(periodStart(period))
+  const loadingOlder = needsOlder && !older[period]
+  useEffect(() => {
+    if (!needsOlder || older[period]) return
+    let live = true
+    const from = periodStart(period)
+    void reportLeadsAction(from ? from.toISOString() : null).then((result) => {
+      if (!live) return
+      if (result.ok) setOlder((current) => ({ ...current, [period]: result.data }))
+      else setOlderError(result.error)
+    })
+    return () => {
+      live = false
+    }
+  }, [needsOlder, older, period])
   const report = useMemo(() => {
     const from = periodStart(period)
-    const periodLeads = leadsInPeriod(leads, from)
+    const extra = (needsOlder && older[period]) || []
+    const known = new Set(leads.map((lead) => String(lead.id)))
+    const allLeads = extra.length ? [...leads, ...extra.filter((lead) => !known.has(String(lead.id)))] : leads
+    const periodLeads = leadsInPeriod(allLeads, from)
     const fromKey = from ? dubaiDayKey(from) : ''
     return {
       periodLeads,
@@ -47,8 +77,9 @@ export function ReportsView({
       lost: lostReasons(periodLeads),
       money: commissionSummary(deals, from),
       activities: activityDaily.filter((day) => day.date >= fromKey).reduce((sum, day) => sum + day.count, 0),
+      stageTime: stageTimeReport(periodLeads, stageHistory),
     }
-  }, [period, leads, viewings, deals, activityDaily])
+  }, [period, leads, viewings, deals, activityDaily, stageHistory, needsOlder, older])
   const won = report.periodLeads.filter((lead) => lead.stage === 'Won').length
   const total = report.periodLeads.length
   const maxLost = Math.max(1, ...report.lost.map((row) => row.count))
@@ -70,6 +101,11 @@ export function ReportsView({
           </button>
         ))}
       </div>
+      {(loadingOlder || olderError) && (
+        <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]" role="status">
+          {olderError || 'Loading older won and lost leads for this period…'}
+        </p>
+      )}
       {period !== 'all' && (
         <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]">
           {period === 'month' || period === '30d' ? 'Activity counts cover up to the last 90 days. ' : ''}
@@ -161,6 +197,8 @@ export function ReportsView({
         )}
       </Section>
 
+      <StageTimeSection report={report.stageTime} total={total} agentsTitle={role === 'Agent' ? 'Your leads' : 'By agent'} />
+
       <Section title="Why leads were lost" subtitle="Reasons recorded when a lead was marked lost">
         {report.lost.length === 0 ? (
           <Empty>No lost leads in this period.</Empty>
@@ -173,6 +211,88 @@ export function ReportsView({
         )}
       </Section>
     </div>
+  )
+}
+
+const days = (value: number | null) => (value === null ? '—' : value < 1 ? '< 1 day' : `${value} day${value === 1 ? '' : 's'}`)
+
+/** How long leads sit in each stage, where they stall, and how many move on. */
+function StageTimeSection({
+  report,
+  total,
+  agentsTitle,
+}: {
+  report: ReturnType<typeof stageTimeReport>
+  total: number
+  agentsTitle: string
+}) {
+  const maxDays = Math.max(1, ...report.rows.map((row) => row.avgDays ?? 0))
+  const { viewingToWon } = report
+  return (
+    <Section title="Time in each stage" subtitle="Average days before leads moved on to the next stage, and leads waiting now">
+      {total === 0 ? (
+        <Empty>No new leads in this period.</Empty>
+      ) : (
+        <div className="flex flex-col gap-4" aria-label="Time in each stage">
+          {report.stalls.length > 0 ? (
+            <ul className="flex flex-col gap-1.5 rounded-lg bg-[var(--tone-amber-bg)] p-3 text-xs text-[var(--tone-amber-fg)]" aria-label="Where leads stall">
+              {report.stalls.map((line) => (
+                <li key={line}>⚠ {line}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="rounded-lg bg-[var(--tone-green-bg)] p-3 text-xs text-[var(--tone-green-fg)]">No stage is holding leads up right now.</p>
+          )}
+          <BarList
+            rows={report.rows.map((row) => ({
+              label: row.stage,
+              value: row.avgDays ?? 0,
+              text: days(row.avgDays),
+              title: `${row.stage}: ${days(row.avgDays)} on average (${row.movedOn} moved on)`,
+            }))}
+            max={maxDays}
+          />
+          <Table
+            head={['Stage', 'Average', 'Median', 'Moved on', 'Waiting now', 'Stuck']}
+            rows={report.rows.map((row) => [
+              row.stage,
+              days(row.avgDays),
+              days(row.medianDays),
+              row.movedOn,
+              row.waiting ? `${row.waiting} · ${days(row.waitingDays)}` : '0',
+              row.stuck ? `${row.stuck} (over ${STALL_DAYS[row.stage]} d)` : '0',
+            ])}
+          />
+          <div>
+            <h4 className="mb-2 text-xs font-semibold">Moving on</h4>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              <Tile
+                label="Viewing → deal"
+                value={viewingToWon.pct === null ? '—' : `${viewingToWon.pct}%`}
+                note={`${viewingToWon.converted} of ${viewingToWon.reached}`}
+              />
+              {report.conversions.map((step) => (
+                <Tile
+                  key={`${step.from}-${step.to}`}
+                  label={`${step.from} → ${step.to}`}
+                  value={step.pct === null ? '—' : `${step.pct}%`}
+                  note={`${step.converted} of ${step.reached}`}
+                />
+              ))}
+            </div>
+          </div>
+          {report.agents.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-xs font-semibold">{agentsTitle}: average days per stage</h4>
+              <Table
+                head={['Agent', ...OPEN_PIPELINE, 'Stuck now']}
+                rows={report.agents.map((row) => [row.agentName, ...OPEN_PIPELINE.map((stage) => days(row.days[stage])), row.stuck])}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </Section>
   )
 }
 

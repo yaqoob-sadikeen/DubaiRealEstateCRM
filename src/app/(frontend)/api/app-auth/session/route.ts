@@ -9,7 +9,9 @@ import {
   isFirebaseServerConfigured,
 } from '@/lib/firebase-admin'
 import { logError, logWarn } from '@/lib/log'
+import { MFA_COOKIE, mfaRequired } from '@/lib/mfa'
 import { LIMITS, rateLimit, resetRateLimit } from '@/lib/rate-limit'
+import { recordSession } from '@/lib/sessions'
 
 const fail = (error: string, status: number, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ ok: false, error, ...extra }, { status })
@@ -129,15 +131,31 @@ export async function POST(request: Request) {
     logError('signIn.sessionCookie', error, { userId: user.id })
     return fail('Sign-in could not be completed. Please try again.', 401)
   }
+  // The cookie only works while this device's row exists (src/lib/sessions.ts).
+  try {
+    await recordSession(user.id, sessionCookie, request.headers.get('user-agent') ?? '', ip === 'unknown' ? null : ip)
+  } catch (error) {
+    logError('signIn.recordSession', error, { userId: user.id })
+    return fail('Sign-in is temporarily unavailable (database not reachable).', 503)
+  }
 
   resetRateLimit(accountKey)
+  const needsCode = mfaRequired(user)
   await audit({
     actor: user,
     action: 'auth.sign_in',
     entityType: 'user',
     entityId: user.id,
-    summary: `${user.name} signed in with ${decoded.firebase.sign_in_provider === 'google.com' ? 'Google' : 'email'}`,
+    summary: `${user.name} signed in with ${decoded.firebase.sign_in_provider === 'google.com' ? 'Google' : 'email'}${needsCode ? ' (two-step code next)' : ''}`,
   })
+  // Admins give a code from their authenticator app next (src/lib/mfa.ts):
+  // nothing is loaded until they do.
+  if (needsCode) {
+    const response = NextResponse.json({ ok: true, mfa: user.mfaEnabledAt ? 'verify' : 'setup', name: user.name })
+    response.cookies.set(FIREBASE_SESSION_COOKIE, sessionCookie, sessionCookieOptions)
+    response.cookies.delete(MFA_COOKIE)
+    return response
+  }
   const data = await loadCRMData(user)
   const response = NextResponse.json({ ok: true, data: { session: serializeSession(user), ...data } })
   response.cookies.set(FIREBASE_SESSION_COOKIE, sessionCookie, sessionCookieOptions)

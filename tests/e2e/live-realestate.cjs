@@ -2,7 +2,7 @@
 // templates, duplicate warnings, lead routing and the inbound-lead API, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const path = require('path')
 
@@ -62,7 +62,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('input[type=email]').fill(`admin@${DOMAIN}`)
     await page.locator('.password-wrap input').fill(PASSWORD)
     await page.getByRole('button', { name: /^Sign in/ }).click()
-    await page.waitForSelector('.sidebar', { timeout: 30000 })
+    await passTwoStep(page, `admin@${DOMAIN}`, '.sidebar')
     check('dashboard has a "Viewings this week" card', (await page.locator('.stat-grid').innerText()).includes('Viewings this week'))
 
     // --- Property inventory --------------------------------------------------------------
@@ -109,7 +109,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     check('"+ Interested" links the inventory property to the lead', Boolean(interested))
 
     // --- WhatsApp composer -----------------------------------------------------------------
-    await page.locator('.wa-btn').click()
+    await page.locator('.contact-btn--whatsapp').click()
     const composer = page.getByRole('dialog', { name: 'WhatsApp Test Lead A1' })
     await composer.waitFor()
     const firstMessage = await composer.getByLabel('Message').inputValue()
@@ -147,6 +147,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await page.locator('.sidebar nav button', { hasText: 'Leads' }).click()
     await page.getByRole('button', { name: /Add lead/ }).first().click()
     await page.locator('#lead-name').fill('E2E Duplicate')
+    await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Test agentA1' }) // admins pick the owner
     await page.getByPlaceholder('Phone number').fill('050 111 2233')
     const warning = page.locator('.drawer [role=status]', { hasText: 'Possible duplicate' })
     await warning.waitFor({ timeout: 10000 })
@@ -160,7 +161,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
     // --- Admin: WhatsApp templates ----------------------------------------------------------
     await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await page.getByRole('button', { name: 'WhatsApp templates', exact: true }).click()
+    await page.getByRole('radio', { name: 'WhatsApp templates', exact: true }).click()
     await page.getByLabel('Template name').first().fill('E2E Greeting')
     await page.getByLabel('Template message').first().fill('Hi {client}, this is {agent} from Svish Realty.')
     await page.getByRole('button', { name: 'Save templates' }).click()
@@ -168,7 +169,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     check('admin edits to WhatsApp templates are saved', template && template.body.includes('{agent}'), JSON.stringify(template))
 
     // --- Admin: routing and lead-capture keys ----------------------------------------------
-    await page.getByRole('button', { name: 'Lead capture', exact: true }).click()
+    await page.getByRole('radio', { name: 'Lead capture', exact: true }).click()
     const teamRow = page.locator('div', { has: page.locator('strong', { hasText: /^Test Team A$/ }) }).last()
     await teamRow.getByRole('button', { name: 'Round-robin' }).click()
     const mode = await poll('SELECT assignment_mode FROM teams WHERE id = ?', [teamA], (r) => r && r.assignment_mode === 'round-robin')

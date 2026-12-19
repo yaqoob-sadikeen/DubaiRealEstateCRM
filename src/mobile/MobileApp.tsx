@@ -1,13 +1,14 @@
 'use client'
 
 import Image from 'next/image'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { OLDER_TAB, RECENT_CLOSED_DAYS } from '@/lib/lead-window'
 import {
+  olderLeadsAction,
   archiveLeadAction,
   deleteLeadPropertyAction,
   saveActivityAction,
   saveLeadPropertyAction,
-  savePrivateNoteAction,
   saveTaskAction,
   setTaskStatusAction,
   uploadProtectedDocumentAction,
@@ -42,11 +43,12 @@ import {
   TeamMember,
 } from '../data/mockData'
 import { CalendarView, FeatureKey, FeaturePage, LeadBoard, MobileMore } from './MobileFeatures'
+import { hierarchyOf, managerOf } from '@/lib/hierarchy'
 import {
+  assignableMembers,
   dashboardStats,
-  followUpsDue,
-  isUnassigned,
   openTasksByAssignee,
+  ownerLabel,
   regroupTasks,
   sourceCounts,
   stageCounts,
@@ -64,19 +66,66 @@ import type {
 } from '@/lib/crm-types'
 import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
+import { BellButton } from '../components/BellButton'
+import { TaskTick } from '../components/TaskTick'
+import { GlassRadio } from '../components/GlassRadio'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
+import { EmailComposer } from '../components/realestate/EmailComposer'
+import { PersonAvatar, ProfilePhotoEditor } from '../components/realestate/ProfilePhoto'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
-import { addDaysToKey, defaultTaskDue, dubaiDayKey, formatDateTime, formatRelative, isoFromDubai } from '@/lib/dubai-time'
+import {
+  addDaysToKey,
+  dayLabel,
+  defaultTaskDue,
+  dubaiDayKey,
+  dubaiHour,
+  dubaiParts,
+  formatClock,
+  formatDateTime,
+  formatRelative,
+  isoFromDubai,
+  longDayLabel,
+} from '@/lib/dubai-time'
 import { formatBudget, formatMoney, toAED } from '@/lib/money'
 import { kycComplete } from '@/lib/compliance'
-import { LeadDeals, type DealsShared } from '../components/realestate/DealsView'
+import { ConvertToDeal, DealForm, LeadDeals, type DealsShared } from '../components/realestate/DealsView'
 import { KycPanel } from '../components/realestate/KycPanel'
 import { NotificationSettings } from '../components/realestate/NotificationSettings'
 import type { OpenTarget } from '@/lib/notifications'
 import { useLeadDetail, usePinnedLeads } from '@/lib/use-lead-detail'
+import {
+  CALL_OUTCOMES,
+  callNotes,
+  callOutcome,
+  readPendingCall,
+  rememberCall,
+  setCallUser,
+  shouldAskAboutCall,
+  writePendingCall,
+  type CallOutcome,
+  type PendingCall,
+} from '@/lib/call-log'
+import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
+import type { StageChange } from '@/lib/stage-time'
+import type { TargetItem } from '@/lib/targets'
+import { TargetsPanel } from '../components/realestate/TargetsPanel'
+import { DuplicateLeads } from '../components/realestate/DuplicateLeads'
+import { ContactButton } from '../components/ContactButton'
+import { CalendarLink } from '../components/realestate/CalendarLink'
+import { SignedInDevices, SignOutEverywhere } from '../components/realestate/SignedInDevices'
+import { TwoStepSettings } from '../components/realestate/TwoStepSettings'
+import { byScore, leadScore, scoreMap, type LeadScore } from '@/lib/lead-score'
+import { LeadScoreBadge } from '../components/realestate/LeadScoreBadge'
+import {
+  withAutomation,
+  withStageNotice,
+  withTimelineEntries,
+  type LeadAutomation,
+  type StageRuleSettings,
+} from '@/lib/stage-rules'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
-type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | null
+type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | 'lost' | 'convert' | null
 type LeadFilters = { stage: string; source: string; agentId: string; overdue: boolean }
 
 type MobileAppProps = {
@@ -87,13 +136,19 @@ type MobileAppProps = {
   userId: string | number
   userName: string
   userEmail: string
+  /** The signed-in person's profile picture. */
+  avatarUrl: string | null
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   teamMembers: TeamMember[]
   activityDaily: DailyCount[]
   alerts: Alert[]
   readIds: Set<string>
   onReadAlerts: (ids: string[]) => void
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  /** Deletes a notification (swiped away) on this device. */
+  onDeleteAlert: (id: string) => void
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateTeamMember: (member: TeamMember) => void
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
   onPersistLead: (lead: Lead, successMessage: string) => Promise<boolean>
   onLocalLeadUpdate: (lead: Lead) => void
   onArchived: (lead: Lead) => void
@@ -107,6 +162,19 @@ type MobileAppProps = {
   setTemplates: (templates: TemplateItem[]) => void
   teams: TeamItem[]
   setTeams: (teams: TeamItem[]) => void
+  /** Which automatic stage changes are on (going-cold reminders in My day, Settings). */
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
+  stageHistory: StageChange[]
+  targets: TargetItem[]
+  onTargetsSaved: (targets: TargetItem[]) => void
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
+  /** An archived lead brought back (More → Archived leads). */
+  onLeadRestored: (lead: Lead) => void
+  /** Won/lost leads older than the window, left on the server. */
+  olderClosed: number
+  /** Puts a lead in the list (fetching it by id if needed); false when it isn't available. */
+  onEnsureLead: (target: Lead | string | number) => Promise<boolean>
   /** Deals and their shared screen props (from the desktop shell). */
   dealProps: DealsShared
   /** Changes made offline that haven't been sent yet. */
@@ -149,12 +217,11 @@ const ACTIVITY_ICONS: Record<ActivityKind, string> = {
 }
 
 const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
-const activeAgents = (members: TeamMember[]) =>
-  members.filter((member) => member.role === 'Agent' && member.active).sort((a, b) => a.name.localeCompare(b.name))
-const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+/** Copies a team member's identity onto a lead as its owner. */
+const withAgent = (lead: Lead, member: TeamMember): Lead => ({
   ...lead,
-  agent: member?.name ?? 'Unassigned',
-  agentId: member?.id ?? null,
+  agent: member.name,
+  agentId: member.id,
 })
 const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
 const telLink = (lead: Lead) => `tel:${lead.phone.replace(/\s/g, '')}`
@@ -182,19 +249,11 @@ function MobileBadge({ stage }: { stage: Stage }) {
   )
 }
 
-function MobileAvatar({ name }: { name: string }) {
-  return (
-    <span className="m-avatar">
-      {name
-        .split(' ')
-        .map((part) => part[0])
-        .slice(0, 2)
-        .join('')}
-    </span>
-  )
+function MobileAvatar({ name, src }: { name: string; src?: string | null }) {
+  return <PersonAvatar name={name} src={src} className="m-avatar" />
 }
 
-/** Agent dropdown keyed by id. */
+/** Who a lead is assigned to (an agent, a manager or yourself), keyed by id. Every lead has someone. */
 function MobileAgentSelect({
   value,
   agents,
@@ -203,10 +262,10 @@ function MobileAgentSelect({
 }: {
   value: string | number | null | undefined
   agents: TeamMember[]
-  onChange: (agent: TeamMember | null) => void
+  onChange: (agent: TeamMember) => void
   label: string
 }) {
-  const options = activeAgents(agents)
+  const options = assignableMembers(agents)
   const current = value != null ? String(value) : ''
   return (
     <div className="m-agent-picker">
@@ -214,16 +273,23 @@ function MobileAgentSelect({
       <select
         aria-label={label}
         value={current}
-        onChange={(event) => onChange(options.find((m) => String(m.id) === event.target.value) ?? null)}
+        onChange={(event) => {
+          const member = options.find((m) => String(m.id) === event.target.value)
+          if (member) onChange(member)
+        }}
         className="min-w-0 flex-1 bg-transparent outline-none"
       >
-        <option value="">Unassigned</option>
+        {!current && (
+          <option value="" disabled>
+            Choose who owns this lead
+          </option>
+        )}
         {current && !options.some((m) => String(m.id) === current) && (
-          <option value={current}>Current agent (inactive)</option>
+          <option value={current}>Current owner (inactive)</option>
         )}
         {options.map((member) => (
           <option value={String(member.id)} key={member.id}>
-            {member.name}
+            {ownerLabel(member, options)}
           </option>
         ))}
       </select>
@@ -326,34 +392,247 @@ function InstallBanner() {
   )
 }
 
-function MobileHome({
+const greeting = (now = new Date()) => {
+  const hour = dubaiHour(now)
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+}
+
+/** "2:30 PM" for today; "Yesterday" or "Tue, 8 Dec" for earlier days; "3 h ago" for new leads. */
+function dayEntryWhen(entry: DayEntry) {
+  if (!entry.at) return ''
+  if (entry.kind === 'new-lead' || entry.kind === 'cold-lead') return formatRelative(entry.at)
+  const { date, time } = dubaiParts(new Date(entry.at))
+  return date === dubaiDayKey() ? formatClock(time) : dayLabel(date)
+}
+
+const DAY_ICONS: Record<DayEntry['kind'], string> = {
+  viewing: 'calendar',
+  followup: 'phone',
+  task: 'check',
+  'new-lead': 'users',
+  'cold-lead': 'bell',
+}
+
+function DayRow({
+  entry,
+  lead,
+  overdue,
+  openLead,
+  onToggleTask,
+  cold,
+  score,
+}: {
+  entry: DayEntry
+  lead: Lead | undefined
+  overdue?: boolean
+  openLead: (lead: Lead) => void
+  onToggleTask: (task: TaskItem) => void
+  /** "Still interested?" answers for a lead going cold. */
+  cold?: ColdActions
+  score?: LeadScore
+}) {
+  return (
+    <li className={`m-day-row ${overdue ? 'is-overdue' : ''}`} data-kind={entry.kind}>
+      <span className="m-day-icon" aria-hidden="true">
+        <Icon name={DAY_ICONS[entry.kind]} size={16} />
+      </span>
+      <button className="m-day-main" onClick={() => lead && openLead(lead)} disabled={!lead}>
+        <strong>
+          {entry.title} {score && <LeadScoreBadge score={score} className="ml-1 align-middle" />}
+        </strong>
+        <small>
+          <time>{dayEntryWhen(entry)}</time> · {entry.detail}
+        </small>
+      </button>
+      <div className="m-day-actions">
+        {entry.task && (
+          <button aria-label={`Mark “${entry.task.title}” done`} onClick={() => onToggleTask(entry.task!)}>
+            <Icon name="check" size={18} />
+          </button>
+        )}
+        {lead && entry.kind === 'cold-lead' && cold && (
+          <>
+            <button aria-label={`Follow up with ${lead.name} tomorrow`} onClick={() => cold.followUp(lead)}>
+              <Icon name="calendar" size={18} />
+            </button>
+            <button className="is-lost" aria-label={`Mark ${lead.name} as lost`} onClick={() => cold.markLost(lead)}>
+              <Icon name="x" size={18} />
+            </button>
+          </>
+        )}
+        {lead && !entry.task && entry.kind !== 'cold-lead' && (
+          <>
+            <a href={telLink(lead)} aria-label={`Call ${lead.name}`} onClick={() => rememberCall(lead)}>
+              <Icon name="phone" size={18} />
+            </a>
+            <a href={whatsappLink(lead)} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${lead.name}`}>
+              <Icon name="message" size={18} />
+            </a>
+          </>
+        )}
+      </div>
+    </li>
+  )
+}
+
+type ColdActions = { followUp: (lead: Lead) => void; markLost: (lead: Lead) => void }
+
+/** Overdue items, today's agenda in time order, uncontacted new leads and leads going cold. */
+function MyDayPanel({
   leads,
+  tasks,
   viewings,
   role,
+  userId,
+  userName,
+  openLead,
+  onToggleTask,
+  coldReminders,
+  cold,
+}: {
+  leads: Lead[]
+  tasks: TaskItem[]
+  viewings: ViewingItem[]
+  role: Role
+  userId: string | number
+  userName: string
+  openLead: (lead: Lead) => void
+  onToggleTask: (task: TaskItem) => void
+  coldReminders: boolean
+  cold: ColdActions
+}) {
+  const [scope, setScope] = useState<'mine' | 'everyone'>('mine')
+  const [showAll, setShowAll] = useState<Record<string, boolean>>({})
+  // An agent only ever sees their own leads and tasks.
+  const everyone = role === 'Agent' || scope === 'everyone'
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
+  const day = buildMyDay({ leads, tasks, viewings, userId, everyone, coldReminders, scores })
+  const leadById = new Map(leads.map((lead) => [String(lead.id), lead]))
+  const summary = daySummary(day)
+  const empty = !day.overdue.length && !day.today.length && !day.newLeads.length && !day.cold.length
+  const group = (key: string, title: string, entries: DayEntry[], limit: number, overdue = false, hint = '') => {
+    if (!entries.length) return null
+    const shown = showAll[key] ? entries : entries.slice(0, limit)
+    return (
+      <section className="m-day-group" aria-label={title}>
+        <h3 className={overdue ? 'is-overdue' : ''}>
+          {title} <span>{entries.length}</span>
+        </h3>
+        {hint && <p className="m-day-hint">{hint}</p>}
+        <ul>
+          {shown.map((entry) => (
+            <DayRow
+              key={entry.id}
+              entry={entry}
+              lead={entry.leadId != null ? leadById.get(String(entry.leadId)) : undefined}
+              overdue={overdue}
+              openLead={openLead}
+              onToggleTask={onToggleTask}
+              cold={cold}
+              score={entry.kind === 'new-lead' || entry.kind === 'cold-lead' ? scores.get(String(entry.leadId)) : undefined}
+            />
+          ))}
+        </ul>
+        {entries.length > limit && (
+          <button className="m-day-more" onClick={() => setShowAll((s) => ({ ...s, [key]: !s[key] }))}>
+            {showAll[key] ? 'Show less' : `Show all ${entries.length}`}
+          </button>
+        )}
+      </section>
+    )
+  }
+  return (
+    <section className="m-my-day" id="my-day" aria-labelledby="my-day-title">
+      <header>
+        <div>
+          <span>MY DAY</span>
+          <h2 id="my-day-title">
+            {greeting()}, {userName.split(' ')[0]}
+          </h2>
+          <p>
+            {longDayLabel()}
+            {summary ? ` · ${summary}` : ''}
+          </p>
+        </div>
+        {role !== 'Agent' && (
+          <div className="m-day-scope" role="radiogroup" aria-label="Whose day">
+            {(['mine', 'everyone'] as const).map((value) => (
+              <button
+                key={value}
+                role="radio"
+                aria-checked={scope === value}
+                className={scope === value ? 'active' : ''}
+                onClick={() => setScope(value)}
+              >
+                {value === 'mine' ? 'Mine' : 'Everyone'}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+      {empty ? (
+        <p className="m-day-empty">
+          {everyone
+            ? 'Nothing due today and no new leads waiting. All clear.'
+            : 'Nothing assigned to you today. Tap Everyone to see the team’s day.'}
+        </p>
+      ) : (
+        <>
+          {group('overdue', 'Overdue', day.overdue, 4, true)}
+          {group('today', 'Today', day.today, 8)}
+          {group('new', 'New leads to contact', day.newLeads, 4)}
+          {group(
+            'cold',
+            'Still interested?',
+            day.cold,
+            3,
+            false,
+            'No reply for a while. Plan a follow-up for tomorrow, or mark the lead as lost.',
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function MobileHome({
+  leads,
+  tasks,
+  viewings,
+  role,
+  userId,
+  userName,
   agents,
   pins,
   openLead,
-  onAssign,
+  onToggleTask,
   goTo,
+  coldReminders,
+  cold,
+  targetsPanel,
 }: {
   leads: Lead[]
+  tasks: TaskItem[]
   viewings: ViewingItem[]
   role: Role
+  userId: string | number
+  userName: string
+  coldReminders: boolean
+  cold: ColdActions
+  /** This month's targets and leaderboard. */
+  targetsPanel: React.ReactNode
+  onToggleTask: (task: TaskItem) => void
   agents: TeamMember[]
   pins: string[]
   openLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: TeamMember | null) => void
   goTo: (page: MobilePage) => void
 }) {
   const stats = dashboardStats(leads, new Date(), viewings)
-  const followups = followUpsDue(leads).slice(0, 8)
   const stages = stageCounts(leads, ALL_STAGES.filter((stage) => stage !== 'Lost'))
   const maxStage = Math.max(1, ...stages.map((s) => s.count))
   const bySource = sourceCounts(leads, sources)
   const maxSource = Math.max(1, ...bySource.bySource.map((s) => s.count))
   const pinned = pins.map((id) => leads.find((lead) => String(lead.id) === id)).filter(Boolean) as Lead[]
-  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Won' && lead.stage !== 'Lost')
-  const assignable = activeAgents(agents)
   return (
     <div className="m-page">
       {leads.length === 0 && (
@@ -362,45 +641,19 @@ function MobileHome({
           <p className="mt-1 text-sm text-[var(--m-muted)]">Tap the + button below to add your first lead.</p>
         </section>
       )}
-      <section className="m-section-head">
-        <div>
-          <span>TODAY</span>
-          <h2>Follow-ups due</h2>
-        </div>
-        <strong>{stats.dueToday}</strong>
-      </section>
-      {followups.length === 0 ? (
-        <p className="m-empty mb-3 text-sm text-[var(--m-muted)]">Nothing due today.</p>
-      ) : (
-        <div className="m-followup-carousel">
-          {followups.map((lead) => (
-            <article className="m-followup-card" key={lead.id} onClick={() => openLead(lead)}>
-              <div className="m-followup-top">
-                <span className="m-flag">{lead.flag}</span>
-                <MobileBadge stage={lead.stage} />
-              </div>
-              <h3>{lead.name}</h3>
-              <p>
-                {lead.overdue ? 'Overdue · ' : ''}
-                {formatDateTime(lead.nextFollowUpISO)}
-              </p>
-              <div className="m-followup-actions">
-                <a href={telLink(lead)} onClick={(event) => event.stopPropagation()}>
-                  <Icon name="phone" /> Call
-                </a>
-                <a
-                  href={whatsappLink(lead)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <Icon name="message" /> WhatsApp
-                </a>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      <MyDayPanel
+        leads={leads}
+        tasks={tasks}
+        viewings={viewings}
+        role={role}
+        userId={userId}
+        userName={userName}
+        openLead={openLead}
+        onToggleTask={onToggleTask}
+        coldReminders={coldReminders}
+        cold={cold}
+      />
+      <div className="m-home-targets">{targetsPanel}</div>
       <div className="m-stat-row">
         {(
           [
@@ -485,40 +738,6 @@ function MobileHome({
           ))}
         </div>
       </section>
-      {role !== 'Agent' && (
-        <section className="m-card m-manager-mobile-panel">
-          <div className="m-card-title">
-            <div>
-              <h2>Unassigned leads</h2>
-              <p>{unassigned.length} waiting for an agent</p>
-            </div>
-          </div>
-          {unassigned.length === 0 && <p className="px-1 py-2 text-sm text-[var(--m-muted)]">All assigned.</p>}
-          {unassigned.slice(0, 6).map((lead) => (
-            <div className="m-manager-lead-row" key={lead.id}>
-              <span className="m-flag">{lead.flag}</span>
-              <button onClick={() => openLead(lead)}>
-                <strong>{lead.name}</strong>
-                <small>{lead.source}</small>
-              </button>
-              <select
-                aria-label={`Assign ${lead.name}`}
-                value=""
-                onChange={(event) =>
-                  onAssign(lead, assignable.find((m) => String(m.id) === event.target.value) ?? null)
-                }
-              >
-                <option value="">Assign…</option>
-                {assignable.map((member) => (
-                  <option value={String(member.id)} key={member.id}>
-                    {member.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ))}
-        </section>
-      )}
       <InstallBanner />
     </div>
   )
@@ -528,15 +747,20 @@ function SwipeLeadCard({
   lead,
   openLead,
   openActions,
+  score,
 }: {
   lead: Lead
   openLead: (lead: Lead) => void
   openActions: (lead: Lead) => void
+  score?: LeadScore
 }) {
   const touchX = useRef(0)
   const [offset, setOffset] = useState(0)
   const endSwipe = () => {
-    if (offset > 75) window.location.href = telLink(lead)
+    if (offset > 75) {
+      rememberCall(lead)
+      window.location.href = telLink(lead)
+    }
     if (offset < -75) openActions(lead)
     setOffset(0)
   }
@@ -564,6 +788,7 @@ function SwipeLeadCard({
           <div>
             <span className="m-flag">{lead.flag}</span>
             <strong>{lead.name}</strong>
+            <LeadScoreBadge score={score} className="ml-1.5" />
           </div>
           <MobileBadge stage={lead.stage} />
         </div>
@@ -602,6 +827,7 @@ function MobileLeads({
   openActions,
   moveLead,
   onRefresh,
+  olderClosed,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -609,6 +835,8 @@ function MobileLeads({
   role: Role
   currentUserId: string | number
   filters: LeadFilters
+  /** Won/lost leads older than the window, fetched from the server (the "Older closed" chip). */
+  olderClosed: number
   openLead: (lead: Lead) => void
   openFilters: () => void
   openActions: (lead: Lead) => void
@@ -620,11 +848,35 @@ function MobileLeads({
   const [visible, setVisible] = useState(15)
   const [refreshing, setRefreshing] = useState(false)
   const [mode, setMode] = useState<'List' | 'Board' | 'Calendar'>('List')
+  const [sort, setSort] = useState<'hot' | 'newest'>('hot')
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
+  const older = view === OLDER_TAB
+  const [olderList, setOlderList] = useState<{ leads: Lead[]; total: number; page: number; error?: string } | null>(null)
+  const [olderBusy, setOlderBusy] = useState(false)
+  const loadOlder = useCallback(
+    async (page: number) => {
+      setOlderBusy(true)
+      const result = await olderLeadsAction({ query, stage: filters.stage, source: filters.source, page, pageSize: 20 })
+      setOlderBusy(false)
+      setOlderList((current) =>
+        !result.ok
+          ? { leads: current?.leads ?? [], total: current?.total ?? 0, page, error: result.error }
+          : { leads: page === 1 ? result.data.leads : [...(current?.leads ?? []), ...result.data.leads], total: result.data.total, page },
+      )
+    },
+    [query, filters.stage, filters.source],
+  )
+  // Older closed leads: the first page whenever the search or filters change (after typing pauses).
+  useEffect(() => {
+    if (!older) return
+    const timer = setTimeout(() => void loadOlder(1), query ? 300 : 0)
+    return () => clearTimeout(timer)
+  }, [older, loadOlder, query])
   const touchY = useRef(0)
   const sentinel = useRef<HTMLDivElement>(null)
   const text = query.trim().toLowerCase()
   const digits = query.replace(/\D/g, '')
-  const filtered = leads.filter((lead) => {
+  const matching = leads.filter((lead) => {
     const matchesSearch =
       !text ||
       lead.name.toLowerCase().includes(text) ||
@@ -633,7 +885,6 @@ function MobileLeads({
     const matchesView =
       view === 'All' ||
       (view === 'My leads' && sameId(lead.agentId, currentUserId)) ||
-      (view === 'Unassigned' && isUnassigned(lead)) ||
       (view === 'Overdue' && lead.overdue)
     const matchesFilters =
       (filters.stage === 'All stages' || lead.stage === filters.stage) &&
@@ -642,7 +893,9 @@ function MobileLeads({
       (!filters.overdue || lead.overdue)
     return matchesSearch && matchesView && matchesFilters
   })
-  useEffect(() => setVisible(15), [query, view, filters])
+  // Hottest first puts the best prospects on top; Won and Lost go last.
+  const filtered = sort === 'hot' ? byScore(matching, scores) : matching
+  useEffect(() => setVisible(15), [query, view, filters, sort])
   // Load more as the end of the list scrolls into view (one observer, cleaned up).
   useEffect(() => {
     const node = sentinel.current
@@ -676,12 +929,8 @@ function MobileLeads({
           Refreshing leads…
         </div>
       )}
-      <div className="m-view-switch">
-        {(['List', 'Board', 'Calendar'] as const).map((item) => (
-          <button className={mode === item ? 'active' : ''} onClick={() => setMode(item)} key={item}>
-            {item}
-          </button>
-        ))}
+      <div className="m-view-switch-glass">
+        <GlassRadio label="Leads view" options={['List', 'Board', 'Calendar'] as const} value={mode} onChange={setMode} />
       </div>
       {mode === 'Board' && <LeadBoard leads={filtered} openLead={openLead} moveLead={moveLead} />}
       {mode === 'Calendar' && (
@@ -712,24 +961,62 @@ function MobileLeads({
             </button>
           </div>
           <div className="m-view-chips">
-            {['All', 'My leads', ...(role !== 'Agent' ? ['Unassigned'] : []), 'Overdue'].map((item) => (
+            {['All', 'My leads', 'Overdue', ...(olderClosed > 0 ? [OLDER_TAB] : [])].map((item) => (
               <button className={view === item ? 'active' : ''} onClick={() => setView(item)} key={item}>
                 {item}
+                {item === OLDER_TAB ? ` (${olderClosed})` : ''}
               </button>
             ))}
           </div>
-          <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
-          {filtered.length === 0 && (
+          {older && (
+            <div className="m-older-leads">
+              <p className="m-swipe-hint">
+                Won and lost leads last changed more than {RECENT_CLOSED_DAYS} days ago, most recently closed first.
+              </p>
+              {olderList?.error && <p className="m-empty text-sm">{olderList.error}</p>}
+              {!olderList && <p className="m-empty py-6 text-center text-sm text-[var(--m-muted)]">Loading older leads…</p>}
+              {olderList && olderList.leads.length === 0 && !olderList.error && (
+                <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">No older leads match.</p>
+              )}
+              <div className="m-lead-list">
+                {(olderList?.leads ?? []).map((lead) => (
+                  <SwipeLeadCard lead={lead} openLead={openLead} openActions={openActions} score={undefined} key={lead.id} />
+                ))}
+              </div>
+              {olderList && olderList.leads.length < olderList.total && (
+                <button className="m-load-more" disabled={olderBusy} onClick={() => void loadOlder(olderList.page + 1)}>
+                  {olderBusy ? 'Loading…' : `Load more older leads (${olderList.total - olderList.leads.length} more)`}
+                </button>
+              )}
+            </div>
+          )}
+          <div className="m-sort-row" hidden={older}>
+            <p className="m-swipe-hint">Swipe right to call · Swipe left for actions · Pull down to refresh</p>
+            <label className="m-sort">
+              <span>Sort</span>
+              <select value={sort} onChange={(event) => setSort(event.target.value as 'hot' | 'newest')} aria-label="Sort leads">
+                <option value="hot">Hottest first</option>
+                <option value="newest">Newest first</option>
+              </select>
+            </label>
+          </div>
+          {filtered.length === 0 && !older && (
             <p className="m-empty py-8 text-center text-sm text-[var(--m-muted)]">
               {leads.length === 0 ? 'No leads yet. Tap + to add one.' : 'No leads match.'}
             </p>
           )}
-          <div className="m-lead-list">
+          <div className="m-lead-list" hidden={older}>
             {filtered.slice(0, visible).map((lead) => (
-              <SwipeLeadCard lead={lead} openLead={openLead} openActions={openActions} key={lead.id} />
+              <SwipeLeadCard
+                lead={lead}
+                openLead={openLead}
+                openActions={openActions}
+                score={scores.get(String(lead.id))}
+                key={lead.id}
+              />
             ))}
           </div>
-          {visible < filtered.length && (
+          {visible < filtered.length && !older && (
             <button className="m-load-more" onClick={() => setVisible((count) => count + 15)}>
               Load more leads ({filtered.length - visible} more)
             </button>
@@ -755,6 +1042,7 @@ function MobileLeadDetail({
   onSaveLead,
   onLocalUpdate,
   onArchived,
+  onLeadsMerged,
   online,
   notify,
   properties,
@@ -763,10 +1051,13 @@ function MobileLeadDetail({
   templates,
   userName,
   dealProps,
+  loggedCall,
 }: {
   lead: Lead
   leads: Lead[]
   dealProps: DealsShared
+  /** A call just logged from the "How did the call go?" sheet. */
+  loggedCall: { leadId: string | number; activity: LeadActivity; automation?: LeadAutomation } | null
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -783,19 +1074,20 @@ function MobileLeadDetail({
   onSaveLead: (lead: Lead, message: string) => Promise<boolean>
   onLocalUpdate: (lead: Lead) => void
   onArchived: (lead: Lead) => void
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
   online: boolean
   notify: (message: string) => void
 }) {
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Overview')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
   const [sheet, setSheet] = useState<'log' | 'edit' | 'followup' | 'lost' | 'property' | null>(null)
   const [logType, setLogType] = useState<ActivityKind>('call')
   const [property, setProperty] = useState<LeadProperty | null>(null)
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentType, setDocumentType] = useState('passport')
   const [uploading, setUploading] = useState(false)
-  const [privateNote, setPrivateNote] = useState('')
   const leadTasks = tasks.filter((task) => sameId(task.leadId, lead.id))
   const canManage = role !== 'Agent'
 
@@ -803,25 +1095,34 @@ function MobileLeadDetail({
     setLogType(type)
     setSheet('log')
   }
-  const onActivitySaved = (activity: LeadActivity, nextISO: string | null) => {
+  // A call logged from the call sheet while this lead is open: show it in the timeline.
+  useEffect(() => {
+    if (!loggedCall || !sameId(loggedCall.leadId, lead.id)) return
     setDetail((current) =>
-      current
-        ? {
-            ...current,
-            activities: [activity, ...current.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
-          }
+      current && !current.activities.some((item) => item.id === loggedCall.activity.id)
+        ? { ...current, activities: withTimelineEntries(current.activities, loggedCall.activity, loggedCall.automation) }
         : current,
+    )
+  }, [loggedCall, lead.id, setDetail])
+  const onActivitySaved = (activity: LeadActivity, nextISO: string | null, automation?: LeadAutomation) => {
+    setDetail((current) =>
+      current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
     )
     const last =
       !lead.lastContactedISO || activity.occurredAt > lead.lastContactedISO ? activity.occurredAt : lead.lastContactedISO
-    onLocalUpdate({
-      ...lead,
-      lastContactedISO: last,
-      lastContacted: formatRelative(last),
-      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-    })
+    onLocalUpdate(
+      withAutomation(
+        {
+          ...lead,
+          lastContactedISO: last,
+          lastContacted: formatRelative(last),
+          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+        },
+        automation,
+      ),
+    )
     setSheet(null)
-    notify(`${ACTIVITY_LABELS[activity.type]} logged`)
+    notify(withStageNotice(`${ACTIVITY_LABELS[activity.type]} logged`, automation))
   }
   const toggleTask = async (task: TaskItem) => {
     setTasks((items) =>
@@ -854,7 +1155,8 @@ function MobileLeadDetail({
                 void onSaveLead({ ...lead, stage, lostReason: null }, `Moved to ${stage}`)
               }}
             >
-              {ALL_STAGES.map((stage) => (
+              {/* Won comes from "Convert to deal", never from this list. */}
+              {ALL_STAGES.filter((stage) => stage !== 'Won' || lead.stage === 'Won').map((stage) => (
                 <option key={stage}>{stage}</option>
               ))}
             </select>
@@ -864,16 +1166,13 @@ function MobileLeadDetail({
           </button>
         </div>
         <div className="m-detail-contact">
-          <a href={telLink(lead)}>
-            <Icon name="phone" /> Call
-          </a>
-          <button onClick={() => setComposerOpen(true)}>
-            <Icon name="message" /> WhatsApp
-          </button>
+          <ContactButton kind="call" label="Call" href={telLink(lead)} onClick={() => rememberCall(lead)} />
+          <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
+          {lead.email.trim() && <ContactButton kind="email" label="Email" onClick={() => setEmailOpen(true)} />}
         </div>
       </header>
       <div className="m-segmented" role="tablist">
-        {['Overview', 'Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((item) => (
+        {['Overview', 'Timeline', 'Viewings', 'Tasks', 'Documents'].map((item) => (
           <button
             role="tab"
             aria-selected={tab === item}
@@ -896,6 +1195,31 @@ function MobileLeadDetail({
         )}
         {tab === 'Overview' && (
           <>
+            <div className="mb-3 empty:hidden">
+              <DuplicateLeads
+                lead={lead}
+                leads={leads}
+                canMerge={role !== 'Agent'}
+                onMerged={(kept, duplicateId) => {
+                  onLeadsMerged(kept, duplicateId)
+                  void reload()
+                }}
+              />
+            </div>
+            {(() => {
+              const score = leadScore(lead, viewings)
+              return (
+                score && (
+                  <section className="m-card mb-3 p-4" aria-label="Lead score">
+                    <div className="flex items-center justify-between gap-2">
+                      <small className="text-[11px] font-semibold text-[var(--m-muted)]">LEAD SCORE</small>
+                      <LeadScoreBadge score={score} />
+                    </div>
+                    <p className="mt-1.5 text-xs text-[var(--m-muted)]">{score.reasons.join(' · ')}</p>
+                  </section>
+                )
+              )
+            })()}
             <section className="m-card mb-3 flex items-center justify-between gap-3 p-4">
               <div>
                 <small className="block text-[11px] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
@@ -910,17 +1234,12 @@ function MobileLeadDetail({
             </section>
             {canManage && (
               <label className="m-mobile-assignment">
-                <span>Assigned agent</span>
+                <span>Assigned to</span>
                 <MobileAgentSelect
-                  label="Assigned agent"
+                  label="Assigned to"
                   value={lead.agentId}
                   agents={agents}
-                  onChange={(member) =>
-                    void onSaveLead(
-                      withAgent(lead, member),
-                      member ? `Assigned to ${member.name}` : 'Agent access removed',
-                    )
-                  }
+                  onChange={(member) => void onSaveLead(withAgent(lead, member), `Assigned to ${member.name}`)}
                 />
               </label>
             )}
@@ -1026,6 +1345,9 @@ function MobileLeadDetail({
                     lead={lead}
                     record={detail.kyc}
                     notify={notify}
+                    onDocumentSaved={(document) =>
+                      setDetail((current) => (current ? { ...current, documents: [document, ...current.documents] } : current))
+                    }
                     onSaved={(record) => {
                       setDetail((current) => (current ? { ...current, kyc: record } : current))
                       dealProps.setDeals((items) =>
@@ -1038,6 +1360,13 @@ function MobileLeadDetail({
                 )}
               </div>
             </section>
+            <ConvertToDeal
+              {...dealProps}
+              lead={lead}
+              className="m-galaxy-wide"
+              wrapperClassName="m-convert-deal"
+              hint={<small>Client committed? Record the deal: the lead becomes Won.</small>}
+            />
             <div className="mt-4 flex flex-wrap gap-2">
               {lead.stage === 'Lost' ? (
                 <button
@@ -1117,7 +1446,7 @@ function MobileLeadDetail({
             {leadTasks.length === 0 && <p>No tasks for this lead yet. Add one with the + button.</p>}
             {leadTasks.map((task) => (
               <label key={task.id}>
-                <input type="checkbox" checked={task.done} onChange={() => void toggleTask(task)} />
+                <TaskTick checked={task.done} onChange={() => void toggleTask(task)} />
                 <span>
                   <strong>{task.title}</strong>
                   <small className={task.group === 'Overdue' ? 'text-[var(--tone-red-fg)]' : ''}>
@@ -1125,42 +1454,6 @@ function MobileLeadDetail({
                   </small>
                 </span>
               </label>
-            ))}
-          </section>
-        )}
-        {tab === 'Notes' && (
-          <section className="m-card m-private-notes">
-            <div>
-              <Icon name="lock" />
-              <span>
-                <strong>Private notes</strong>
-                <small>Only you can read these.</small>
-              </span>
-            </div>
-            <textarea
-              value={privateNote}
-              onChange={(event) => setPrivateNote(event.target.value)}
-              placeholder="Keep personal context and reminders for this lead…"
-            />
-            <button
-              className="m-primary"
-              disabled={!online}
-              onClick={async () => {
-                if (!privateNote.trim()) return notify('Write a note first')
-                const result = await savePrivateNoteAction(lead.id, privateNote)
-                if (!result.ok) return notify(result.error)
-                setPrivateNote('')
-                setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
-                notify('Private note saved')
-              }}
-            >
-              Save private note
-            </button>
-            {detail?.notes.map((note) => (
-              <article key={note.id} className="mt-3 rounded-xl border border-[var(--m-line)] p-3">
-                <p className="whitespace-pre-wrap text-sm">{note.body}</p>
-                <small className="text-[11px] text-[var(--m-muted)]">{formatDateTime(note.createdAt)}</small>
-              </article>
             ))}
           </section>
         )}
@@ -1255,9 +1548,36 @@ function MobileLeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
-          onLogged={(activity) => {
-            setDetail((current) => (current ? { ...current, activities: [activity, ...current.activities] } : current))
-            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
+          }}
+        />
+      )}
+      {emailOpen && (
+        <EmailComposer
+          lead={lead}
+          agentName={userName}
+          onClose={() => setEmailOpen(false)}
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
           }}
         />
       )}
@@ -1268,7 +1588,7 @@ function MobileLeadDetail({
           fixedLead={lead}
           online={online}
           onClose={() => setSheet(null)}
-          onSaved={(activity, _lead, nextISO) => onActivitySaved(activity, nextISO)}
+          onSaved={(activity, _lead, nextISO, automation) => onActivitySaved(activity, nextISO, automation)}
         />
       )}
       {sheet === 'edit' && (
@@ -1400,9 +1720,7 @@ function MobileTasks({
             </header>
             {list.map((task) => (
               <label key={task.id}>
-                <button onClick={() => onToggle(task)} aria-label={task.done ? 'Reopen task' : 'Complete task'}>
-                  {task.done && <Icon name="check" />}
-                </button>
+                <TaskTick checked={task.done} onChange={() => onToggle(task)} />
                 <span>
                   <strong>{task.title}</strong>
                   {task.leadId != null ? (
@@ -1467,13 +1785,11 @@ function MobilePipeline({
         {role !== 'Agent' && (
           <select value={agentId} onChange={(event) => setAgentId(event.target.value)} aria-label="Filter by agent">
             <option value="">All agents</option>
-            {agents
-              .filter((member) => member.role === 'Agent')
-              .map((member) => (
-                <option value={String(member.id)} key={member.id}>
-                  {member.name}
-                </option>
-              ))}
+            {assignableMembers(agents).map((member, _, all) => (
+              <option value={String(member.id)} key={member.id}>
+                {ownerLabel(member, all)}
+              </option>
+            ))}
           </select>
         )}
         <select value={source} onChange={(event) => setSource(event.target.value)} aria-label="Filter by source">
@@ -1525,7 +1841,7 @@ function MobilePipeline({
                 >
                   <option value={lead.stage}>Move to…</option>
                   {stages
-                    .filter((item) => item !== lead.stage)
+                    .filter((item) => item !== lead.stage && item !== 'Won')
                     .map((item) => (
                       <option value={item} key={item}>
                         {item}
@@ -1542,17 +1858,23 @@ function MobilePipeline({
 
 function MobileTeam({
   role,
+  currentUserId,
+  onAvatarChanged,
   members,
   openTasks,
   onAddUser,
   onUpdateMember,
+  onSetManager,
   notify,
 }: {
   role: Role
+  currentUserId: string | number
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   members: TeamMember[]
   openTasks: Map<string, number>
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
   notify: (message: string) => void
 }) {
   const [selected, setSelected] = useState<TeamMember | null>(null)
@@ -1560,23 +1882,56 @@ function MobileTeam({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [newRole, setNewRole] = useState<Role>('Agent')
+  const [newManager, setNewManager] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const tree = hierarchyOf(members)
+  const me = members.find((member) => sameId(member.id, currentUserId))
+  const myTeam = tree.teams.find((team) => sameId(team.manager.id, currentUserId))
+  const selectedManager = selected ? managerOf(selected, members) : null
+  const move = async (agent: TeamMember, manager: TeamMember | null) => {
+    setBusy(true)
+    await onSetManager(agent, manager)
+    setBusy(false)
+    setSelected(null)
+  }
+  const row = (member: TeamMember) => (
+    <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
+      <MobileAvatar name={member.name} src={member.avatarUrl} />
+      <div>
+        <strong>{member.name}</strong>
+        <span>
+          {member.role}
+          {member.active ? '' : ' · Waiting for approval'} · {openTasks.get(String(member.id)) ?? 0} open tasks
+        </span>
+      </div>
+      <b>{member.openLeads}</b>
+      <Icon name="chevron" />
+    </button>
+  )
+  const group = (title: string, people: TeamMember[], empty?: string) => (
+    <section className="m-team-group" aria-label={title} key={title}>
+      <h2>{title}</h2>
+      {people.length === 0 && empty && <p className="m-team-empty">{empty}</p>}
+      {people.map(row)}
+    </section>
+  )
   return (
     <div className="m-page m-team-list">
-      {members.map((member) => (
-        <button className="m-card m-team-profile-card" onClick={() => setSelected(member)} key={member.id}>
-          <MobileAvatar name={member.name} />
-          <div>
-            <strong>{member.name}</strong>
-            <span>
-              {member.role}
-              {member.active ? '' : ' · Waiting for approval'} · {openTasks.get(String(member.id)) ?? 0} open tasks
-            </span>
-          </div>
-          <b>{member.openLeads}</b>
-          <Icon name="chevron" />
-        </button>
-      ))}
+      {role === 'Admin' && (
+        <>
+          {group('Admin', tree.admins)}
+          {tree.teams.map((team) => group(`${team.manager.name}’s team`, [team.manager, ...team.agents]))}
+          {group('Not under a manager', tree.unmanaged, 'Every agent works under a manager.')}
+        </>
+      )}
+      {role === 'Manager' && (
+        <>
+          {group('Your team', [...(me ? [me] : []), ...(myTeam?.agents ?? [])])}
+          {group('Agents without a manager', tree.unmanaged, 'No agents are waiting for a manager.')}
+        </>
+      )}
+      {role === 'Agent' && members.map(row)}
       {role === 'Admin' && (
         <button className="m-primary" onClick={() => setAdding(true)}>
           <Icon name="plus" /> Add user
@@ -1585,10 +1940,54 @@ function MobileTeam({
       {selected && (
         <BottomSheet title="Team profile" onClose={() => setSelected(null)}>
           <div className="m-team-profile-sheet">
-            <MobileAvatar name={selected.name} />
+            {role === 'Admin' || String(selected.id) === String(currentUserId) ? (
+              <ProfilePhotoEditor
+                memberId={selected.id}
+                name={selected.name}
+                avatarUrl={selected.avatarUrl}
+                avatarClassName="m-avatar m-profile-photo"
+                onChange={(avatarUrl) => {
+                  setSelected({ ...selected, avatarUrl })
+                  onAvatarChanged(selected.id, avatarUrl)
+                }}
+              />
+            ) : (
+              <MobileAvatar name={selected.name} src={selected.avatarUrl} />
+            )}
             <h2>{selected.name}</h2>
             <p>{selected.email}</p>
             <p>{selected.openLeads} open leads</p>
+            {selected.role === 'Agent' && role === 'Admin' && (
+              <label>
+                Works under
+                <select
+                  aria-label={`Manager for ${selected.name}`}
+                  disabled={busy}
+                  value={String(selectedManager?.id ?? '')}
+                  onChange={(event) =>
+                    void move(selected, tree.teams.find((team) => String(team.manager.id) === event.target.value)?.manager ?? null)
+                  }
+                >
+                  <option value="">No manager</option>
+                  {tree.teams.map((team) => (
+                    <option key={team.manager.id} value={String(team.manager.id)}>
+                      {team.manager.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {selected.role === 'Agent' && role === 'Manager' && me && (
+              sameId(selectedManager?.id, currentUserId) ? (
+                <button className="m-secondary" disabled={busy} onClick={() => void move(selected, null)}>
+                  Remove from my team
+                </button>
+              ) : !selectedManager ? (
+                <button className="m-primary" disabled={busy} onClick={() => void move(selected, me)}>
+                  Add to my team
+                </button>
+              ) : null
+            )}
             <label>
               Role
               <select
@@ -1621,6 +2020,9 @@ function MobileTeam({
                 Save profile
               </button>
             )}
+            {role === 'Admin' && !sameId(selected.id, currentUserId) && (
+              <SignOutEverywhere memberId={selected.id} name={selected.name} className="m-secondary" />
+            )}
           </div>
         </BottomSheet>
       )}
@@ -1632,7 +2034,7 @@ function MobileTeam({
               event.preventDefault()
               if (!name.trim()) return setError('Enter a name.')
               if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('Enter a valid email.')
-              const result = await onAddUser(name.trim(), email.trim(), newRole)
+              const result = await onAddUser(name.trim(), email.trim(), newRole, newRole === 'Agent' && newManager ? newManager : null)
               if (result) return setError(result)
               notify(`${name.trim()} added · they can sign in with ${email.trim()}`)
               setName('')
@@ -1663,6 +2065,19 @@ function MobileTeam({
                 <option>Admin</option>
               </select>
             </label>
+            {newRole === 'Agent' && (
+              <label>
+                Works under
+                <select value={newManager} onChange={(event) => setNewManager(event.target.value)}>
+                  <option value="">No manager yet</option>
+                  {tree.teams.map((team) => (
+                    <option key={team.manager.id} value={String(team.manager.id)}>
+                      {team.manager.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
             <button className="m-primary">Create user</button>
           </form>
@@ -1676,10 +2091,12 @@ function MobileSettings({
   userEmail,
   notify,
   demo,
+  role,
 }: {
   userEmail: string
   notify: (message: string) => void
   demo: boolean
+  role: Role
 }) {
   const [theme, setTheme] = useState<'Light' | 'Dark' | 'System'>(
     () => (localStorage.getItem('svish-theme') as 'Light' | 'Dark' | 'System') || 'System',
@@ -1706,6 +2123,12 @@ function MobileSettings({
         <h2>NOTIFICATIONS</h2>
         <div className="m-settings-card">
           <NotificationSettings demo={demo} />
+        </div>
+      </section>
+      <section className="m-settings-block">
+        <h2>CALENDAR</h2>
+        <div className="m-settings-card">
+          <CalendarLink demo={demo} />
         </div>
       </section>
       <section className="m-settings-block">
@@ -1740,6 +2163,14 @@ function MobileSettings({
             </form>
           )}
         </div>
+        <div className="m-settings-card mt-2">
+          <SignedInDevices demo={demo} />
+        </div>
+        {role === 'Admin' && (
+          <div className="m-settings-card mt-2">
+            <TwoStepSettings demo={demo} />
+          </div>
+        )}
       </section>
       <section className="m-settings-block">
         <h2>ABOUT</h2>
@@ -1762,8 +2193,7 @@ function MobileSettings({
             <div className="m-terms-copy">
               Client information is visible only to signed-in staff with the right role: agents see their own
               leads, managers their team’s, and admins everything. Client documents can only be opened by managers
-              and the admin, and every opening is recorded in the audit log. Private notes are visible only to the
-              person who wrote them.
+              and the admin, and every opening is recorded in the audit log.
             </div>
           )}
         </div>
@@ -1848,7 +2278,7 @@ function LogActivitySheet({
   fixedLead: Lead | null
   online: boolean
   onClose: () => void
-  onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null) => void
+  onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null, automation?: LeadAutomation) => void
 }) {
   const [type, setType] = useState<ActivityKind>(initialType)
   const [leadId, setLeadId] = useState(fixedLead ? String(fixedLead.id) : '')
@@ -1872,7 +2302,8 @@ function LogActivitySheet({
           const result = await saveActivityAction(lead.id, type, note, nextISO)
           setSaving(false)
           if (!result.ok) return setError(result.error)
-          onSaved(result.data, lead, nextISO)
+          const { automation, ...activity } = result.data
+          onSaved(activity, lead, nextISO, automation)
         }}
       >
         <div className="m-followup-chips" role="radiogroup" aria-label="Activity type">
@@ -1925,6 +2356,111 @@ function LogActivitySheet({
         <button className="m-primary m-save-call" disabled={!online || saving}>
           {!online ? 'Reconnect to save' : saving ? 'Saving…' : `Save ${ACTIVITY_LABELS[type].toLowerCase()}`}
         </button>
+      </form>
+    </BottomSheet>
+  )
+}
+
+/** "How did the call go?" — asked when the agent comes back to the app after a call. */
+function CallOutcomeSheet({
+  call,
+  lead,
+  onClose,
+  onSaved,
+}: {
+  call: PendingCall
+  lead: Lead
+  onClose: () => void
+  onSaved: (activity: LeadActivity, nextISO: string | null, automation?: LeadAutomation) => void
+}) {
+  const [outcome, setOutcome] = useState<CallOutcome | null>(null)
+  const [note, setNote] = useState('')
+  const [followup, setFollowup] = useState<FollowUpChoice>('Tomorrow')
+  const [picked, setPicked] = useState<DueValue>({ date: '', time: '10:00' })
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const choose = (key: CallOutcome) => {
+    setOutcome(key)
+    setFollowup(callOutcome(key).followUp)
+    setError('')
+  }
+  return (
+    <BottomSheet title="How did the call go?" onClose={onClose} full>
+      <form
+        className="m-call-form m-call-outcome"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!outcome) return setError('Choose how the call went.')
+          const nextISO = followUpFromChoice(followup, picked)
+          if (nextISO === '') return setError('Pick the follow-up date.')
+          setSaving(true)
+          const result = await saveActivityAction(
+            lead.id,
+            'call',
+            callNotes(outcome, note),
+            nextISO,
+            new Date(call.startedAt).toISOString(),
+          )
+          setSaving(false)
+          if (!result.ok) return setError(result.error)
+          const { automation, ...activity } = result.data
+          onSaved(activity, nextISO, automation)
+        }}
+      >
+        <p className="m-call-who">
+          <strong>{lead.name}</strong>
+          <span>
+            {lead.phone} · called {formatDateTime(new Date(call.startedAt).toISOString())}
+          </span>
+        </p>
+        <div className="m-outcome-grid" role="radiogroup" aria-label="Call outcome">
+          {CALL_OUTCOMES.map((item) => (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={outcome === item.key}
+              className={outcome === item.key ? 'active' : ''}
+              onClick={() => choose(item.key)}
+              key={item.key}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <label>
+          Call notes <span>Optional · shown in the timeline</span>
+          <textarea
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="What did you talk about? Budget, areas, next steps…"
+            rows={4}
+          />
+        </label>
+        <fieldset>
+          <legend>Next follow-up</legend>
+          <div className="m-followup-chips">
+            {FOLLOW_UP_CHOICES.map((item) => (
+              <button
+                type="button"
+                className={followup === item ? 'active' : ''}
+                onClick={() => setFollowup(item)}
+                key={item}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          {followup === 'Pick a date' && <DueDateTimePicker value={picked} onChange={setPicked} large />}
+        </fieldset>
+        {error && <p className="text-sm text-[var(--tone-red-fg)]">{error}</p>}
+        <div className="m-call-buttons">
+          <button type="button" className="m-secondary" onClick={onClose}>
+            Skip
+          </button>
+          <button className="m-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save call'}
+          </button>
+        </div>
       </form>
     </BottomSheet>
   )
@@ -2052,7 +2588,8 @@ function LeadFormSheet({
   const [bedrooms, setBedrooms] = useState(lead && lead.bedrooms !== 'Not specified' ? lead.bedrooms : '')
   const [goldenVisa, setGoldenVisa] = useState(lead?.goldenVisa ?? false)
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUserId : (lead?.agentId ?? null),
+    // Admins own no leads, so they always choose; managers and agents keep it by default.
+    role === 'Agent' ? currentUserId : (lead?.agentId ?? (role === 'Admin' ? null : currentUserId)),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -2074,7 +2611,10 @@ function LeadFormSheet({
             return setError('This looks like an existing lead. Tap “Add lead” again to add it anyway.')
           }
           const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
-          const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+          if (role === 'Admin' && !agentId) return setError('Choose a manager or agent to own this lead.')
+          // Nobody chosen: the lead stays with whoever adds it.
+          const ownerId = agentId ?? currentUserId
+          const agent = agents.find((member) => sameId(member.id, ownerId))
           const base: Lead =
             lead ??
             ({
@@ -2106,8 +2646,8 @@ function LeadFormSheet({
             area,
             bedrooms,
             goldenVisa,
-            agent: agent?.name ?? 'Unassigned',
-            agentId: agent?.id ?? (role === 'Agent' ? currentUserId : null),
+            agent: agent?.name ?? lead?.agent ?? '',
+            agentId: ownerId,
           })
           setSaving(false)
           if (result) setError(result)
@@ -2182,12 +2722,12 @@ function LeadFormSheet({
         </div>
         {role !== 'Agent' && (
           <label>
-            Assigned agent
+            Assigned to
             <MobileAgentSelect
-              label="Assigned agent"
+              label="Assigned to"
               value={agentId}
               agents={agents}
-              onChange={(member) => setAgentId(member?.id ?? null)}
+              onChange={(member) => setAgentId(member.id)}
             />
           </label>
         )}
@@ -2321,13 +2861,17 @@ export default function MobileApp({
   userId,
   userName,
   userEmail,
+  avatarUrl,
+  onAvatarChanged,
   teamMembers,
   activityDaily,
   alerts,
   readIds,
   onReadAlerts,
+  onDeleteAlert,
   onAddUser,
   onUpdateTeamMember,
+  onSetManager,
   onPersistLead,
   onLocalLeadUpdate,
   onArchived,
@@ -2341,6 +2885,15 @@ export default function MobileApp({
   setTemplates,
   teams,
   setTeams,
+  stageRules,
+  onStageRulesSaved,
+  stageHistory,
+  targets,
+  onTargetsSaved,
+  onLeadsMerged,
+  onLeadRestored,
+  olderClosed,
+  onEnsureLead,
   dealProps: sharedDealProps,
   pendingChanges,
   demo,
@@ -2366,6 +2919,13 @@ export default function MobileApp({
     overdue: false,
   })
   const toastTimer = useRef<number | undefined>(undefined)
+  /** A call to ask about ("How did the call go?"), and the last call logged from it. */
+  const [callPrompt, setCallPrompt] = useState<PendingCall | null>(null)
+  const [loggedCall, setLoggedCall] = useState<{
+    leadId: string | number
+    activity: LeadActivity
+    automation?: LeadAutomation
+  } | null>(null)
   const { pins, toggle: togglePin } = usePinnedLeads(userId)
   const selected = selectedId != null ? (leads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
   const unreadAlerts = alerts.filter((alert) => !readIds.has(alert.id)).length
@@ -2377,6 +2937,47 @@ export default function MobileApp({
       setSheetLeadId(actionLead ? String(actionLead.id) : '')
     }
   }, [sheet, actionLead])
+
+  // After a call from the phone: ask how it went when the agent comes back to the app.
+  useEffect(() => {
+    const uid = String(userId)
+    setCallUser(uid)
+    const atStart = readPendingCall(uid)
+    if (shouldAskAboutCall(atStart, 'started')) setCallPrompt(atStart)
+    else writePendingCall(null)
+    const onVisibility = () => {
+      const call = readPendingCall(uid)
+      if (!call) return
+      if (document.visibilityState === 'hidden') {
+        if (!call.left) writePendingCall({ ...call, left: true })
+      } else if (shouldAskAboutCall(call, 'returned')) setCallPrompt(call)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      setCallUser(null)
+    }
+  }, [userId])
+
+  // Home-screen shortcuts (long-press the app icon): /?open=add-lead and so on.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const open = params.get('open')
+    if (!open) return
+    params.delete('open')
+    const rest = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+    if (open === 'add-lead') setSheet('lead')
+    else if (open === 'log-call') {
+      setActionLead(null)
+      setLogType('call')
+      setSheet('log')
+    } else if (open === 'tasks') setPage('tasks')
+    else if (open === 'my-day') {
+      setPage('home')
+      window.setTimeout(() => document.getElementById('my-day')?.scrollIntoView({ block: 'start' }), 50)
+    }
+  }, [])
 
   // Each screen starts at the top (opening or leaving a lead or tool).
   useEffect(() => {
@@ -2409,7 +3010,14 @@ export default function MobileApp({
     if (leads.some((lead) => sameId(lead.id, id))) {
       setFeature(null)
       setSelectedId(id)
-    } else notify('This lead is no longer available to you')
+      return
+    }
+    // An older closed lead (not loaded up front): fetch it first.
+    void onEnsureLead(id).then((found) => {
+      if (!found) return notify('This lead is no longer available to you')
+      setFeature(null)
+      setSelectedId(id)
+    })
   }
   const toggleTask = async (task: TaskItem) => {
     setTasks((items) =>
@@ -2445,6 +3053,39 @@ export default function MobileApp({
   const offline = (!online || pendingChanges > 0) && (
     <OfflineBanner online={online} pending={pendingChanges} onRetry={() => void onRefresh()} />
   )
+  const closeCallPrompt = () => {
+    writePendingCall(null)
+    setCallPrompt(null)
+  }
+  const callLead = callPrompt ? leads.find((lead) => sameId(lead.id, callPrompt.leadId)) : undefined
+  const callSheet = callPrompt && callLead && (
+    <CallOutcomeSheet
+      call={callPrompt}
+      lead={callLead}
+      onClose={closeCallPrompt}
+      onSaved={(activity, nextISO, automation) => {
+        const last =
+          !callLead.lastContactedISO || activity.occurredAt > callLead.lastContactedISO
+            ? activity.occurredAt
+            : callLead.lastContactedISO
+        onLocalLeadUpdate(
+          withAutomation(
+            {
+              ...callLead,
+              lastContactedISO: last,
+              lastContacted: formatRelative(last),
+              firstContactISO: callLead.firstContactISO ?? activity.occurredAt,
+              ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+            },
+            automation,
+          ),
+        )
+        setLoggedCall({ leadId: callLead.id, activity, automation })
+        closeCallPrompt()
+        notify(withStageNotice(`Call logged for ${callLead.name}`, automation))
+      }}
+    />
+  )
   // Deal screens on the phone use the phone's toast and lead navigation.
   const dealProps: DealsShared = { ...sharedDealProps, notify, onOpenLead: (id) => openLeadById(id) }
 
@@ -2461,6 +3102,7 @@ export default function MobileApp({
           alerts={alerts}
           readIds={readIds}
           onRead={onReadAlerts}
+          onDelete={onDeleteAlert}
           openLead={openLeadById}
           onToggleTask={(task) => void toggleTask(task)}
           onBack={() => setFeature(null)}
@@ -2476,8 +3118,14 @@ export default function MobileApp({
             userName,
             notify,
             deals: dealProps,
+            stageRules,
+            onStageRulesSaved,
+            stageHistory,
+            onLeadRestored,
+            olderClosed,
           }}
         />
+        {callSheet}
         {toast && (
           <div className="m-toast" role="status">
             {toast}
@@ -2510,6 +3158,7 @@ export default function MobileApp({
             setSelectedId(null)
             notify(`${lead.name} archived`)
           }}
+          onLeadsMerged={onLeadsMerged}
           online={online}
           notify={notify}
           properties={properties}
@@ -2518,7 +3167,9 @@ export default function MobileApp({
           templates={templates}
           userName={userName}
           dealProps={{ ...dealProps, onOpenLead: () => undefined }}
+          loggedCall={loggedCall}
         />
+        {callSheet}
         {toast && (
           <div className="m-toast" role="status">
             {toast}
@@ -2534,15 +3185,27 @@ export default function MobileApp({
       <header className={`m-topbar ${page === 'home' ? 'm-topbar-home' : ''}`}>
         <div className="m-topbar-title">
           {page === 'home' ? (
-            <Image
-              className="m-top-logo"
-              src="/brand/svish-realty-reversed.svg"
-              alt="Svish Realty"
-              width={612}
-              height={546}
-              priority
-              unoptimized
-            />
+            // The official logo: primary on the white bar (light), reversed on the black one (dark).
+            <>
+              <Image
+                className="m-top-logo m-logo-for-light"
+                src="/brand/svish-realty-primary.svg"
+                alt="Svish Realty"
+                width={612}
+                height={546}
+                priority
+                unoptimized
+              />
+              <Image
+                className="m-top-logo m-logo-for-dark"
+                src="/brand/svish-realty-reversed.svg"
+                alt="Svish Realty"
+                width={612}
+                height={546}
+                priority
+                unoptimized
+              />
+            </>
           ) : (
             <span>SVISH REALTY</span>
           )}
@@ -2554,25 +3217,59 @@ export default function MobileApp({
           </button>
         )}
         {page === 'home' && (
-          <button aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`} onClick={() => setFeature('notifications')}>
-            <Icon name="bell" />
-            {unreadAlerts > 0 && <span className="sr-only">{unreadAlerts} unread</span>}
-          </button>
+          <BellButton
+            className="notification"
+            aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`}
+            onClick={() => setFeature('notifications')}
+          >
+            {unreadAlerts > 0 && <i />}
+          </BellButton>
         )}
       </header>
       <main className={`m-main ${page === 'home' ? 'm-main-home' : ''}`}>
         {page === 'home' && (
           <MobileHome
             leads={leads}
+            tasks={tasks}
             viewings={viewings}
             role={role}
+            userId={userId}
+            userName={userName}
             agents={teamMembers}
             pins={pins}
             openLead={(lead) => setSelectedId(lead.id)}
-            onAssign={(lead, agent) =>
-              void persist(withAgent(lead, agent), agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`)
-            }
+            onToggleTask={(task) => void toggleTask(task)}
             goTo={navigate}
+            coldReminders={stageRules.cold}
+            targetsPanel={
+              <TargetsPanel
+                members={teamMembers}
+                targets={targets}
+                deals={dealProps.deals}
+                viewings={viewings}
+                role={role}
+                currentUserId={userId}
+                teamId={teamMembers.find((member) => sameId(member.id, userId))?.teamId ?? null}
+                onSaved={(saved) => {
+                  onTargetsSaved(saved)
+                  notify('Targets saved')
+                }}
+                compact
+              />
+            }
+            cold={{
+              followUp: (lead) => {
+                const iso = tomorrowMorning()
+                void persist(
+                  { ...lead, nextFollowUpISO: iso, nextFollowUp: formatDateTime(iso), overdue: false },
+                  `Follow-up with ${lead.name} set for tomorrow, 10:00 AM`,
+                )
+              },
+              markLost: (lead) => {
+                setActionLead(lead)
+                setSheet('lost')
+              },
+            }}
           />
         )}
         {page === 'leads' && (
@@ -2583,13 +3280,21 @@ export default function MobileApp({
             role={role}
             currentUserId={userId}
             filters={filters}
-            openLead={(lead) => setSelectedId(lead.id)}
+            olderClosed={olderClosed}
+            openLead={(lead) => {
+              void onEnsureLead(lead)
+              setSelectedId(lead.id)
+            }}
             openFilters={() => setSheet('filters')}
             openActions={(lead) => {
               setActionLead(lead)
               setSheet('actions')
             }}
-            moveLead={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
+            moveLead={(lead, stage) =>
+              stage === 'Won'
+                ? notify('Open the lead and use “Convert to deal” to win it')
+                : void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
+            }
             onRefresh={async () => {
               const ok = await onRefresh()
               notify(ok ? 'Up to date' : 'Could not refresh. Check your connection.')
@@ -2604,24 +3309,32 @@ export default function MobileApp({
             agents={teamMembers}
             role={role}
             openLead={(lead) => setSelectedId(lead.id)}
-            onMove={(lead, stage) => void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)}
+            onMove={(lead, stage) =>
+              stage === 'Won'
+                ? notify('Open the lead and use “Convert to deal” to win it')
+                : void persist({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
+            }
           />
         )}
         {page === 'team' && role !== 'Agent' && (
           <MobileTeam
             role={role}
+            currentUserId={userId}
+            onAvatarChanged={onAvatarChanged}
             members={teamMembers}
             openTasks={openTasksByAssignee(tasks)}
             onAddUser={onAddUser}
             onUpdateMember={onUpdateTeamMember}
+            onSetManager={onSetManager}
             notify={notify}
           />
         )}
-        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} />}
+        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} role={role} />}
         {page === 'more' && (
           <MobileMore
             role={role}
             userName={userName}
+            avatarUrl={avatarUrl}
             unreadAlerts={unreadAlerts}
             openFeature={setFeature}
             openProfile={() => navigate('profile')}
@@ -2632,7 +3345,16 @@ export default function MobileApp({
         )}
         {page === 'profile' && (
           <div className="m-page m-profile">
-            <MobileAvatar name={userName} />
+            <ProfilePhotoEditor
+              memberId={userId}
+              name={userName}
+              avatarUrl={avatarUrl}
+              avatarClassName="m-avatar m-profile-photo"
+              onChange={(url) => {
+                onAvatarChanged(userId, url)
+                notify(url ? 'Profile picture saved' : 'Profile picture removed')
+              }}
+            />
             <h2>{userName}</h2>
             <p>{role} · Svish Realty</p>
             <p>{userEmail}</p>
@@ -2713,13 +3435,11 @@ export default function MobileApp({
                   onChange={(event) => setFilters({ ...filters, agentId: event.target.value })}
                 >
                   <option value="">All agents</option>
-                  {teamMembers
-                    .filter((member) => member.role === 'Agent')
-                    .map((member) => (
-                      <option value={String(member.id)} key={member.id}>
-                        {member.name}
-                      </option>
-                    ))}
+                  {assignableMembers(teamMembers).map((member, _, all) => (
+                    <option value={String(member.id)} key={member.id}>
+                      {ownerLabel(member, all)}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
@@ -2772,18 +3492,15 @@ export default function MobileApp({
                 aria-label="Change stage"
                 onChange={async (event) => {
                   const stage = event.target.value as Stage
+                  if (stage === 'Lost') return setSheet('lost')
                   setSheet(null)
-                  if (stage === 'Lost') {
-                    setSelectedId(actionLead.id)
-                    return
-                  }
-                  await persist({ ...actionLead, stage }, `Moved ${actionLead.name} to ${stage}`)
+                  await persist({ ...actionLead, stage, lostReason: null }, `Moved ${actionLead.name} to ${stage}`)
                 }}
               >
                 <option value="" disabled>
                   Change stage
                 </option>
-                {ALL_STAGES.filter((stage) => stage !== actionLead.stage).map((stage) => (
+                {ALL_STAGES.filter((stage) => stage !== actionLead.stage && stage !== 'Won').map((stage) => (
                   <option key={stage}>{stage}</option>
                 ))}
               </select>
@@ -2800,6 +3517,49 @@ export default function MobileApp({
             >
               <Icon name="calendar" /> Snooze follow-up to tomorrow
             </button>
+            {actionLead.stage !== 'Won' && actionLead.stage !== 'Lost' && (
+              <button onClick={() => setSheet('convert')}>
+                <Icon name="deal" /> Convert to deal
+              </button>
+            )}
+            {actionLead.stage === 'Lost' ? (
+              <button
+                onClick={async () => {
+                  setSheet(null)
+                  await persist({ ...actionLead, stage: 'Contacted', lostReason: null }, `${actionLead.name} reopened`)
+                }}
+              >
+                <Icon name="pipeline" /> Reopen lead
+              </button>
+            ) : (
+              <button className="m-action-danger" onClick={() => setSheet('lost')}>
+                <Icon name="x" /> Mark as lost
+              </button>
+            )}
+          </div>
+        </BottomSheet>
+      )}
+      {sheet === 'convert' && actionLead && (
+        <DealForm {...dealProps} deal={null} lead={actionLead} converting onClose={() => setSheet(null)} />
+      )}
+      {sheet === 'lost' && actionLead && (
+        <BottomSheet title={`Mark ${actionLead.name} as lost`} onClose={() => setSheet(null)}>
+          <p className="m-sheet-hint">Why was this lead lost?</p>
+          <div className="m-action-menu">
+            {LOST_REASONS.map((reason) => (
+              <button
+                key={reason}
+                onClick={async () => {
+                  const saved = await persist(
+                    { ...actionLead, stage: 'Lost', lostReason: reason },
+                    `${actionLead.name} marked lost · ${reason}`,
+                  )
+                  if (saved) setSheet(null)
+                }}
+              >
+                {reason}
+              </button>
+            ))}
           </div>
         </BottomSheet>
       )}
@@ -2810,15 +3570,20 @@ export default function MobileApp({
           fixedLead={actionLead}
           online={online}
           onClose={() => setSheet(null)}
-          onSaved={(activity, lead, nextISO) => {
-            onLocalLeadUpdate({
-              ...lead,
-              lastContactedISO: activity.occurredAt,
-              lastContacted: formatRelative(activity.occurredAt),
-              ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-            })
+          onSaved={(activity, lead, nextISO, automation) => {
+            onLocalLeadUpdate(
+              withAutomation(
+                {
+                  ...lead,
+                  lastContactedISO: activity.occurredAt,
+                  lastContacted: formatRelative(activity.occurredAt),
+                  ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+                },
+                automation,
+              ),
+            )
             setSheet(null)
-            notify(`${ACTIVITY_LABELS[activity.type]} logged for ${lead.name}`)
+            notify(withStageNotice(`${ACTIVITY_LABELS[activity.type]} logged for ${lead.name}`, automation))
           }}
         />
       )}
@@ -2912,6 +3677,7 @@ export default function MobileApp({
           </form>
         </BottomSheet>
       )}
+      {callSheet}
       {toast && (
         <div className="m-toast" role="status">
           {toast}

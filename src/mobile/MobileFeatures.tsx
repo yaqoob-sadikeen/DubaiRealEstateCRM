@@ -2,11 +2,15 @@
 
 import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
-import { LeadCaptureSettings, TemplatesEditor } from '../components/realestate/AdminSettings'
+import { ArchivedLeads } from '../components/realestate/ArchivedLeads'
+import { EmailSettings } from '../components/realestate/EmailSettings'
+import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from '../components/realestate/AdminSettings'
 import { DealsView, type DealsShared } from '../components/realestate/DealsView'
+import { PersonAvatar } from '../components/realestate/ProfilePhoto'
 import { PropertiesView } from '../components/realestate/PropertiesView'
 import { ReportsView } from '../components/realestate/ReportsView'
 import { Icon } from '../components/Icon'
+import SwipeRow from '../components/SwipeRow'
 import { Lead, Role, Stage, stageColors, TaskItem } from '../data/mockData'
 import {
   calendarItems,
@@ -18,6 +22,9 @@ import {
 } from '@/lib/crm-insights'
 import type { DailyCount, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
 import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime } from '@/lib/dubai-time'
+import type { StageRuleSettings } from '@/lib/stage-rules'
+import type { StageChange } from '@/lib/stage-time'
+import { StageRulesSettings } from '../components/realestate/StageRulesSettings'
 
 export type FeatureKey =
   | 'work'
@@ -28,7 +35,11 @@ export type FeatureKey =
   | 'properties'
   | 'audit'
   | 'templates'
+  | 'email'
   | 'leadcapture'
+  | 'portals'
+  | 'stages'
+  | 'archived'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
@@ -39,12 +50,17 @@ const featureTitles: Record<FeatureKey, string> = {
   properties: 'Properties',
   audit: 'Audit log',
   templates: 'WhatsApp templates',
+  email: 'Email',
   leadcapture: 'Lead capture',
+  portals: 'Portal listings',
+  stages: 'Automatic stages',
+  archived: 'Archived leads',
 }
 
 export function MobileMore({
   role,
   userName,
+  avatarUrl,
   unreadAlerts,
   openFeature,
   openProfile,
@@ -54,6 +70,7 @@ export function MobileMore({
 }: {
   role: Role
   userName: string
+  avatarUrl: string | null
   unreadAlerts: number
   openFeature: (feature: FeatureKey) => void
   openProfile: () => void
@@ -69,6 +86,8 @@ export function MobileMore({
         ['calendar', 'Calendar', 'calendar'],
         ['notifications', 'Notifications', 'bell'],
         ['properties', 'Properties', 'building'],
+        ['stages', 'Automatic stages', 'pipeline'],
+        ...(role !== 'Agent' ? ([['archived', 'Archived leads', 'archive']] as Array<[FeatureKey, string, string]>) : []),
       ],
     },
     {
@@ -84,7 +103,9 @@ export function MobileMore({
             title: 'ADMIN',
             items: [
               ['templates', 'WhatsApp templates', 'message'],
+              ['email', 'Email', 'message'],
               ['leadcapture', 'Lead capture', 'upload'],
+              ['portals', 'Portal listings', 'building'],
               ['audit', 'Audit log', 'lock'],
             ] as Array<[FeatureKey, string, string]>,
           },
@@ -95,13 +116,7 @@ export function MobileMore({
   return (
     <div className="m-page m-more-page">
       <button className="m-more-profile" onClick={openProfile}>
-        <span className="m-profile-mark">
-          {userName
-            .split(' ')
-            .map((part) => part[0])
-            .slice(0, 2)
-            .join('')}
-        </span>
+        <PersonAvatar name={userName} src={avatarUrl} className="m-profile-mark" />
         <span>
           <strong>{userName}</strong>
           <small>{role}</small>
@@ -152,6 +167,11 @@ export type FeatureContext = {
   userName: string
   notify: (message: string) => void
   deals: DealsShared
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
+  stageHistory: StageChange[]
+  onLeadRestored: (lead: Lead) => void
+  olderClosed: number
 }
 
 export function FeaturePage({
@@ -163,6 +183,7 @@ export function FeaturePage({
   alerts,
   readIds,
   onRead,
+  onDelete,
   openLead,
   onToggleTask,
   onBack,
@@ -176,6 +197,7 @@ export function FeaturePage({
   alerts: Alert[]
   readIds: Set<string>
   onRead: (ids: string[]) => void
+  onDelete: (id: string) => void
   openLead: (leadId: string | number) => void
   onToggleTask: (task: TaskItem) => void
   onBack: () => void
@@ -192,7 +214,7 @@ export function FeaturePage({
       </header>
       <main>
         {feature === 'notifications' && (
-          <Notifications alerts={alerts} readIds={readIds} onRead={onRead} openLead={openLead} />
+          <Notifications alerts={alerts} readIds={readIds} onRead={onRead} onDelete={onDelete} openLead={openLead} />
         )}
         {feature === 'work' && (
           <TodaysWork
@@ -213,9 +235,20 @@ export function FeaturePage({
             deals={context.deals.deals}
             activityDaily={activityDaily}
             role={role}
+            stageHistory={context.stageHistory}
+            olderClosed={context.olderClosed}
           />
         )}
         {feature === 'deals' && <DealsView {...context.deals} />}
+        {feature === 'stages' && (
+          <div className="m-card p-4">
+            <StageRulesSettings
+              rules={context.stageRules}
+              canEdit={role === 'Admin'}
+              onSaved={context.onStageRulesSaved}
+            />
+          </div>
+        )}
         {feature === 'properties' && (
           <PropertiesView
             properties={context.properties}
@@ -229,6 +262,11 @@ export function FeaturePage({
             notify={context.notify}
           />
         )}
+        {feature === 'archived' && role !== 'Agent' && (
+          <section className="m-card p-4">
+            <ArchivedLeads onRestored={context.onLeadRestored} />
+          </section>
+        )}
         {feature === 'audit' && role === 'Admin' && (
           <section className="m-card p-4">
             <AuditLog />
@@ -236,7 +274,18 @@ export function FeaturePage({
         )}
         {feature === 'templates' && role === 'Admin' && (
           <section className="m-card p-4">
+            <WhatsAppConnection />
             <TemplatesEditor templates={context.templates} onSaved={context.setTemplates} />
+          </section>
+        )}
+        {feature === 'email' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <EmailSettings />
+          </section>
+        )}
+        {feature === 'portals' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <PortalListingsSettings />
           </section>
         )}
         {feature === 'leadcapture' && role === 'Admin' && (
@@ -257,11 +306,13 @@ function Notifications({
   alerts,
   readIds,
   onRead,
+  onDelete,
   openLead,
 }: {
   alerts: Alert[]
   readIds: Set<string>
   onRead: (ids: string[]) => void
+  onDelete: (id: string) => void
   openLead: (leadId: string | number) => void
 }) {
   const unread = alerts.filter((item) => !readIds.has(item.id))
@@ -273,26 +324,36 @@ function Notifications({
         </button>
       )}
       {alerts.length === 0 && <Empty text="You’re all caught up. Follow-up and task reminders appear here." />}
-      <section className="m-feature-list">
+      {alerts.length > 0 && <p className="m-swipe-hint">Swipe a notification left to delete it.</p>}
+      <section className="m-feature-list m-notification-list">
         {alerts.map((item) => (
-          <button
-            className={readIds.has(item.id) ? '' : 'unread'}
-            onClick={() => {
-              onRead([item.id])
-              if (item.leadId != null) openLead(item.leadId)
-            }}
+          <SwipeRow
             key={item.id}
+            label={`Notification: ${item.title}`}
+            actions={[{ id: 'delete', label: 'Delete' }]}
+            radius={0}
+            rowColor="var(--m-card)"
+            textColor="var(--m-text)"
+            onCommit={() => onDelete(item.id)}
           >
-            <span className="m-feature-icon">
-              <Icon name={item.kind.includes('task') ? 'check' : item.kind === 'unassigned' ? 'users' : 'phone'} />
-            </span>
-            <span>
-              <strong>{item.title}</strong>
-              <small>{item.detail}</small>
-              <time>{item.when}</time>
-            </span>
-            {!readIds.has(item.id) && <i />}
-          </button>
+            <button
+              className={`notification-row ${readIds.has(item.id) ? '' : 'unread'}`}
+              onClick={() => {
+                onRead([item.id])
+                if (item.leadId != null) openLead(item.leadId)
+              }}
+            >
+              <span className="m-feature-icon">
+                <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
+              </span>
+              <span>
+                <strong>{item.title}</strong>
+                <small>{item.detail}</small>
+                <time>{item.when}</time>
+              </span>
+              {!readIds.has(item.id) && <i />}
+            </button>
+          </SwipeRow>
         ))}
       </section>
     </>
@@ -533,9 +594,12 @@ export function LeadBoard({
                     value={lead.stage}
                     onChange={(event) => moveLead(lead, event.target.value as Stage)}
                   >
-                    {stages.map((item) => (
-                      <option key={item}>{item}</option>
-                    ))}
+                    {/* Won comes from "Convert to deal". */}
+                    {stages
+                      .filter((item) => item !== 'Won' || item === lead.stage)
+                      .map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
                   </select>
                 </article>
               ))}

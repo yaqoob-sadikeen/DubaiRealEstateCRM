@@ -79,6 +79,7 @@ const deal = (over: Partial<DealItem> = {}): DealItem => ({
   notes: '',
   createdAt: '2026-12-01T06:00:00Z',
   payments: [],
+  payouts: [],
   kycComplete: false,
   ...over,
 })

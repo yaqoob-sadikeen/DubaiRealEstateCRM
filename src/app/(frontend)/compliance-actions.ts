@@ -4,7 +4,7 @@
 
 import { eq } from 'drizzle-orm'
 import { db } from '@/db'
-import { kycRecords, RISK_LEVELS } from '@/db/schema'
+import { ID_TYPES, kycRecords, RISK_LEVELS } from '@/db/schema'
 import {
   fail,
   findLeadInScope,
@@ -15,7 +15,7 @@ import {
 } from '@/lib/action-helpers'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import { audit } from '@/lib/audit'
-import { KYC_KEYS } from '@/lib/compliance'
+import { KYC_KEYS, validateIdDetails } from '@/lib/compliance'
 import { loadKyc } from '@/lib/crm-data'
 import type { KycRecord } from '@/lib/crm-types'
 import { cleanText, oneOf } from '@/lib/lead-validation'
@@ -29,6 +29,14 @@ export type KycInput = {
   sourceOfFunds: string
   pepMatch: boolean
   sanctionsMatch: boolean
+  /** The ID document; leave out to keep what is saved. */
+  id?: {
+    idType: string | null
+    idNumber: string
+    idExpiry: string
+    dateOfBirth: string
+    idNationality: string
+  }
 }
 
 export async function saveKycAction(leadId: Lead['id'], input: KycInput): Promise<ActionResult<KycRecord>> {
@@ -39,6 +47,8 @@ export async function saveKycAction(leadId: Lead['id'], input: KycInput): Promis
   const riskLevel = input.riskLevel ? cleanText(input.riskLevel, 10) : null
   if (riskLevel !== null && !oneOf(RISK_LEVELS, riskLevel)) return fail('Choose low, medium or high risk.')
   if (!Array.isArray(input.checks)) return fail('The checklist could not be read.')
+  const idDetails = input.id ? validateIdDetails(input.id, ID_TYPES) : null
+  if (idDetails && !idDetails.ok) return fail(idDetails.error)
   try {
     const lead = await findLeadInScope(user, leadId)
     if (!lead) return fail(NOT_AVAILABLE)
@@ -55,6 +65,15 @@ export async function saveKycAction(leadId: Lead['id'], input: KycInput): Promis
       sourceOfFunds: cleanText(input.sourceOfFunds, 300) || null,
       pepMatch: input.pepMatch === true,
       sanctionsMatch: input.sanctionsMatch === true,
+      ...(idDetails?.ok
+        ? {
+            idType: idDetails.data.idType,
+            idNumber: idDetails.data.idNumber || null,
+            idExpiry: idDetails.data.idExpiry || null,
+            dateOfBirth: idDetails.data.dateOfBirth || null,
+            idNationality: idDetails.data.idNationality || null,
+          }
+        : {}),
       updatedById: user.id,
     }
     await db
@@ -71,6 +90,18 @@ export async function saveKycAction(leadId: Lead['id'], input: KycInput): Promis
     if (before.pepMatch !== values.pepMatch) changes.pepMatch = [before.pepMatch, values.pepMatch]
     if (before.sanctionsMatch !== values.sanctionsMatch) changes.sanctionsMatch = [before.sanctionsMatch, values.sanctionsMatch]
     if ((before.sourceOfFunds || null) !== values.sourceOfFunds) changes.sourceOfFunds = ['…', '…']
+    // The ID type is recorded; the number and dates never go into the audit log.
+    if (idDetails?.ok) {
+      const id = idDetails.data
+      if (before.idType !== id.idType) changes.idType = [before.idType, id.idType]
+      if (
+        before.idNumber !== id.idNumber ||
+        before.idExpiry !== id.idExpiry ||
+        before.dateOfBirth !== id.dateOfBirth ||
+        before.idNationality !== id.idNationality
+      )
+        changes.idDetails = ['…', '…']
+    }
     if (Object.keys(changes).length) {
       const parts = [
         ...added.map((key) => `+${key}`),

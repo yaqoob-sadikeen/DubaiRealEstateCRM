@@ -91,17 +91,34 @@ export const stageCounts = (leads: Lead[], stages: Stage[]) =>
   stages.map((stage) => ({ stage, count: leads.filter((lead) => lead.stage === stage).length }))
 
 /** Open leads per active agent, busiest first. */
+/** Open leads per person: every active agent, plus managers who own open leads. */
 export const agentLoads = (leads: Lead[], members: TeamMember[]) =>
   members
-    .filter((member) => member.role === 'Agent' && member.active)
+    .filter((member) => member.active)
     .map((member) => ({
       ...member,
       count: leads.filter((lead) => isOpenLead(lead) && String(lead.agentId) === String(member.id))
         .length,
     }))
+    .filter((member) => member.role === 'Agent' || member.count > 0)
     .sort((a, b) => b.count - a.count)
 
-export const isUnassigned = (lead: Lead) => !lead.agentId
+/**
+ * People a lead can be given to: active managers and agents who work in a team,
+ * by name. Admins never own leads. A lead nobody is chosen for stays with the
+ * manager or agent who saves it.
+ */
+export const assignableMembers = (members: TeamMember[]) =>
+  members
+    .filter((member) => member.active && member.role !== 'Admin' && member.teamId != null)
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+/** Dropdown text for an owner: the role for managers and admins, the email when two share a name. */
+export const ownerLabel = (member: TeamMember, members: TeamMember[]) => {
+  const name =
+    members.filter((item) => item.name === member.name).length > 1 ? `${member.name} (${member.email})` : member.name
+  return member.role === 'Agent' ? name : `${name} · ${member.role}`
+}
 
 // --- Tasks -----------------------------------------------------------------
 
@@ -146,7 +163,6 @@ export type Alert = {
     | 'viewing-result'
     | 'payment-overdue'
     | 'aml-report'
-    | 'unassigned'
   title: string
   detail: string
   when: string
@@ -157,7 +173,6 @@ export type Alert = {
 export function buildAlerts(
   leads: Lead[],
   tasks: TaskItem[],
-  options: { canAssign: boolean },
   now = new Date(),
   viewings: ViewingItem[] = [],
   deals: DealItem[] = [],
@@ -253,18 +268,6 @@ export function buildAlerts(
       })
     }
   }
-  if (options.canAssign) {
-    const unassigned = leads.filter((lead) => isOpenLead(lead) && isUnassigned(lead))
-    if (unassigned.length > 0) {
-      alerts.push({
-        id: `unassigned:${today}:${unassigned.length}`,
-        kind: 'unassigned',
-        title: 'Leads waiting for an agent',
-        detail: `${unassigned.length} open lead${unassigned.length === 1 ? '' : 's'} not assigned`,
-        when: 'Today',
-      })
-    }
-  }
   const order: Alert['kind'][] = [
     'overdue-followup',
     'overdue-task',
@@ -274,7 +277,6 @@ export function buildAlerts(
     'viewing-today',
     'followup-today',
     'task-today',
-    'unassigned',
   ]
   return alerts.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
 }
@@ -298,6 +300,30 @@ export function saveReadAlertIds(userKey: string, ids: Set<string>) {
     localStorage.setItem(`${READ_KEY}:${userKey}`, JSON.stringify([...ids].slice(-300)))
   } catch {
     // Storage full or blocked: reading state just won't persist.
+  }
+}
+
+const DELETED_KEY = 'svish-deleted-alerts'
+
+/**
+ * Ids of notifications this person deleted (swiped away), kept on the device.
+ * Ids carry the due time, so a rescheduled reminder comes back as a new one.
+ */
+export function deletedAlertIds(userKey: string): Set<string> {
+  if (typeof window === 'undefined') return new Set()
+  try {
+    const stored = JSON.parse(localStorage.getItem(`${DELETED_KEY}:${userKey}`) || '[]')
+    return new Set(Array.isArray(stored) ? stored.map(String) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveDeletedAlertIds(userKey: string, ids: Set<string>) {
+  try {
+    localStorage.setItem(`${DELETED_KEY}:${userKey}`, JSON.stringify([...ids].slice(-300)))
+  } catch {
+    // Storage full or blocked: the notification just comes back next visit.
   }
 }
 

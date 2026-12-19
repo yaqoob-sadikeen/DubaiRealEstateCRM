@@ -89,14 +89,16 @@ const tabCount = async (page, label) =>
     } else {
       check(role, 'sees all leads', rows > 8, `${rows} rows`)
       const mine = await tabCount(page, 'My leads')
-      check(role, '"My leads" is not hardcoded to Kavindi', mine === 0, `my=${mine}`)
+      // The demo manager owns the five leads no agent was given; the admin owns none.
+      const expected = role === 'Manager' ? 5 : 0
+      check(role, '"My leads" counts the signed-in person, not Kavindi', mine === expected, `my=${mine}, expected ${expected}`)
     }
 
     if (role === 'Manager') {
       const firstName = (await page.locator('.leads-table tbody tr .name-cell strong').first().textContent())?.trim()
       await page.locator('.leads-table tbody tr input[type=checkbox]').first().check()
-      const options = await page.getByLabel('Agent for selected leads').locator('option').allTextContents()
-      await page.getByLabel('Agent for selected leads').selectOption({ label: 'Leila Haddad' })
+      const options = await page.getByLabel('Assign selected leads to').locator('option').allTextContents()
+      await page.getByLabel('Assign selected leads to').selectOption({ label: 'Leila Haddad' })
       await page.locator('.bulkbar').getByRole('button', { name: 'Assign' }).click()
       await page.waitForTimeout(600)
       const row = page.locator('.leads-table tbody tr', { hasText: firstName })
@@ -109,6 +111,8 @@ const tabCount = async (page, label) =>
     await page.getByPlaceholder('e.g. Priya Sharma').fill(`Test Client ${role}`)
     await page.getByPlaceholder('Phone number').fill('50 123 4567')
     await page.locator('.field', { hasText: 'Budget max' }).locator('input').fill('2500000')
+    // Admins own no leads, so they pick a manager or agent.
+    if (role === 'Admin') await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Kavindi Perera' })
     await page.getByRole('button', { name: 'Add lead' }).last().click()
     await page.waitForTimeout(600)
     const newRow = page.locator('.leads-table tbody tr', { hasText: `Test Client ${role}` })
@@ -136,16 +140,11 @@ const tabCount = async (page, label) =>
     await page.waitForTimeout(400)
     check(role, 'add task on lead', (await page.getByText('Send brochure to client').count()) > 0)
 
-    await page.locator('.activity-tabs button', { hasText: 'Notes' }).click()
-    await page.waitForTimeout(300)
-    await page.getByPlaceholder(/Keep private context/).fill('Client prefers sea view')
-    await page.getByRole('button', { name: /Save private note/ }).click()
-    await page.waitForTimeout(400)
-    check(role, 'save private note', (await page.getByText(/Saved privately|Private note saved/).count()) > 0)
+    check(role, 'no private notes tab', (await page.locator('.activity-tabs button', { hasText: 'Notes' }).count()) === 0)
 
     await page.locator('.activity-tabs button', { hasText: 'Documents' }).click()
     await page.waitForTimeout(300)
-    const fileInput = page.locator('input[type=file]').first()
+    const fileInput = page.getByLabel('Choose secure client document')
     if (await fileInput.count()) {
       await fileInput.setInputFiles(uploadFile)
       await page.getByRole('button', { name: /Upload securely/ }).click()

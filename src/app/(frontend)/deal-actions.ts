@@ -2,10 +2,11 @@
 
 // Server Actions for deals, commissions and client payment schedules.
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, ne, sum } from 'drizzle-orm'
 import { db } from '@/db'
 import {
   bookingPayments,
+  commissionPayouts,
   DEAL_STAGES,
   DEAL_TYPES,
   deals,
@@ -71,8 +72,35 @@ const money = (value: unknown) => {
   return n !== null && n >= 0 && n < 1e12 ? Math.round(n * 100) / 100 : null
 }
 
-/** Stages a lead moves out of when a deal starts. */
-const PRE_DEAL_STAGES = new Set(['new', 'contacted', 'qualified', 'viewing'])
+/**
+ * Keeps a lead's stage in step with its deals: a lead with a live (not cancelled)
+ * deal is Won; a Won lead whose deals were all cancelled or deleted goes back to
+ * Negotiation. Returns the lead as the screens show it when its stage changed.
+ */
+async function syncLeadStage(
+  user: Parameters<typeof scopedLeads>[0],
+  lead: { id: string; name: string; stage: string; teamId: string },
+): Promise<Lead | null> {
+  const [live] = await db
+    .select({ id: deals.id })
+    .from(deals)
+    .where(and(eq(deals.leadId, lead.id), ne(deals.stage, 'cancelled')))
+    .limit(1)
+  const next = live ? 'won' : lead.stage === 'won' ? 'negotiation' : null
+  if (!next || next === lead.stage) return null
+  await db.update(leads).set({ stage: next, lostReason: null }).where(eq(leads.id, lead.id))
+  await audit({
+    actor: user,
+    action: 'lead.update',
+    entityType: 'lead',
+    entityId: lead.id,
+    teamId: lead.teamId,
+    summary: next === 'won' ? `Converted ${lead.name} to a deal (won)` : `Updated ${lead.name} (stage)`,
+    changes: { stage: [lead.stage, next] },
+  })
+  const [fresh] = await scopedLeads(user, eq(leads.id, lead.id))
+  return fresh ?? null
+}
 
 export async function saveDealAction(input: DealInput): Promise<ActionResult<DealSaved>> {
   const user = await getCurrentAppUser()
@@ -202,23 +230,8 @@ export async function saveDealAction(input: DealInput): Promise<ActionResult<Dea
       })
     }
 
-    // Keep the lead's stage in step: a deal means negotiation; completion means won.
-    const nextLeadStage =
-      stage === 'completed' ? 'won' : stage !== 'cancelled' && PRE_DEAL_STAGES.has(lead.stage) ? 'negotiation' : null
-    let freshLead: Lead | null = null
-    if (nextLeadStage && nextLeadStage !== lead.stage) {
-      await db.update(leads).set({ stage: nextLeadStage }).where(eq(leads.id, lead.id))
-      await audit({
-        actor: user,
-        action: 'lead.update',
-        entityType: 'lead',
-        entityId: lead.id,
-        teamId: lead.teamId,
-        summary: `Updated ${lead.name} (stage)`,
-        changes: { stage: [lead.stage, nextLeadStage] },
-      })
-      ;[freshLead] = await scopedLeads(user, eq(leads.id, lead.id))
-    }
+    // Converting a lead into a deal wins it; cancelling its last deal reopens it.
+    const freshLead = await syncLeadStage(user, lead)
 
     // And the property's availability.
     let propertyChange: DealSaved['property'] = null
@@ -258,7 +271,7 @@ export async function saveDealAction(input: DealInput): Promise<ActionResult<Dea
   }
 }
 
-export async function deleteDealAction(dealId: string): Promise<ActionResult> {
+export async function deleteDealAction(dealId: string): Promise<ActionResult<{ lead: Lead | null }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -268,6 +281,8 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
   try {
     const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
     if (!deal) return fail('This deal could not be found.')
+    const [paidOut] = await db.select({ id: commissionPayouts.id }).from(commissionPayouts).where(eq(commissionPayouts.dealId, deal.id)).limit(1)
+    if (paidOut) return fail('Commission has been paid to the agent on this deal, so it is kept. Cancel the deal instead.')
     await db.delete(deals).where(eq(deals.id, deal.id))
     await audit({
       actor: user,
@@ -277,7 +292,8 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
       teamId: deal.teamId,
       summary: `Deleted deal ${deal.title}`,
     })
-    return { ok: true, data: undefined }
+    const lead = await findLeadInScope(user, deal.leadId)
+    return { ok: true, data: { lead: lead ? await syncLeadStage(user, lead) : null } }
   } catch (error) {
     logError('deleteDealAction', error, { userId: user.id })
     return fail('The deal could not be deleted.')
@@ -399,5 +415,98 @@ export async function deleteDealPaymentAction(dealId: string, paymentId: string)
   } catch (error) {
     logError('deleteDealPaymentAction', error, { userId: user.id })
     return fail('The payment could not be removed.')
+  }
+}
+
+export type PayoutInput = { amountAED: number; paidAt?: string | null; reference?: string }
+
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+/** Records commission paid to the deal's agent (managers for their team, the admin anyone's). */
+export async function recordPayoutAction(dealId: string, input: PayoutInput): Promise<ActionResult<DealItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can record payouts.')
+  if (!isUuid(dealId)) return fail('This deal could not be found.')
+  const amount = money(input?.amountAED)
+  if (!amount) return fail('Enter the amount paid in AED.')
+  const paidAt = optionalDate(input?.paidAt) ?? new Date()
+  if (paidAt === 'invalid') return fail('Choose a valid payment date.')
+  if (paidAt.getTime() > Date.now() + 60 * 60 * 1000) return fail('The payment date cannot be in the future.')
+  try {
+    const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
+    if (!deal) return fail('This deal could not be found.')
+    if (deal.stage === 'cancelled') return fail('This deal was cancelled, so no commission is due.')
+    const [{ total }] = await db
+      .select({ total: sum(commissionPayouts.amountAED) })
+      .from(commissionPayouts)
+      .where(eq(commissionPayouts.dealId, deal.id))
+    const share = round2((deal.commissionAED * deal.agentSharePct) / 100)
+    const left = round2(share - Number(total ?? 0))
+    if (amount > left + 0.005) {
+      return fail(
+        left > 0
+          ? `That is more than the agent's share still unpaid (AED ${left.toLocaleString('en-US')}).`
+          : "The agent's full share has already been paid.",
+      )
+    }
+    await db.insert(commissionPayouts).values({
+      dealId: deal.id,
+      agentId: deal.agentId,
+      teamId: deal.teamId,
+      amountAED: amount,
+      paidAt,
+      reference: cleanText(input?.reference, 80) || null,
+      createdById: user.id,
+    })
+    await audit({
+      actor: user,
+      action: 'deal.payout',
+      entityType: 'deal',
+      entityId: deal.id,
+      teamId: deal.teamId,
+      summary: `Recorded agent payout of AED ${amount.toLocaleString('en-US')} on ${deal.title}`,
+    })
+    const [fresh] = await loadDeals(user, eq(deals.id, deal.id))
+    return { ok: true, data: fresh }
+  } catch (error) {
+    logError('recordPayoutAction', error, { userId: user.id })
+    return fail('The payout could not be saved.')
+  }
+}
+
+/** Removes a payout recorded by mistake. */
+export async function deletePayoutAction(dealId: string, payoutId: string): Promise<ActionResult<DealItem>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  if (!isAdminOrManager(user)) return fail('Only managers and administrators can change payouts.')
+  if (!isUuid(dealId) || !isUuid(payoutId)) return fail('This payout could not be found.')
+  try {
+    const [deal] = await db.select().from(deals).where(and(eq(deals.id, dealId), dealScope(user))).limit(1)
+    if (!deal) return fail('This deal could not be found.')
+    const [payout] = await db
+      .select()
+      .from(commissionPayouts)
+      .where(and(eq(commissionPayouts.id, payoutId), eq(commissionPayouts.dealId, deal.id)))
+      .limit(1)
+    if (!payout) return fail('This payout could not be found.')
+    await db.delete(commissionPayouts).where(eq(commissionPayouts.id, payout.id))
+    await audit({
+      actor: user,
+      action: 'deal.payout_delete',
+      entityType: 'deal',
+      entityId: deal.id,
+      teamId: deal.teamId,
+      summary: `Removed agent payout of AED ${payout.amountAED.toLocaleString('en-US')} from ${deal.title}`,
+    })
+    const [fresh] = await loadDeals(user, eq(deals.id, deal.id))
+    return { ok: true, data: fresh }
+  } catch (error) {
+    logError('deletePayoutAction', error, { userId: user.id })
+    return fail('The payout could not be removed.')
   }
 }

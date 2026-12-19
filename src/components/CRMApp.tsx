@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addStaffAction,
   archiveLeadAction,
+  archiveLeadsAction,
+  loadLeadAction,
+  olderLeadsAction,
   deleteLeadPropertyAction,
   deleteTaskAction,
   importLeadsAction,
@@ -12,12 +15,14 @@ import {
   saveActivityAction,
   saveLeadAction,
   saveLeadPropertyAction,
-  savePrivateNoteAction,
   saveTaskAction,
   seedDemoDeals,
+  resetDemoStageRules,
   setDemoMode,
+  syncDemoData,
   syncOfflineQueue,
   setTaskStatusAction,
+  setAgentManagerAction,
   updateStaffAction,
   updateTaskAction,
   uploadProtectedDocumentAction,
@@ -34,6 +39,8 @@ import {
   groupForDue,
 } from './DueDateTimePicker'
 import ThemeSwitch from './ThemeSwitch'
+import { SettingsNav } from './SettingsNav'
+import { TaskTick } from './TaskTick'
 import {
   sendPasswordReset,
   signInWithEmail,
@@ -53,6 +60,8 @@ import MobileApp from '../mobile/MobileApp'
 import {
   areas,
   demoLeads,
+  demoStageHistory,
+  demoTargets,
   demoDeals,
   demoProperties,
   demoTasks,
@@ -69,12 +78,15 @@ import {
 } from '../data/mockData'
 import {
   agentLoads,
+  assignableMembers,
   buildAlerts,
   dashboardStats,
   followUpsDue,
-  isUnassigned,
   openTasksByAssignee,
+  ownerLabel,
   readAlertIds,
+  deletedAlertIds,
+  saveDeletedAlertIds,
   regroupTasks,
   saveReadAlertIds,
   sourceCounts,
@@ -102,15 +114,41 @@ import {
   type TemplateItem,
   type ViewingItem,
 } from '@/lib/crm-types'
+import { CALL_OUTCOMES, callNotes, type CallOutcome } from '@/lib/call-log'
 import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
+import type { StageChange } from '@/lib/stage-time'
+import { monthKey, type TargetItem } from '@/lib/targets'
+import {
+  DEFAULT_STAGE_RULES,
+  withAutomation,
+  withStageNotice,
+  withTimelineEntries,
+  type StageRuleSettings,
+} from '@/lib/stage-rules'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { useLeadDetail } from '@/lib/use-lead-detail'
-import { LeadCaptureSettings, TemplatesEditor } from './realestate/AdminSettings'
+import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
+import { StageRulesSettings } from './realestate/StageRulesSettings'
+import { TargetsPanel } from './realestate/TargetsPanel'
+import { LeadScoreBadge } from './realestate/LeadScoreBadge'
+import { ArchivedLeads } from './realestate/ArchivedLeads'
+import { CalendarLink } from './realestate/CalendarLink'
+import { SignedInDevices, SignOutEverywhere } from './realestate/SignedInDevices'
+import { TwoStepSettings } from './realestate/TwoStepSettings'
+import { DuplicateLeads } from './realestate/DuplicateLeads'
+import { ContactButton } from './ContactButton'
+import { OLDER_TAB, RECENT_CLOSED_DAYS } from '@/lib/lead-window'
+import { byScore, leadScore, scoreMap } from '@/lib/lead-score'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
-import { DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
+import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
+import { hierarchyOf } from '@/lib/hierarchy'
 import { KycPanel } from './realestate/KycPanel'
 import { NotificationSettings } from './realestate/NotificationSettings'
+import { PersonAvatar, ProfilePhotoEditor } from './realestate/ProfilePhoto'
+import { Dialog } from './realestate/ui'
+import { BellButton } from './BellButton'
+import SwipeRow from './SwipeRow'
 import { PropertiesView } from './realestate/PropertiesView'
 import { ReportsView } from './realestate/ReportsView'
 import { kycComplete } from '@/lib/compliance'
@@ -119,6 +157,8 @@ import { clearOfflineCopies, registerServiceWorker } from '@/lib/service-worker'
 import { parseOpenTarget, type OpenTarget } from '@/lib/notifications'
 import { disablePush, refreshPushSubscription } from '@/lib/push-client'
 import { WhatsAppComposer } from './realestate/WhatsAppComposer'
+import { EmailComposer } from './realestate/EmailComposer'
+import { EmailSettings } from './realestate/EmailSettings'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks' | 'reports' | 'team' | 'settings'
 
@@ -126,6 +166,8 @@ type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks
 type SignInResult =
   | { ok: false; error: string; pending?: boolean; unverified?: boolean }
   | { ok: true; data: CRMInitialData & { session: AppSession } }
+  /** An admin: the two-step code comes next. */
+  | { ok: true; mfa: 'setup' | 'verify'; name: string }
 /** What a login-screen handler reports back: an error, a notice, or nothing (success/cancel). */
 type LoginFeedback = { error?: string; info?: string } | null
 
@@ -142,22 +184,12 @@ const LOST_REASONS = [
 
 const sameId = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
 
-const activeAgents = (members: TeamMember[]) =>
-  members
-    .filter((member) => member.role === 'Agent' && member.active)
-    .sort((a, b) => a.name.localeCompare(b.name))
 
-/** Agent dropdown option text: adds the email when two agents share a name. */
-const agentLabel = (member: TeamMember, members: TeamMember[]) =>
-  members.filter((item) => item.name === member.name).length > 1
-    ? `${member.name} (${member.email})`
-    : member.name
-
-/** Copies a team member's identity onto a lead (or clears it). */
-const withAgent = (lead: Lead, member: TeamMember | null): Lead => ({
+/** Copies a team member's identity onto a lead as its owner. */
+const withAgent = (lead: Lead, member: TeamMember): Lead => ({
   ...lead,
-  agent: member?.name ?? 'Unassigned',
-  agentId: member?.id ?? null,
+  agent: member.name,
+  agentId: member.id,
 })
 
 const fileSize = (bytes: number) =>
@@ -174,19 +206,19 @@ function BudgetValue({ lead, compact = false }: { lead: Lead; compact?: boolean 
   )
 }
 
-/** Picks the assigned agent by id. */
+/** Picks who a lead is assigned to: an agent, a manager or yourself. Every lead has someone. */
 function AgentPicker({
   value,
   agents,
   onChange,
-  label = 'Assigned agent',
+  label = 'Assigned to',
 }: {
   value: string | number | null | undefined
   agents: TeamMember[]
-  onChange: (agent: TeamMember | null) => void
+  onChange: (agent: TeamMember) => void
   label?: string
 }) {
-  const options = activeAgents(agents)
+  const options = assignableMembers(agents)
   const current = value != null ? String(value) : ''
   return (
     <div className="agent-picker">
@@ -194,18 +226,23 @@ function AgentPicker({
       <select
         aria-label={label}
         value={current}
-        onChange={(event) =>
-          onChange(options.find((member) => String(member.id) === event.target.value) ?? null)
-        }
+        onChange={(event) => {
+          const member = options.find((item) => String(item.id) === event.target.value)
+          if (member) onChange(member)
+        }}
         className="min-w-0 flex-1 bg-transparent outline-none"
       >
-        <option value="">Unassigned</option>
+        {!current && (
+          <option value="" disabled>
+            Choose who owns this lead
+          </option>
+        )}
         {current && !options.some((member) => String(member.id) === current) && (
-          <option value={current}>Current agent (inactive)</option>
+          <option value={current}>Current owner (inactive)</option>
         )}
         {options.map((member) => (
           <option value={String(member.id)} key={member.id}>
-            {agentLabel(member, options)}
+            {ownerLabel(member, options)}
           </option>
         ))}
       </select>
@@ -213,14 +250,13 @@ function AgentPicker({
   )
 }
 
-function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
-  const initials = name
-    .split(' ')
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join('')
-  return <span className={`avatar avatar-${size}`}>{initials}</span>
+function Avatar({ name, size = 'md', src }: { name: string; size?: 'sm' | 'md' | 'lg'; src?: string | null }) {
+  return <PersonAvatar name={name} src={src} className={`avatar avatar-${size}`} />
 }
+
+/** A staff member's picture URL, when the screens know it. */
+const avatarOf = (members: TeamMember[], id: string | number | null | undefined) =>
+  id == null ? null : (members.find((member) => sameId(member.id, id))?.avatarUrl ?? null)
 
 function Badge({ stage }: { stage: Stage }) {
   return (
@@ -235,20 +271,33 @@ function Badge({ stage }: { stage: Stage }) {
 }
 
 /**
- * The official logo. On black (sidebar, login panel) it is the reversed
- * white-and-burgundy artwork; on white cards it is the primary black-and-burgundy one.
+ * The official logo. On black (login panel) it is the reversed white-and-burgundy
+ * artwork; on white it is the primary black-and-burgundy one. `themed` (the
+ * sidebar, white in light mode and black in dark mode) carries both and CSS shows
+ * the one that suits the theme.
  */
-function Brand({ compact = false, light = false }: { compact?: boolean; light?: boolean }) {
+function Brand({
+  compact = false,
+  light = false,
+  themed = false,
+}: {
+  compact?: boolean
+  light?: boolean
+  themed?: boolean
+}) {
+  const logo = (src: string, className?: string) => (
+    <Image src={src} alt="Svish Realty" width={612} height={546} priority unoptimized className={className} />
+  )
   return (
     <div className={`brand ${compact ? 'brand-compact' : ''}`}>
-      <Image
-        src={light ? '/brand/svish-realty-primary.svg' : '/brand/svish-realty-reversed.svg'}
-        alt="Svish Realty"
-        width={612}
-        height={546}
-        priority
-        unoptimized
-      />
+      {themed ? (
+        <>
+          {logo('/brand/svish-realty-primary.svg', 'brand-for-light')}
+          {logo('/brand/svish-realty-reversed.svg', 'brand-for-dark')}
+        </>
+      ) : (
+        logo(light ? '/brand/svish-realty-primary.svg' : '/brand/svish-realty-reversed.svg')
+      )}
     </div>
   )
 }
@@ -279,6 +328,188 @@ function GoogleLogo() {
         d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
       />
     </svg>
+  )
+}
+
+/** Where an admin stands after the password step (src/lib/mfa.ts). */
+type MfaPending = { step: 'setup' | 'verify'; name: string }
+type SignedInData = CRMInitialData & { session: AppSession }
+
+/**
+ * Two-step sign-in for admins: set up an authenticator app the first time (QR
+ * code or a key to type, then the first code and ten recovery codes), and give
+ * a code at every sign-in after that. Demo logins never see it.
+ */
+function TwoStepSignIn({
+  pending,
+  onSignedIn,
+  onCancel,
+}: {
+  pending: MfaPending
+  onSignedIn: (data: SignedInData) => void
+  onCancel: () => void
+}) {
+  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [codes, setCodes] = useState<{ list: string[]; data: SignedInData } | null>(null)
+  const call = async (body: Record<string, string>) => {
+    const response = await fetch('/api/app-auth/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return (await response.json().catch(() => ({ ok: false, error: 'Something went wrong. Please try again.' }))) as {
+      ok: boolean
+      error?: string
+      secret?: string
+      qr?: string
+      recoveryCodes?: string[]
+      recoveryLeft?: number
+      data?: SignedInData
+    }
+  }
+  useEffect(() => {
+    if (pending.step !== 'setup') return
+    void call({ action: 'setup-start' }).then((result) =>
+      result.ok && result.secret && result.qr ? setSetup({ secret: result.secret, qr: result.qr }) : setError(result.error ?? ''),
+    )
+  }, [pending.step])
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    const result = await call({ action: pending.step === 'setup' ? 'setup-confirm' : 'verify', code })
+    setBusy(false)
+    if (!result.ok || !result.data) {
+      setError(result.error ?? 'That code didn’t work.')
+      return
+    }
+    if (result.recoveryCodes) setCodes({ list: result.recoveryCodes, data: result.data })
+    else onSignedIn(result.data)
+  }
+  const grouped = setup?.secret.match(/.{1,4}/g)?.join(' ') ?? ''
+
+  return (
+    <div className="login-page">
+      <div className="login-brand-panel">
+        <div className="login-pattern" />
+        <div className="login-brand-content">
+          <Brand />
+          <div className="login-quote">
+            <span>UAE REAL ESTATE CRM</span>
+            <h1>One more step.</h1>
+            <p>Admin accounts can see every client’s documents, so they sign in with a code from their phone as well.</p>
+          </div>
+          <small>Dubai, United Arab Emirates</small>
+        </div>
+      </div>
+      <div className="login-form-panel">
+        <form
+          className="login-card two-step-card"
+          aria-label="Two-step sign-in"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (codes) onSignedIn(codes.data)
+            else void submit()
+          }}
+        >
+          <div className="mobile-login-brand">
+            <Brand light />
+          </div>
+          <span className="eyebrow">TWO-STEP SIGN-IN</span>
+          {codes ? (
+            <>
+              <h2>Save your recovery codes</h2>
+              <p>
+                If you lose your phone, each of these lets you sign in once. Keep them somewhere safe, away from your phone.
+                They won’t be shown again.
+              </p>
+              <ul className="recovery-codes" aria-label="Recovery codes">
+                {codes.list.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="outline-btn"
+                onClick={() => void navigator.clipboard?.writeText(codes.list.join('\n')).catch(() => undefined)}
+              >
+                Copy codes
+              </button>
+              <button className="primary-btn login-btn">I’ve saved them, continue</button>
+            </>
+          ) : (
+            <>
+              <h2>{pending.step === 'setup' ? 'Set up your authenticator app' : `Enter your code, ${pending.name.split(' ')[0]}`}</h2>
+              {pending.step === 'setup' ? (
+                <>
+                  <p>
+                    In Google Authenticator, Microsoft Authenticator or another authenticator app, add an account and scan
+                    this code. Then type the 6-digit code it shows.
+                  </p>
+                  {setup ? (
+                    <div className="two-step-setup">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- a data: URL made on the server */}
+                      <img src={setup.qr} alt="QR code for your authenticator app" width={180} height={180} />
+                      <span>Can’t scan? Type this key:</span>
+                      <code aria-label="Setup key">{grouped}</code>
+                    </div>
+                  ) : (
+                    !error && <p>Preparing your code…</p>
+                  )}
+                </>
+              ) : (
+                <p>
+                  {useRecovery
+                    ? 'Type one of the recovery codes you saved when you set up two-step sign-in.'
+                    : 'Open your authenticator app and type the 6-digit code for Svish Realty CRM.'}
+                </p>
+              )}
+              <label>
+                {useRecovery ? 'Recovery code' : '6-digit code'}
+                <input
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  inputMode={useRecovery ? 'text' : 'numeric'}
+                  autoComplete="one-time-code"
+                  maxLength={useRecovery ? 12 : 7}
+                  required
+                  autoFocus
+                  placeholder={useRecovery ? 'xxxx-xxxx' : '123456'}
+                  aria-label={useRecovery ? 'Recovery code' : 'Two-step code'}
+                />
+              </label>
+              {error && <p className="login-error">{error}</p>}
+              <button className="primary-btn login-btn" disabled={busy || (pending.step === 'setup' && !setup)}>
+                {busy ? 'Checking…' : pending.step === 'setup' ? 'Turn on and continue' : 'Continue'}
+              </button>
+              <div className="remember-row">
+                {pending.step === 'verify' ? (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => {
+                      setUseRecovery(!useRecovery)
+                      setCode('')
+                      setError('')
+                    }}
+                  >
+                    {useRecovery ? 'Use the app instead' : 'Lost your phone? Use a recovery code'}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button type="button" className="link-btn" onClick={onCancel}>
+                  Sign out
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      </div>
+    </div>
   )
 }
 
@@ -523,8 +754,11 @@ function Sidebar({
   page,
   setPage,
   role,
+  userId,
   userName,
   userEmail,
+  avatarUrl,
+  onAvatarChanged,
   taskCount,
   onLogout,
   collapsed,
@@ -535,8 +769,11 @@ function Sidebar({
   page: Page
   setPage: (p: Page) => void
   role: Role
+  userId: string | number
   userName: string
   userEmail: string
+  avatarUrl: string | null
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   taskCount: number
   onLogout: () => void
   collapsed: boolean
@@ -545,6 +782,7 @@ function Sidebar({
   setMobileOpen: (v: boolean) => void
 }) {
   const [accountOpen, setAccountOpen] = useState(false)
+  const [photoOpen, setPhotoOpen] = useState(false)
   const nav: Array<[Page, string, string]> = [
     ['dashboard', 'Dashboard', 'grid'],
     ['leads', 'Leads', 'users'],
@@ -565,7 +803,7 @@ function Sidebar({
         className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
       >
         <div className="sidebar-head">
-          <Brand compact={collapsed} />
+          <Brand compact={collapsed} themed />
           <button
             className="collapse-btn"
             onClick={() => setCollapsed(!collapsed)}
@@ -592,7 +830,7 @@ function Sidebar({
           ))}
         </nav>
         <div className="sidebar-user">
-          <Avatar name={userName} />
+          <Avatar name={userName} src={avatarUrl} />
           <div>
             <strong>{userName}</strong>
             <span>{role}</span>
@@ -608,12 +846,21 @@ function Sidebar({
           {accountOpen && (
             <div className="sidebar-account-menu">
               <div>
-                <Avatar name={userName} />
+                <Avatar name={userName} src={avatarUrl} />
                 <span>
                   <strong>{userName}</strong>
                   <small>{userEmail}</small>
                 </span>
               </div>
+              <button
+                className="account-photo"
+                onClick={() => {
+                  setAccountOpen(false)
+                  setPhotoOpen(true)
+                }}
+              >
+                <Icon name="camera" /> Profile picture
+              </button>
               <button onClick={onLogout}>
                 <Icon name="logout" /> Log out
               </button>
@@ -621,6 +868,16 @@ function Sidebar({
           )}
         </div>
       </aside>
+      {photoOpen && (
+        <Dialog title="Your profile picture" onClose={() => setPhotoOpen(false)}>
+          <ProfilePhotoEditor
+            memberId={userId}
+            name={userName}
+            avatarUrl={avatarUrl}
+            onChange={(url) => onAvatarChanged(userId, url)}
+          />
+        </Dialog>
+      )}
     </>
   )
 }
@@ -628,22 +885,48 @@ function Sidebar({
 function Topbar({
   role,
   userName,
+  avatarUrl,
   setMobileOpen,
   alerts,
   readIds,
   onRead,
+  onDelete,
   onOpenAlert,
 }: {
   role: Role
   userName: string
+  avatarUrl: string | null
   setMobileOpen: (v: boolean) => void
   alerts: Alert[]
   readIds: Set<string>
   onRead: (ids: string[]) => void
+  onDelete: (id: string) => void
   onOpenAlert: (alert: Alert) => void
 }) {
   const [open, setOpen] = useState(false)
   const unread = alerts.filter((item) => !readIds.has(item.id))
+  // Escape closes the notifications panel and returns to the bell (unless a swipe row used it).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setOpen(false)
+      document.querySelector<HTMLElement>('.topbar .bell-ring-btn')?.focus()
+    }
+    // A click or tap anywhere outside the panel (and its bell) closes it too.
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target?.isConnected) return
+      if (target.closest('.desktop-notifications, .topbar .bell-ring-btn')) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.removeEventListener('pointerdown', onPointer)
+    }
+  }, [open])
   return (
     <header className="topbar">
       <button className="mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu">
@@ -651,15 +934,14 @@ function Topbar({
       </button>
       <div className="topbar-actions">
         <ThemeSwitch />
-        <button
-          className="icon-btn notification"
+        <BellButton
+          className="notification"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ''}`}
         >
-          <Icon name="bell" />
           {unread.length > 0 && <i />}
-        </button>
+        </BellButton>
         {open && (
           <section className="desktop-notifications">
             <header>
@@ -676,34 +958,44 @@ function Topbar({
                 You’re all caught up. Reminders for follow-ups and tasks appear here.
               </p>
             )}
-            <div className="max-h-[60vh] overflow-y-auto">
+            {alerts.length > 0 && (
+              <p className="px-4 pt-2 text-[11px] text-[var(--muted)]">Swipe a notification left to delete it.</p>
+            )}
+            <div className="notification-list max-h-[60vh] overflow-y-auto">
               {alerts.slice(0, 30).map((item) => (
-                <button
-                  className={readIds.has(item.id) ? '' : 'unread'}
-                  onClick={() => {
-                    onRead([item.id])
-                    if (item.leadId != null) {
-                      setOpen(false)
-                      onOpenAlert(item)
-                    }
-                  }}
+                <SwipeRow
                   key={item.id}
+                  label={`Notification: ${item.title}`}
+                  actions={[{ id: 'delete', label: 'Delete' }]}
+                  radius={0}
+                  onCommit={() => onDelete(item.id)}
                 >
-                  <span>
-                    <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
-                  </span>
-                  <div>
-                    <strong>{item.title}</strong>
-                    <p>{item.detail}</p>
-                    <small>{item.when}</small>
-                  </div>
-                </button>
+                  <button
+                    className={`notification-row ${readIds.has(item.id) ? '' : 'unread'}`}
+                    onClick={() => {
+                      onRead([item.id])
+                      if (item.leadId != null) {
+                        setOpen(false)
+                        onOpenAlert(item)
+                      }
+                    }}
+                  >
+                    <span>
+                      <Icon name={item.kind.includes('task') ? 'check' : 'phone'} />
+                    </span>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <p>{item.detail}</p>
+                      <small>{item.when}</small>
+                    </div>
+                  </button>
+                </SwipeRow>
               ))}
             </div>
           </section>
         )}
         <div className="top-avatar">
-          <Avatar name={userName} />
+          <Avatar name={userName} src={avatarUrl} />
           <span>{role}</span>
         </div>
       </div>
@@ -763,9 +1055,9 @@ function Dashboard({
   viewings,
   agents,
   onOpenLead,
-  onAssign,
   onNavigate,
   onAddLead,
+  targetsPanel,
 }: {
   role: Role
   userName: string
@@ -773,9 +1065,10 @@ function Dashboard({
   viewings: ViewingItem[]
   agents: TeamMember[]
   onOpenLead: (lead: Lead) => void
-  onAssign: (lead: Lead, agent: TeamMember | null) => void
   onNavigate: (page: Page, leadsTab?: string) => void
   onAddLead: () => void
+  /** Targets and leaderboard for this month. */
+  targetsPanel?: React.ReactNode
 }) {
   const greeting = useGreeting()
   const stats = dashboardStats(leads, new Date(), viewings)
@@ -785,8 +1078,6 @@ function Dashboard({
   const loads = agentLoads(leads, agents)
   const maxLoad = Math.max(1, ...loads.map((agent) => agent.count))
   const stages = stageCounts(leads, OPEN_BOARD_STAGES)
-  const unassigned = leads.filter((lead) => isUnassigned(lead) && lead.stage !== 'Lost' && lead.stage !== 'Won')
-  const assignable = activeAgents(agents)
   const statCards: Array<[string, string, string, string, string]> = [
     [
       'New leads this week',
@@ -854,6 +1145,7 @@ function Dashboard({
           </div>
         ))}
       </div>
+      {targetsPanel && <div className="mb-4">{targetsPanel}</div>}
       <div className="dashboard-grid">
         <section className="panel followups-panel">
           <div className="panel-head">
@@ -961,7 +1253,7 @@ function Dashboard({
             <div className="panel-head">
               <div>
                 <h2>Leads by agent</h2>
-                <p>Open leads per agent</p>
+                <p>Open leads per person</p>
               </div>
               <button className="text-btn" onClick={() => onNavigate('team')}>
                 View team
@@ -970,7 +1262,7 @@ function Dashboard({
             {loads.length === 0 && <EmptyState title="No active agents yet" text="Add agents on the Team page." />}
             {loads.map((agent) => (
               <div className="agent-row" key={agent.id}>
-                <Avatar name={agent.name} />
+                <Avatar name={agent.name} src={avatarOf(agents, agent.id)} />
                 <div>
                   <strong>{agent.name}</strong>
                   <span>{agent.languages.slice(0, 2).join(' · ') || agent.email}</span>
@@ -983,52 +1275,6 @@ function Dashboard({
             ))}
           </section>
         )}
-        {role !== 'Agent' && (
-          <section className="panel unassigned-panel">
-            <div className="panel-head">
-              <div>
-                <h2>Unassigned leads</h2>
-                <p>Waiting for an owner</p>
-              </div>
-              <span className="count-pill">{unassigned.length}</span>
-            </div>
-            {unassigned.length === 0 && <EmptyState title="Every open lead has an agent" />}
-            {unassigned.slice(0, 8).map((lead) => (
-              <div className="unassigned-row" key={lead.id}>
-                <span className="flag">{lead.flag}</span>
-                <button className="min-w-0 flex-1 text-left" onClick={() => onOpenLead(lead)}>
-                  <strong>{lead.name}</strong>
-                  <span>
-                    {lead.source} · {lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}
-                  </span>
-                </button>
-                <select
-                  className="inline-agent-select"
-                  aria-label={`Assign ${lead.name}`}
-                  value=""
-                  onChange={(event) =>
-                    onAssign(
-                      lead,
-                      assignable.find((member) => String(member.id) === event.target.value) ?? null,
-                    )
-                  }
-                >
-                  <option value="">Assign…</option>
-                  {assignable.map((member) => (
-                    <option value={String(member.id)} key={member.id}>
-                      {agentLabel(member, assignable)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-            {unassigned.length > 8 && (
-              <button className="text-btn mt-2" onClick={() => onNavigate('leads', 'Unassigned')}>
-                See all {unassigned.length} <Icon name="arrow" size={15} />
-              </button>
-            )}
-          </section>
-        )}
       </div>
     </>
   )
@@ -1038,10 +1284,11 @@ function Dashboard({
 const whatsappLink = (lead: Lead) => `https://wa.me/${(lead.whatsapp || lead.phone).replace(/\D/g, '')}`
 
 const PAGE_SIZE = 25
-const LEAD_TABS = ['All', 'My leads', 'Unassigned', 'Follow-up due', 'Overdue follow-up'] as const
+const LEAD_TABS = ['All', 'My leads', 'Follow-up due', 'Overdue follow-up'] as const
 
 function LeadsPage({
   leads,
+  viewings,
   role,
   currentUserId,
   agents,
@@ -1050,18 +1297,27 @@ function LeadsPage({
   onAdd,
   onBulk,
   onImported,
+  onRestored,
+  onBulkArchive,
+  olderClosed,
 }: {
   leads: Lead[]
+  viewings: ViewingItem[]
   role: Role
   currentUserId: string | number
   agents: TeamMember[]
   initialTab?: string
   onOpen: (l: Lead) => void
   onAdd: () => void
-  onBulk: (ids: Array<string | number>, change: { agent?: TeamMember | null; stage?: Stage }) => Promise<void>
+  onBulk: (ids: Array<string | number>, change: { agent?: TeamMember; stage?: Stage }) => Promise<void>
   onImported: (message: string) => void
+  onRestored: (lead: Lead) => void
+  onBulkArchive: (ids: Array<string | number>) => Promise<void>
+  /** Won/lost leads older than the window, fetched from the server a page at a time. */
+  olderClosed: number
 }) {
   const [tab, setTab] = useState<string>(initialTab)
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [stage, setStage] = useState('All stages')
   const [source, setSource] = useState('All sources')
@@ -1071,21 +1327,40 @@ function LeadsPage({
   const [bulkStage, setBulkStage] = useState<Stage>('Contacted')
   const [busy, setBusy] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [sort, setSort] = useState<'hot' | 'newest'>('hot')
+  const scores = useMemo(() => scoreMap(leads, viewings), [leads, viewings])
   useEffect(() => setTab(initialTab), [initialTab])
   // Back to the first page whenever the filters change.
   useEffect(() => setPage(1), [tab, query, stage, source])
 
-  const tabs = LEAD_TABS.filter((item) => item !== 'Unassigned' || role !== 'Agent')
-  const assignable = activeAgents(agents)
+  const tabs = olderClosed > 0 ? [...LEAD_TABS, OLDER_TAB] : LEAD_TABS
+  const older = tab === OLDER_TAB
+  const [olderResult, setOlderResult] = useState<{ leads: Lead[]; total: number; error?: string } | null>(null)
+  // Older closed leads come from the server, one page at a time (search waits for typing to pause).
+  useEffect(() => {
+    if (!older) return
+    let live = true
+    const timer = setTimeout(
+      () =>
+        void olderLeadsAction({ query, stage, source, page, pageSize: PAGE_SIZE }).then((result) => {
+          if (live) setOlderResult(result.ok ? result.data : { leads: [], total: 0, error: result.error })
+        }),
+      query ? 300 : 0,
+    )
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [older, query, stage, source, page])
+  const assignable = assignableMembers(agents)
   const matchesTab = (lead: Lead, name: string) =>
     name === 'All' ||
     (name === 'My leads' && sameId(lead.agentId, currentUserId)) ||
-    (name === 'Unassigned' && isUnassigned(lead)) ||
     (name === 'Follow-up due' && followUpsDue([lead]).length > 0) ||
     (name === 'Overdue follow-up' && lead.overdue)
   const text = query.trim().toLowerCase()
   const digits = query.replace(/\D/g, '')
-  const shown = leads.filter(
+  const matching = leads.filter(
     (lead) =>
       matchesTab(lead, tab) &&
       (!text ||
@@ -1095,9 +1370,12 @@ function LeadsPage({
       (stage === 'All stages' || lead.stage === stage) &&
       (source === 'All sources' || lead.source === source),
   )
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE))
+  // Hottest first puts the best prospects on top; Won and Lost (no score) go last.
+  const shown = sort === 'hot' ? byScore(matching, scores) : matching
+  const totalShown = older ? (olderResult?.total ?? 0) : shown.length
+  const pages = Math.max(1, Math.ceil(totalShown / PAGE_SIZE))
   const current = Math.min(page, pages)
-  const pageLeads = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
+  const pageLeads = older ? (olderResult?.leads ?? []) : shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE)
   const pageIds = pageLeads.map((lead) => String(lead.id))
   const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
   const toggle = (id: string) =>
@@ -1107,13 +1385,13 @@ function LeadsPage({
       else next.add(id)
       return next
     })
-  const runBulk = async (change: { agent?: TeamMember | null; stage?: Stage }) => {
+  const runBulk = async (change: { agent?: TeamMember; stage?: Stage }) => {
     setBusy(true)
     await onBulk([...selectedIds], change)
     setBusy(false)
     setSelectedIds(new Set())
   }
-  const canBulk = role !== 'Agent'
+  const canBulk = role !== 'Agent' && !older
 
   return (
     <>
@@ -1121,6 +1399,11 @@ function LeadsPage({
         title="Leads"
         description={`${leads.length} leads · ${leads.filter((l) => l.overdue).length} need attention`}
       >
+        {role !== 'Agent' && (
+          <button className="outline-btn" onClick={() => setArchivedOpen(true)}>
+            <Icon name="archive" /> Archived
+          </button>
+        )}
         <button className="outline-btn" onClick={() => setImportOpen(true)}>
           <Icon name="upload" /> Import CSV
         </button>
@@ -1133,7 +1416,7 @@ function LeadsPage({
           {tabs.map((t) => (
             <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
               {t}
-              <span>{leads.filter((lead) => matchesTab(lead, t)).length}</span>
+              <span>{t === OLDER_TAB ? olderClosed : leads.filter((lead) => matchesTab(lead, t)).length}</span>
             </button>
           ))}
         </div>
@@ -1153,6 +1436,12 @@ function LeadsPage({
               <option key={s}>{s}</option>
             ))}
           </select>
+          {!older && (
+            <select value={sort} onChange={(e) => setSort(e.target.value as 'hot' | 'newest')} aria-label="Sort leads">
+              <option value="hot">Hottest first</option>
+              <option value="newest">Newest first</option>
+            </select>
+          )}
           <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
             <option>All sources</option>
             {sources.map((s) => (
@@ -1171,22 +1460,23 @@ function LeadsPage({
             <select
               value={bulkAgent}
               onChange={(event) => setBulkAgent(event.target.value)}
-              aria-label="Agent for selected leads"
+              aria-label="Assign selected leads to"
             >
-              <option value="">Unassigned</option>
+              <option value="" disabled>
+                Assign to…
+              </option>
               {assignable.map((member) => (
                 <option value={String(member.id)} key={member.id}>
-                  {agentLabel(member, assignable)}
+                  {ownerLabel(member, assignable)}
                 </option>
               ))}
             </select>
             <button
-              disabled={busy}
-              onClick={() =>
-                void runBulk({
-                  agent: assignable.find((member) => String(member.id) === bulkAgent) ?? null,
-                })
-              }
+              disabled={busy || !assignable.some((member) => String(member.id) === bulkAgent)}
+              onClick={() => {
+                const agent = assignable.find((member) => String(member.id) === bulkAgent)
+                if (agent) void runBulk({ agent })
+              }}
             >
               Assign
             </button>
@@ -1195,18 +1485,41 @@ function LeadsPage({
               onChange={(event) => setBulkStage(event.target.value as Stage)}
               aria-label="Stage for selected leads"
             >
-              {ALL_STAGES.filter((item) => item !== 'Lost').map((item) => (
+              {ALL_STAGES.filter((item) => item !== 'Lost' && item !== 'Won').map((item) => (
                 <option key={item}>{item}</option>
               ))}
             </select>
             <button disabled={busy} onClick={() => void runBulk({ stage: bulkStage })}>
               Change stage
             </button>
+            <button
+              className="bulk-archive"
+              disabled={busy}
+              onClick={async () => {
+                const n = selectedIds.size
+                if (!window.confirm(`Archive ${n} lead${n === 1 ? '' : 's'}? They will be hidden from all lists. You can restore them from Archived.`)) return
+                setBusy(true)
+                await onBulkArchive([...selectedIds])
+                setBusy(false)
+                setSelectedIds(new Set())
+              }}
+            >
+              <Icon name="archive" size={14} /> Archive
+            </button>
           </div>
         )}
-        {shown.length === 0 ? (
+        {older && (
+          <p className="older-leads-note">
+            Won and lost leads last changed more than {RECENT_CLOSED_DAYS} days ago. They stay on the server and load a page at
+            a time, most recently closed first.
+            {olderResult?.error ? <strong> {olderResult.error}</strong> : null}
+          </p>
+        )}
+        {older && !olderResult ? (
+          <p className="older-leads-note">Loading older leads…</p>
+        ) : totalShown === 0 ? (
           <EmptyState
-            title={leads.length === 0 ? 'No leads yet' : 'No leads match these filters'}
+            title={leads.length === 0 && !older ? 'No leads yet' : 'No leads match these filters'}
             text={
               leads.length === 0
                 ? 'Add a lead or import a spreadsheet to get started.'
@@ -1239,6 +1552,7 @@ function LeadsPage({
                       </th>
                     )}
                     <th>NAME</th>
+                    <th>SCORE</th>
                     <th>PHONE</th>
                     <th>SOURCE</th>
                     <th>STAGE</th>
@@ -1271,6 +1585,9 @@ function LeadsPage({
                           </div>
                         </div>
                       </td>
+                      <td>
+                        <LeadScoreBadge score={scores.get(String(lead.id))} />
+                      </td>
                       <td>{lead.phone}</td>
                       <td>
                         <span className="source-tag">{lead.source}</span>
@@ -1286,7 +1603,7 @@ function LeadsPage({
                       </td>
                       <td>
                         <div className="agent-cell">
-                          {lead.agentId && <Avatar name={lead.agent} size="sm" />}
+                          {lead.agentId && <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} />}
                           <span>{lead.agent}</span>
                         </div>
                       </td>
@@ -1332,8 +1649,8 @@ function LeadsPage({
             </div>
             <div className="pagination">
               <span>
-                Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, shown.length)} of{' '}
-                {shown.length} leads
+                Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, totalShown)} of{' '}
+                {totalShown} leads
               </span>
               <div>
                 <button disabled={current === 1} onClick={() => setPage(current - 1)}>
@@ -1350,8 +1667,14 @@ function LeadsPage({
           </>
         )}
       </section>
+      {archivedOpen && (
+        <Dialog title="Archived leads" wide onClose={() => setArchivedOpen(false)}>
+          <ArchivedLeads onRestored={onRestored} />
+        </Dialog>
+      )}
       {importOpen && (
         <ImportLeadsDialog
+          managers={role === 'Admin' ? hierarchyOf(agents).teams.map((team) => team.manager).filter((m) => m.active) : null}
           onClose={() => setImportOpen(false)}
           onImported={(message, close) => {
             if (close) setImportOpen(false)
@@ -1365,9 +1688,12 @@ function LeadsPage({
 
 /** Upload a CSV, preview what will happen, then import. */
 function ImportLeadsDialog({
+  managers,
   onClose,
   onImported,
 }: {
+  /** Admins choose which manager's team gets the leads; null for everyone else. */
+  managers: TeamMember[] | null
   onClose: () => void
   /** Reports the result; `close` is false when there are skipped rows to review. */
   onImported: (message: string, close: boolean) => void
@@ -1377,6 +1703,7 @@ function ImportLeadsDialog({
   const [error, setError] = useState('')
   const [report, setReport] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [managerId, setManagerId] = useState(managers?.length === 1 ? String(managers[0].id) : '')
   const readFile = async (file?: File) => {
     setError('')
     setReport([])
@@ -1421,6 +1748,19 @@ function ImportLeadsDialog({
             aria-label="Choose CSV file"
             onChange={(event) => void readFile(event.target.files?.[0])}
           />
+          {managers && (
+            <label className="flex flex-col gap-1 text-xs">
+              Team that gets these leads
+              <select value={managerId} onChange={(event) => setManagerId(event.target.value)} aria-label="Manager’s team">
+                <option value="">Choose a manager…</option>
+                {managers.map((manager) => (
+                  <option key={manager.id} value={String(manager.id)}>
+                    {manager.name}’s team
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {rows.length > 0 && (
             <p className="text-xs">
               <b>{rows.length}</b> rows found in {fileName}.
@@ -1443,8 +1783,9 @@ function ImportLeadsDialog({
             className="primary-btn"
             disabled={rows.length === 0 || busy}
             onClick={async () => {
+              if (managers && !managerId) return setError('Choose the manager whose team gets these leads.')
               setBusy(true)
-              const result = await importLeadsAction(rows)
+              const result = await importLeadsAction(rows, managers ? managerId : null)
               setBusy(false)
               if (!result.ok) return setError(result.error)
               const { created, duplicates, errors } = result.data
@@ -1524,7 +1865,8 @@ function LeadDrawer({
   const [source, setSource] = useState(lead?.source ?? 'Bayut')
   const [sourceDetail, setSourceDetail] = useState(lead?.sourceDetail ?? '')
   const [agentId, setAgentId] = useState<string | number | null>(
-    role === 'Agent' ? currentUser.id : (lead?.agentId ?? null),
+    // Admins own no leads, so they always choose; managers and agents keep it by default.
+    role === 'Agent' ? currentUser.id : (lead?.agentId ?? (role === 'Admin' ? null : currentUser.id)),
   )
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -1551,6 +1893,7 @@ function LeadDrawer({
     }
     const nationality = countryByIso(nationalityIso)?.name ?? lead?.nationality ?? ''
     const agent = agents.find((member) => sameId(member.id, agentId)) ?? null
+    if (role === 'Admin' && !agentId) return setError('Choose a manager or agent to own this lead.')
     const base: Lead =
       lead ??
       ({
@@ -1583,8 +1926,9 @@ function LeadDrawer({
       area: selectedAreas.join(', '),
       source,
       sourceDetail,
-      agent: agent?.name ?? (role === 'Agent' ? currentUser.name : 'Unassigned'),
-      agentId: agent?.id ?? (role === 'Agent' ? currentUser.id : null),
+      // Nobody chosen: the lead stays with whoever adds it.
+      agent: agent?.name ?? currentUser.name,
+      agentId: agent?.id ?? currentUser.id,
     })
     setSaving(false)
     if (result) setError(result)
@@ -1819,8 +2163,8 @@ function LeadDrawer({
             </div>
             {role !== 'Agent' && (
               <div className="field full">
-                <label>Assigned agent</label>
-                <AgentPicker value={agentId} agents={agents} onChange={(member) => setAgentId(member?.id ?? null)} />
+                <label>Assigned to</label>
+                <AgentPicker value={agentId} agents={agents} onChange={(member) => setAgentId(member.id)} />
               </div>
             )}
           </FormSection>
@@ -1906,12 +2250,17 @@ function LeadDetail({
   templates,
   userName,
   dealProps,
+  allLeads,
+  onLeadsMerged,
 }: {
   lead: Lead
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
   dealProps: DealsShared
+  /** Every lead this person sees, to spot duplicates of this one. */
+  allLeads: Lead[]
+  onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -1931,16 +2280,16 @@ function LeadDetail({
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
   const [tab, setTab] = useState('Timeline')
   const [composerOpen, setComposerOpen] = useState(false)
+  const [emailOpen, setEmailOpen] = useState(false)
   // Timeline form
   const [activityType, setActivityType] = useState<ActivityKind>('call')
+  const [callOutcomeKey, setCallOutcomeKey] = useState<CallOutcome>('answered')
   const [activityWhen, setActivityWhen] = useState(nowLocalInput)
   const [activity, setActivity] = useState('')
   const [activityFollowUp, setActivityFollowUp] = useState<DueValue>({ date: '', time: '' })
   const [activityError, setActivityError] = useState('')
   const [savingActivity, setSavingActivity] = useState(false)
   // Notes, documents
-  const [privateNote, setPrivateNote] = useState('')
-  const [noteStatus, setNoteStatus] = useState('')
   const [documentType, setDocumentType] = useState('passport')
   const [documentFile, setDocumentFile] = useState<File | null>(null)
   const [documentStatus, setDocumentStatus] = useState('')
@@ -1984,39 +2333,38 @@ function LeadDetail({
   }
 
   const addActivity = async () => {
-    if (!activity.trim()) return setActivityError('Add notes about what happened.')
+    if (!activity.trim() && activityType !== 'call') return setActivityError('Add notes about what happened.')
     const [day, time] = activityWhen.split('T')
     const occurredAt = day && time ? dueToISO({ date: day, time }) : new Date().toISOString()
     const nextISO = activityFollowUp.date ? dueToISO(activityFollowUp) : null
     setSavingActivity(true)
-    const result = await saveActivityAction(lead.id, activityType, activity, nextISO, occurredAt)
+    const notes = activityType === 'call' ? callNotes(callOutcomeKey, activity) : activity
+    const result = await saveActivityAction(lead.id, activityType, notes, nextISO, occurredAt)
     setSavingActivity(false)
     if (!result.ok) return setActivityError(result.error)
+    const { automation, ...saved } = result.data
     setActivityError('')
     setActivity('')
     setActivityFollowUp({ date: '', time: '' })
     setActivityWhen(nowLocalInput())
     setDetail((current) =>
-      current
-        ? {
-            ...current,
-            activities: [result.data, ...current.activities].sort((a, b) =>
-              b.occurredAt.localeCompare(a.occurredAt),
-            ),
-          }
-        : current,
+      current ? { ...current, activities: withTimelineEntries(current.activities, saved, automation) } : current,
     )
     const last =
-      !lead.lastContactedISO || result.data.occurredAt > lead.lastContactedISO
-        ? result.data.occurredAt
-        : lead.lastContactedISO
-    onLocalUpdate({
-      ...lead,
-      lastContactedISO: last,
-      lastContacted: formatRelative(last),
-      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-    })
-    notify(`${ACTIVITY_LABELS[activityType]} logged`)
+      !lead.lastContactedISO || saved.occurredAt > lead.lastContactedISO ? saved.occurredAt : lead.lastContactedISO
+    onLocalUpdate(
+      withAutomation(
+        {
+          ...lead,
+          lastContactedISO: last,
+          lastContacted: formatRelative(last),
+          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+        },
+        automation,
+      ),
+    )
+    setCallOutcomeKey('answered')
+    notify(withStageNotice(`${ACTIVITY_LABELS[activityType]} logged`, automation))
   }
 
   return (
@@ -2044,41 +2392,35 @@ function LeadDetail({
                   void onSaveLead({ ...lead, stage, lostReason: null }, `Moved ${lead.name} to ${stage}`)
                 }}
               >
-                {ALL_STAGES.map((s) => (
+                {/* Won comes from "Convert to deal", never from this list. */}
+                {ALL_STAGES.filter((s) => s !== 'Won' || lead.stage === 'Won').map((s) => (
                   <option key={s}>{s}</option>
                 ))}
               </select>
               {role === 'Agent' ? (
                 <span>
-                  <Avatar name={lead.agent} size="sm" /> {lead.agent}
+                  <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} /> {lead.agent}
                 </span>
               ) : (
                 <label className="detail-assignment">
-                  <span>Agent access</span>
+                  <span>Assigned to</span>
                   <AgentPicker
                     value={lead.agentId}
                     agents={agents}
-                    onChange={(member) =>
-                      void onSaveLead(
-                        withAgent(lead, member),
-                        member ? `${lead.name} assigned to ${member.name}` : `Agent access removed for ${lead.name}`,
-                      )
-                    }
+                    onChange={(member) => void onSaveLead(withAgent(lead, member), `${lead.name} assigned to ${member.name}`)}
                   />
                 </label>
               )}
               <span>{lead.source}</span>
+              <LeadScoreBadge score={leadScore(lead, viewings)} />
               {lead.stage === 'Lost' && lead.lostReason && <span>Lost · {lead.lostReason}</span>}
             </div>
           </div>
         </div>
         <div className="detail-actions">
-          <a className="call-btn" href={`tel:${lead.phone.replace(/\s/g, '')}`}>
-            <Icon name="phone" /> Call
-          </a>
-          <button className="wa-btn" onClick={() => setComposerOpen(true)}>
-            <Icon name="message" /> WhatsApp
-          </button>
+          <ContactButton kind="call" label="Call" href={`tel:${lead.phone.replace(/\s/g, '')}`} />
+          <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
+          {lead.email.trim() && <ContactButton kind="email" label="Email" onClick={() => setEmailOpen(true)} />}
           <div className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
               NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red-text)]">· OVERDUE</b>}
@@ -2086,6 +2428,17 @@ function LeadDetail({
             <DueDateTimePicker value={followUp} onChange={(value) => void saveFollowUp(value)} compact />
           </div>
         </div>
+      </div>
+      <div className="mb-3 empty:hidden">
+        <DuplicateLeads
+          lead={lead}
+          leads={allLeads}
+          canMerge={role !== 'Agent'}
+          onMerged={(kept, duplicateId) => {
+            onLeadsMerged(kept, duplicateId)
+            void reload()
+          }}
+        />
       </div>
       <div className="detail-grid">
         <div className="detail-left">
@@ -2166,6 +2519,9 @@ function LeadDetail({
                   lead={lead}
                   record={detail.kyc}
                   notify={notify}
+                  onDocumentSaved={(document) =>
+                    setDetail((current) => (current ? { ...current, documents: [document, ...current.documents] } : current))
+                  }
                   onSaved={(record) => {
                     setDetail((current) => (current ? { ...current, kyc: record } : current))
                     dealProps.setDeals((items) =>
@@ -2178,6 +2534,13 @@ function LeadDetail({
               )}
             </div>
           </InfoCard>
+          <ConvertToDeal
+            {...dealProps}
+            lead={lead}
+            className=""
+            wrapperClassName="convert-deal"
+            hint={<span>Client committed? Record the deal: the lead becomes Won.</span>}
+          />
           <div className="danger-zone">
             {canManage && (
               <button
@@ -2206,7 +2569,7 @@ function LeadDetail({
         </div>
         <section className="panel activity-panel">
           <div className="activity-tabs" role="tablist">
-            {['Timeline', 'Viewings', 'Tasks', 'Notes', 'Documents'].map((t) => (
+            {['Timeline', 'Viewings', 'Tasks', 'Documents'].map((t) => (
               <button
                 role="tab"
                 aria-selected={tab === t}
@@ -2231,17 +2594,32 @@ function LeadDetail({
             <>
               <div className="add-activity">
                 <div>
-                  <select
-                    aria-label="Activity type"
-                    value={activityType}
-                    onChange={(event) => setActivityType(event.target.value as ActivityKind)}
-                  >
-                    {(Object.keys(ACTIVITY_LABELS) as ActivityKind[]).map((kind) => (
-                      <option value={kind} key={kind}>
-                        {ACTIVITY_LABELS[kind]}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="flex gap-3">
+                    <select
+                      aria-label="Activity type"
+                      value={activityType}
+                      onChange={(event) => setActivityType(event.target.value as ActivityKind)}
+                    >
+                      {(Object.keys(ACTIVITY_LABELS) as ActivityKind[]).map((kind) => (
+                        <option value={kind} key={kind}>
+                          {ACTIVITY_LABELS[kind]}
+                        </option>
+                      ))}
+                    </select>
+                    {activityType === 'call' && (
+                      <select
+                        aria-label="Call result"
+                        value={callOutcomeKey}
+                        onChange={(event) => setCallOutcomeKey(event.target.value as CallOutcome)}
+                      >
+                        {CALL_OUTCOMES.map((item) => (
+                          <option value={item.key} key={item.key}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </span>
                   <input
                     type="datetime-local"
                     aria-label="When it happened"
@@ -2353,8 +2731,7 @@ function LeadDetail({
               {leadTasks.length === 0 && <EmptyState title="No tasks for this lead yet" />}
               {leadTasks.map((t) => (
                 <label className="detail-task" key={t.id}>
-                  <input
-                    type="checkbox"
+                  <TaskTick
                     checked={t.done}
                     onChange={async () => {
                       const flip = (item: TaskItem) =>
@@ -2373,47 +2750,6 @@ function LeadDetail({
                   </span>
                 </label>
               ))}
-            </div>
-          )}
-          {tab === 'Notes' && (
-            <div className="tab-content private-notes">
-              <div>
-                <Icon name="lock" />
-                <span>
-                  <strong>Private notes</strong>
-                  <small>Only you can read these notes. They are not shared with managers or agents.</small>
-                </span>
-              </div>
-              <textarea
-                value={privateNote}
-                onChange={(event) => {
-                  setPrivateNote(event.target.value)
-                  setNoteStatus('')
-                }}
-                placeholder="Keep private context, reminders, or personal observations about this lead…"
-              />
-              <button
-                className="primary-btn"
-                onClick={async () => {
-                  if (!privateNote.trim()) return setNoteStatus('Write a note first.')
-                  const result = await savePrivateNoteAction(lead.id, privateNote)
-                  if (!result.ok) return setNoteStatus(result.error)
-                  setPrivateNote('')
-                  setNoteStatus('Saved privately')
-                  setDetail((current) => (current ? { ...current, notes: [result.data, ...current.notes] } : current))
-                }}
-              >
-                Save private note
-              </button>
-              {noteStatus && <small>{noteStatus}</small>}
-              <div className="mt-3 flex flex-col gap-2">
-                {detail?.notes.map((note) => (
-                  <article key={note.id} className="rounded-lg border border-[var(--line)] p-3">
-                    <p className="whitespace-pre-wrap text-xs">{note.body}</p>
-                    <small className="text-[10px] text-[var(--muted)]">{formatDateTime(note.createdAt)}</small>
-                  </article>
-                ))}
-              </div>
             </div>
           )}
           {tab === 'Documents' && (
@@ -2605,11 +2941,36 @@ function LeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
-          onLogged={(activity) => {
+          onLogged={(activity, automation) => {
             setDetail((current) =>
-              current ? { ...current, activities: [activity, ...current.activities] } : current,
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
             )
-            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
+          }}
+        />
+      )}
+      {emailOpen && (
+        <EmailComposer
+          lead={lead}
+          agentName={userName}
+          onClose={() => setEmailOpen(false)}
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
           }}
         />
       )}
@@ -2704,6 +3065,7 @@ function PipelinePage({
   onOpen,
   onAdd,
   onMove,
+  dealProps,
 }: {
   leads: Lead[]
   agents: TeamMember[]
@@ -2711,12 +3073,15 @@ function PipelinePage({
   onOpen: (l: Lead) => void
   onAdd: () => void
   onMove: (lead: Lead, stage: Stage) => void
+  dealProps: DealsShared
 }) {
+  /** A lead dropped on Won: it is won by converting it into a deal. */
+  const [converting, setConverting] = useState<Lead | null>(null)
   const [agentId, setAgentId] = useState('')
   const [source, setSource] = useState('All sources')
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<Stage | null>(null)
-  const agentOptions = agents.filter((m) => m.role === 'Agent')
+  const agentOptions = assignableMembers(agents)
   const filtered = leads.filter(
     (lead) =>
       (!agentId || sameId(lead.agentId, agentId)) && (source === 'All sources' || lead.source === source),
@@ -2725,7 +3090,9 @@ function PipelinePage({
     const lead = filtered.find((item) => String(item.id) === dragging)
     setDragging(null)
     setOver(null)
-    if (lead && lead.stage !== stage) onMove(lead, stage)
+    if (!lead || lead.stage === stage) return
+    if (stage === 'Won') setConverting(lead)
+    else onMove(lead, stage)
   }
   return (
     <>
@@ -2740,7 +3107,7 @@ function PipelinePage({
             <option value="">All agents</option>
             {agentOptions.map((m) => (
               <option value={String(m.id)} key={m.id}>
-                {agentLabel(m, agentOptions)}
+                {ownerLabel(m, agentOptions)}
               </option>
             ))}
           </select>
@@ -2814,7 +3181,7 @@ function PipelinePage({
                     <b>{lead.budget ? formatMoney(lead.budget, lead.currency) : 'No budget'}</b>
                     <div>
                       <span className="purpose-tag">{lead.purpose}</span>
-                      {lead.agentId && <Avatar name={lead.agent} size="sm" />}
+                      {lead.agentId && <Avatar name={lead.agent} size="sm" src={avatarOf(agents, lead.agentId)} />}
                     </div>
                   </button>
                 ))}
@@ -2826,6 +3193,9 @@ function PipelinePage({
           )
         })}
       </div>
+      {converting && (
+        <DealForm {...dealProps} deal={null} lead={converting} converting onClose={() => setConverting(null)} />
+      )}
     </>
   )
 }
@@ -2946,9 +3316,11 @@ function TasksPage({
                 .filter((t) => t.group === group)
                 .map((task) => (
                   <div className={`task-row ${task.done ? 'done' : ''}`} key={task.id}>
-                    <button className="task-check" onClick={() => void toggleDone(task)}>
-                      {task.done && <Icon name="check" size={14} />}
-                    </button>
+                    <TaskTick
+                      checked={task.done}
+                      onChange={() => void toggleDone(task)}
+                      label={task.done ? `Reopen “${task.title}”` : `Mark “${task.title}” done`}
+                    />
                     <div>
                       <strong>{task.title}</strong>
                       {task.leadId != null ? (
@@ -3128,24 +3500,105 @@ function TasksPage({
 
 function TeamPage({
   role,
+  currentUserId,
+  onAvatarChanged,
   members,
   openTasks,
   onAddUser,
   onUpdateMember,
+  onSetManager,
 }: {
   role: Role
+  currentUserId: string | number
+  onAvatarChanged: (memberId: string | number, avatarUrl: string | null) => void
   members: TeamMember[]
   /** Open tasks per member id. */
   openTasks: Map<string, number>
-  onAddUser: (name: string, email: string, role: Role) => Promise<string | null>
+  onAddUser: (name: string, email: string, role: Role, managerId: string | number | null) => Promise<string | null>
   onUpdateMember: (member: TeamMember) => void
+  /** Puts an agent under a manager (or none). */
+  onSetManager: (agent: TeamMember, manager: TeamMember | null) => Promise<void>
 }) {
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteName, setInviteName] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<Role>('Agent')
+  const [inviteManager, setInviteManager] = useState('')
   const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null)
   const [inviteError, setInviteError] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const tree = hierarchyOf(members)
+  const me = members.find((member) => sameId(member.id, currentUserId))
+  const myTeam = role === 'Manager' ? tree.teams.find((team) => sameId(team.manager.id, currentUserId)) : undefined
+  const setManager = async (agent: TeamMember, manager: TeamMember | null) => {
+    setBusyId(String(agent.id))
+    await onSetManager(agent, manager)
+    setBusyId(null)
+  }
+
+  const card = (member: TeamMember, actions?: React.ReactNode) => (
+    <section className="team-card" key={member.id} data-member={member.name}>
+      <div className="team-card-head">
+        <Avatar name={member.name} size="lg" src={member.avatarUrl} />
+        <span className={`status ${member.active ? 'active' : ''}`}>{member.active ? 'Active' : 'Inactive'}</span>
+      </div>
+      <h2>{member.name}</h2>
+      <span className="role-pill">{member.role}</span>
+      <div className="language-list">
+        {member.languages.map((l) => (
+          <span key={l}>{l}</span>
+        ))}
+      </div>
+      <div className="team-stats">
+        <div>
+          <strong>{member.openLeads}</strong>
+          <span>Open leads</span>
+        </div>
+        <div>
+          <strong>{openTasks.get(String(member.id)) ?? 0}</strong>
+          <span>Open tasks</span>
+        </div>
+      </div>
+      {actions}
+      <button className="outline-btn" onClick={() => setSelectedMember(member)}>
+        View profile <Icon name="arrow" size={14} />
+      </button>
+    </section>
+  )
+  /** Admins move an agent to any manager (or none). */
+  const managerSelect = (agent: TeamMember) => (
+    <label className="team-manager-select">
+      <span>Works under</span>
+      <select
+        aria-label={`Manager for ${agent.name}`}
+        value={String(tree.teams.find((team) => team.agents.includes(agent))?.manager.id ?? '')}
+        disabled={busyId === String(agent.id)}
+        onChange={(event) =>
+          void setManager(agent, tree.teams.find((team) => String(team.manager.id) === event.target.value)?.manager ?? null)
+        }
+      >
+        <option value="">No manager</option>
+        {tree.teams.map((team) => (
+          <option key={team.manager.id} value={String(team.manager.id)}>
+            {team.manager.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+  const teamAction = (agent: TeamMember, label: string, manager: TeamMember | null) => (
+    <button
+      className="team-move-btn"
+      disabled={busyId === String(agent.id)}
+      onClick={() => {
+        if (!manager && !window.confirm(`Remove ${agent.name} from your team? Their leads stay with you.`)) return
+        void setManager(agent, manager)
+      }}
+    >
+      {label}
+    </button>
+  )
+
   return (
     <>
       <PageHeader title="Team" description="Manage your brokerage team and lead capacity.">
@@ -3155,38 +3608,46 @@ function TeamPage({
           </button>
         )}
       </PageHeader>
-      <div className="team-grid">
-        {members.map((member) => (
-          <section className="team-card" key={member.id}>
-            <div className="team-card-head">
-              <Avatar name={member.name} size="lg" />
-              <span className={`status ${member.active ? 'active' : ''}`}>
-                {member.active ? 'Active' : 'Inactive'}
-              </span>
-            </div>
-            <h2>{member.name}</h2>
-            <span className="role-pill">{member.role}</span>
-            <div className="language-list">
-              {member.languages.map((l) => (
-                <span key={l}>{l}</span>
-              ))}
-            </div>
-            <div className="team-stats">
-              <div>
-                <strong>{member.openLeads}</strong>
-                <span>Open leads</span>
-              </div>
-              <div>
-                <strong>{openTasks.get(String(member.id)) ?? 0}</strong>
-                <span>Open tasks</span>
-              </div>
-            </div>
-            <button className="outline-btn" onClick={() => setSelectedMember(member)}>
-              View profile <Icon name="arrow" size={14} />
-            </button>
-          </section>
-        ))}
-      </div>
+      {role === 'Admin' && (
+        <>
+          <TeamSection title="Admin" note="Above every team. Admins don’t own leads.">
+            {tree.admins.map((member) => card(member))}
+          </TeamSection>
+          {tree.teams.map((team) => (
+            <TeamSection
+              key={team.manager.id}
+              title={`${team.manager.name}’s team`}
+              note={`Manager and ${team.agents.length} agent${team.agents.length === 1 ? '' : 's'}`}
+            >
+              {card(team.manager)}
+              {team.agents.map((agent) => card(agent, managerSelect(agent)))}
+            </TeamSection>
+          ))}
+          <TeamSection
+            title="Not under a manager"
+            note="Agents who can’t see any leads until they join a manager’s team. New sign-ups start here."
+          >
+            {tree.unmanaged.length === 0 && <EmptyState title="Every agent works under a manager" />}
+            {tree.unmanaged.map((agent) => card(agent, managerSelect(agent)))}
+          </TeamSection>
+        </>
+      )}
+      {role === 'Manager' && (
+        <>
+          <TeamSection
+            title="Your team"
+            note="You choose who works under you. An agent works under one manager at a time."
+          >
+            {me && card(me)}
+            {myTeam?.agents.map((agent) => card(agent, teamAction(agent, 'Remove from my team', null)))}
+          </TeamSection>
+          <TeamSection title="Agents without a manager" note="Add one to your team to give them leads.">
+            {tree.unmanaged.length === 0 && <EmptyState title="No agents are waiting for a manager" />}
+            {tree.unmanaged.map((agent) => card(agent, me ? teamAction(agent, 'Add to my team', me) : null))}
+          </TeamSection>
+        </>
+      )}
+      {role === 'Agent' && <div className="team-grid">{members.map((member) => card(member))}</div>}
       {inviteOpen && (
         <>
           <button
@@ -3234,6 +3695,20 @@ function TeamPage({
                   <option>Admin</option>
                 </select>
               </label>
+              {inviteRole === 'Agent' && (
+                <label>
+                  Works under
+                  <select value={inviteManager} onChange={(event) => setInviteManager(event.target.value)}>
+                    <option value="">No manager yet</option>
+                    {tree.teams.map((team) => (
+                      <option key={team.manager.id} value={String(team.manager.id)}>
+                        {team.manager.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {inviteRole === 'Manager' && <p className="text-[11px] text-[var(--muted)]">A new manager starts with a team of their own.</p>}
             </div>
             <div className="desktop-modal-footer">
               {inviteError && (
@@ -3251,7 +3726,12 @@ function TeamPage({
                   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim())) {
                     return setInviteError('Enter a valid email address.')
                   }
-                  const error = await onAddUser(inviteName.trim(), inviteEmail.trim(), inviteRole)
+                  const error = await onAddUser(
+                    inviteName.trim(),
+                    inviteEmail.trim(),
+                    inviteRole,
+                    inviteRole === 'Agent' && inviteManager ? inviteManager : null,
+                  )
                   if (error) return setInviteError(error)
                   setInviteError('')
                   setInviteName('')
@@ -3283,7 +3763,20 @@ function TeamPage({
               </button>
             </div>
             <div className="team-profile-body">
-              <Avatar name={selectedMember.name} size="lg" />
+              {role === 'Admin' || sameId(selectedMember.id, currentUserId) ? (
+                <ProfilePhotoEditor
+                  memberId={selectedMember.id}
+                  name={selectedMember.name}
+                  avatarUrl={selectedMember.avatarUrl}
+                  avatarClassName="avatar avatar-lg"
+                  onChange={(avatarUrl) => {
+                    setSelectedMember({ ...selectedMember, avatarUrl })
+                    onAvatarChanged(selectedMember.id, avatarUrl)
+                  }}
+                />
+              ) : (
+                <Avatar name={selectedMember.name} size="lg" src={selectedMember.avatarUrl} />
+              )}
               <div>
                 <span>Email</span>
                 <strong>{selectedMember.email}</strong>
@@ -3324,6 +3817,9 @@ function TeamPage({
                   }
                 />
               </label>
+              {role === 'Admin' && !sameId(selectedMember.id, currentUserId) && (
+                <SignOutEverywhere memberId={selectedMember.id} name={selectedMember.name} className="outline-btn" />
+              )}
             </div>
             <div className="desktop-modal-footer">
               <button className="outline-btn" onClick={() => setSelectedMember(null)}>
@@ -3348,6 +3844,19 @@ function TeamPage({
   )
 }
 
+/** One level of the hierarchy on the Team page. */
+function TeamSection({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
+  return (
+    <section className="team-section" aria-label={title}>
+      <div className="team-section-head">
+        <h2>{title}</h2>
+        <p>{note}</p>
+      </div>
+      <div className="team-grid">{children}</div>
+    </section>
+  )
+}
+
 function SettingsPage({
   userEmail,
   demo,
@@ -3356,6 +3865,8 @@ function SettingsPage({
   onTemplatesSaved,
   teams,
   onTeamsChanged,
+  stageRules,
+  onStageRulesSaved,
 }: {
   userEmail: string
   demo: boolean
@@ -3364,6 +3875,8 @@ function SettingsPage({
   onTemplatesSaved: (templates: TemplateItem[]) => void
   teams: TeamItem[]
   onTeamsChanged: (teams: TeamItem[]) => void
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
 }) {
   const [settingsTab, setSettingsTab] = useState('General')
   const [passwordNotice, setPasswordNotice] = useState('')
@@ -3377,20 +3890,17 @@ function SettingsPage({
   const tabs = [
     'General',
     'Notifications',
+    'Calendar',
     'Pipeline & sources',
     'Security',
-    ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Audit log'] : []),
+    ...(role === 'Admin' ? ['WhatsApp templates', 'Email', 'Lead capture', 'Portal listings', 'Audit log'] : []),
   ]
   return (
     <>
       <PageHeader title="Settings" description="Your workspace preferences." />
       <div className="settings-layout">
         <aside className="settings-nav">
-          {tabs.map((t) => (
-            <button className={settingsTab === t ? 'active' : ''} onClick={() => setSettingsTab(t)} key={t}>
-              {t}
-            </button>
-          ))}
+          <SettingsNav sections={tabs} value={settingsTab} onChange={setSettingsTab} />
         </aside>
         <section className="panel settings-panel">
           <div className="settings-head">
@@ -3399,16 +3909,22 @@ function SettingsPage({
               <p>
                 {settingsTab === 'Notifications'
                   ? 'Reminders and new leads on your phone or computer.'
+                  : settingsTab === 'Calendar'
+                  ? 'Your viewings in Google, Apple or Outlook Calendar.'
                   : settingsTab === 'Pipeline & sources'
-                  ? 'The stages and lead sources your team uses.'
+                  ? 'The stages, automatic stage changes and lead sources your team uses.'
                   : settingsTab === 'Security'
                     ? 'Manage how you sign in.'
                     : settingsTab === 'Audit log'
                       ? 'Who did what, and when.'
                       : settingsTab === 'WhatsApp templates'
                         ? 'Ready-made messages your team sends from any lead.'
+                        : settingsTab === 'Email'
+                        ? 'Email clients from the CRM, with your own templates.'
                         : settingsTab === 'Lead capture'
                           ? 'Bring portal and website leads in automatically.'
+                          : settingsTab === 'Portal listings'
+                            ? 'Send your listings to Property Finder and Bayut automatically.'
                     : 'How the CRM looks and works for you.'}
               </p>
             </div>
@@ -3441,11 +3957,12 @@ function SettingsPage({
           )}
           {settingsTab === 'Pipeline & sources' && (
             <div className="flex flex-col gap-5">
+              <StageRulesSettings rules={stageRules} canEdit={role === 'Admin'} onSaved={onStageRulesSaved} />
               <div>
                 <h3 className="mb-2 text-xs font-semibold">Pipeline stages</h3>
                 <div className="editable-list">
                   {ALL_STAGES.map((stage) => (
-                    <div className="editable-row" key={stage}>
+                    <div className="editable-row stage-row" key={stage}>
                       <span className="h-3 w-3 rounded-full" style={{ background: stageColors[stage] }} />
                       <strong className="text-xs">{stage}</strong>
                       <span className="stage-type">
@@ -3471,10 +3988,16 @@ function SettingsPage({
             </div>
           )}
           {settingsTab === 'Notifications' && <NotificationSettings demo={demo} />}
+          {settingsTab === 'Calendar' && <CalendarLink demo={demo} />}
           {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
           {settingsTab === 'WhatsApp templates' && role === 'Admin' && (
-            <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
+            <>
+              <WhatsAppConnection />
+              <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
+            </>
           )}
+          {settingsTab === 'Email' && role === 'Admin' && <EmailSettings />}
+          {settingsTab === 'Portal listings' && role === 'Admin' && <PortalListingsSettings />}
           {settingsTab === 'Lead capture' && role === 'Admin' && (
             <LeadCaptureSettings teams={teams} onTeamsChanged={onTeamsChanged} />
           )}
@@ -3499,6 +4022,8 @@ function SettingsPage({
                 {passwordNotice && <p className="text-xs font-medium">{passwordNotice}</p>}
                 <button className="primary-btn">Email me a reset link</button>
               </form>
+              <SignedInDevices demo={demo} />
+              {role === 'Admin' && <TwoStepSettings demo={demo} />}
             </div>
           )}
         </section>
@@ -3510,15 +4035,19 @@ function SettingsPage({
 export default function App({
   initialSession,
   initialData,
+  initialMfa = null,
   demoLoginEnabled = false,
   firebaseEnabled = false,
 }: {
   initialSession: AppSession | null
   initialData: CRMInitialData | null
+  /** An admin who signed in but hasn't given their two-step code yet. */
+  initialMfa?: MfaPending | null
   demoLoginEnabled?: boolean
   firebaseEnabled?: boolean
 }) {
   const [session, setSession] = useState<AppSession | null>(initialSession)
+  const [mfaPending, setMfaPending] = useState<MfaPending | null>(initialMfa)
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(initialData?.teamMembers ?? [])
   const [leads, setLeads] = useState<Lead[]>(initialData?.leads ?? [])
   const [tasks, setTasks] = useState<TaskItem[]>(() => regroupTasks(initialData?.tasks ?? []))
@@ -3528,6 +4057,11 @@ export default function App({
   const [templates, setTemplates] = useState<TemplateItem[]>(initialData?.templates ?? [])
   const [teams, setTeams] = useState<TeamItem[]>(initialData?.teams ?? [])
   const [deals, setDeals] = useState<DealItem[]>(initialData?.deals ?? [])
+  const [stageRules, setStageRules] = useState<StageRuleSettings>(initialData?.stageRules ?? DEFAULT_STAGE_RULES)
+  const [stageHistory, setStageHistory] = useState<StageChange[]>(initialData?.stageHistory ?? [])
+  const [targets, setTargets] = useState<TargetItem[]>(initialData?.targets ?? [])
+  /** Won/lost leads older than the window, left on the server (Leads → Older closed). */
+  const [olderClosed, setOlderClosed] = useState(initialData?.olderClosedLeads ?? 0)
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3538,6 +4072,7 @@ export default function App({
   const [desktopNotice, setDesktopNotice] = useState('')
   const [isMobile, setIsMobile] = useState(false)
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set())
   const [clock, setClock] = useState(0)
   const [pendingChanges, setPendingChanges] = useState(0)
   const [online, setOnline] = useState(true)
@@ -3547,6 +4082,11 @@ export default function App({
 
   const role: Role = session?.role ?? 'Agent'
   const userKey = session ? String(session.id) : ''
+
+  // Demo logins apply the automatic stage rules in the browser, to the leads shown here.
+  useEffect(() => {
+    if (session?.demo) syncDemoData(leads, viewings)
+  }, [session, leads, viewings])
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 767px)')
@@ -3561,6 +4101,7 @@ export default function App({
   // Read/unread state for notifications is remembered per person on this device.
   useEffect(() => {
     setReadIds(userKey ? readAlertIds(userKey) : new Set())
+    setDeletedIds(userKey ? deletedAlertIds(userKey) : new Set())
   }, [userKey])
 
   const showNotice = useCallback((message: string) => {
@@ -3584,6 +4125,10 @@ export default function App({
     setTemplates(result.data.templates)
     setTeams(result.data.teams)
     setDeals(result.data.deals)
+    setStageRules(result.data.stageRules)
+    setStageHistory(result.data.stageHistory)
+    setTargets(result.data.targets)
+    setOlderClosed(result.data.olderClosedLeads)
     return true
   }, [session])
 
@@ -3656,6 +4201,23 @@ export default function App({
     setOpenTarget(null)
   }, [openTarget, isMobile])
 
+  // Shortcuts from the installed app's icon (manifest "shortcuts"): /?open=…
+  // The phone layout handles its own; this is the desktop app.
+  useEffect(() => {
+    if (!session || window.matchMedia('(max-width: 767px)').matches) return
+    const params = new URLSearchParams(window.location.search)
+    const open = params.get('open')
+    if (!open) return
+    params.delete('open')
+    const rest = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+    setSelectedId(null)
+    if (open === 'add-lead') {
+      setDrawerLead(null)
+      setDrawer(true)
+    } else setPage(open === 'tasks' ? 'tasks' : open === 'log-call' ? 'leads' : 'dashboard')
+  }, [session])
+
   // Keep data fresh: when the app comes back into view, and every minute while open.
   useEffect(() => {
     if (!session || session.demo) return
@@ -3711,16 +4273,62 @@ export default function App({
     [deals, visibleLeads, role, session],
   )
   const selected = selectedId != null ? (visibleLeads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
+
+  /**
+   * Makes sure a lead is in the screen's list: older closed leads are not loaded
+   * up front, so one opened from a deal, task or the Older closed tab is fetched.
+   */
+  const ensureLead = useCallback(
+    async (target: Lead | string | number) => {
+      const id = typeof target === 'object' ? target.id : target
+      if (leads.some((lead) => sameId(lead.id, id))) return true
+      if (typeof target === 'object') {
+        setLeads((items) => (items.some((item) => sameId(item.id, id)) ? items : [...items, target]))
+        return true
+      }
+      const result = await loadLeadAction(String(id))
+      if (!result.ok) return false
+      setLeads((items) => (items.some((item) => sameId(item.id, result.data.id)) ? items : [...items, result.data]))
+      return true
+    },
+    [leads],
+  )
+  // A lead opened by id that isn't loaded yet (an older closed one): fetch it.
+  useEffect(() => {
+    if (selectedId == null || !session || leads.some((lead) => sameId(lead.id, selectedId))) return
+    let live = true
+    void ensureLead(selectedId).then((found) => {
+      if (live && !found) {
+        showNotice('This lead is no longer available to you')
+        setSelectedId(null)
+      }
+    })
+    return () => {
+      live = false
+    }
+  }, [selectedId, session, leads, ensureLead])
   const openTaskCount = visibleTasks.filter(
     (task) => !task.done && (task.group === 'Overdue' || task.group === 'Today'),
   ).length
+  const myAvatar = session ? avatarOf(teamMembers, session.id) : null
   const alerts = useMemo(
     () =>
-      buildAlerts(visibleLeads, visibleTasks, { canAssign: role !== 'Agent' }, new Date(), visibleViewings, visibleDeals),
+      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals).filter(
+        (alert) => !deletedIds.has(alert.id),
+      ),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock],
+    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock, deletedIds],
   )
+  /** Deletes a notification (swiped away) for this person on this device. */
+  const deleteAlert = (id: string) => {
+    setDeletedIds((current) => {
+      const next = new Set(current)
+      next.add(id)
+      if (userKey) saveDeletedAlertIds(userKey, next)
+      return next
+    })
+  }
   const markRead = (ids: string[]) => {
     setReadIds((current) => {
       const next = new Set(current)
@@ -3752,6 +4360,21 @@ export default function App({
     setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? next : item)))
 
   /** Shared props for the deal screens (desktop pages and lead cards). */
+  /** Demo only: a lead with a live deal is Won; one whose deals are all gone goes back to Negotiation. */
+  const syncDemoLeadStage = (leadId: string, leadDeals: DealItem[]) => {
+    const live = leadDeals.some((item) => item.stage !== 'cancelled')
+    setLeads((items) =>
+      items.map((item) =>
+        !sameId(item.id, leadId)
+          ? item
+          : live
+            ? { ...item, stage: 'Won', lostReason: null }
+            : item.stage === 'Won'
+              ? { ...item, stage: 'Negotiation' }
+              : item,
+      ),
+    )
+  }
   const dealProps: DealsShared = {
     deals: visibleDeals,
     setDeals,
@@ -3762,20 +4385,15 @@ export default function App({
     onDealSaved: ({ deal, lead, property }) => {
       if (lead) updateLeadLocally(lead)
       else if (session?.demo) {
-        // Demo data has no server: mirror its stage rules here.
-        setLeads((items) =>
-          items.map((item) =>
-            !sameId(item.id, deal.leadId)
-              ? item
-              : deal.stage === 'completed'
-                ? { ...item, stage: 'Won' }
-                : deal.stage !== 'cancelled' && ['New', 'Contacted', 'Qualified', 'Viewing'].includes(item.stage)
-                  ? { ...item, stage: 'Negotiation' }
-                  : item,
-          ),
-        )
+        // Demo data has no server: mirror its rule (a live deal wins the lead).
+        const others = deals.filter((item) => item.id !== deal.id && item.leadId === deal.leadId)
+        syncDemoLeadStage(deal.leadId, [...others, deal])
       }
       if (property) setProperties((items) => items.map((item) => (item.id === property.id ? { ...item, status: property.status } : item)))
+    },
+    onDealDeleted: (deal, lead) => {
+      if (lead) updateLeadLocally(lead)
+      else if (session?.demo) syncDemoLeadStage(deal.leadId, deals.filter((item) => item.id !== deal.id && item.leadId === deal.leadId))
     },
     onOpenLead: (id) => setSelectedId(id),
     notify: showNotice,
@@ -3783,13 +4401,13 @@ export default function App({
 
   const persistBulk = async (
     ids: Array<string | number>,
-    change: { agent?: TeamMember | null; stage?: Stage },
+    change: { agent?: TeamMember; stage?: Stage },
   ) => {
     const targets = leads.filter((lead) => ids.some((id) => sameId(id, lead.id)))
     const results = await Promise.all(
       targets.map((lead) => {
         let next = lead
-        if (change.agent !== undefined) next = withAgent(next, change.agent)
+        if (change.agent) next = withAgent(next, change.agent)
         if (change.stage) next = { ...next, stage: change.stage }
         return saveLeadAction(next)
       }),
@@ -3801,12 +4419,25 @@ export default function App({
     setLeads((items) => items.map((item) => savedById.get(String(item.id)) ?? item))
     const failed = targets.length - savedById.size
     const what =
-      change.stage ? `moved to ${change.stage}` : change.agent ? `assigned to ${change.agent.name}` : 'unassigned'
+      change.stage ? `moved to ${change.stage}` : `assigned to ${change.agent?.name}`
     showNotice(
       failed === 0
         ? `${savedById.size} lead${savedById.size === 1 ? '' : 's'} ${what}`
         : `${savedById.size} saved, ${failed} could not be updated`,
     )
+  }
+
+  /** Archives the leads ticked on the Leads page. */
+  const archiveMany = async (ids: Array<string | number>) => {
+    const result = await archiveLeadsAction(ids.map(String))
+    if (!result.ok) return showNotice(result.error)
+    const done = new Set(result.data)
+    setLeads((items) => items.filter((item) => !done.has(String(item.id))))
+    setTasks((items) =>
+      items.map((task) => (task.leadId != null && done.has(String(task.leadId)) ? { ...task, lead: 'General', leadId: null } : task)),
+    )
+    const skipped = ids.length - done.size
+    showNotice(`${done.size} lead${done.size === 1 ? '' : 's'} archived${skipped ? ` · ${skipped} could not be archived` : ''}`)
   }
 
   const removeArchived = (lead: Lead) => {
@@ -3816,9 +4447,28 @@ export default function App({
     showNotice(`${lead.name} archived`)
   }
 
+  /** An archived lead brought back: show it again, then (real accounts) reload its tasks and viewings. */
+  const restoreLead = (lead: Lead) => {
+    setLeads((items) => [lead, ...items.filter((item) => !sameId(item.id, lead.id))])
+    showNotice(`${lead.name} restored`)
+    if (!session?.demo) void refresh()
+  }
+
+  /** After merging a duplicate into `lead`: show the result, then (real accounts) reload from the server. */
+  const onLeadsMerged = (lead: Lead, duplicateId: Lead['id']) => {
+    const moved = <T extends { leadId?: string | number | null }>(item: T) => sameId(item.leadId, duplicateId)
+    setLeads((items) => items.filter((item) => !sameId(item.id, duplicateId)).map((item) => (sameId(item.id, lead.id) ? lead : item)))
+    setTasks((items) => regroupTasks(items.map((task) => (moved(task) ? { ...task, leadId: lead.id, lead: lead.name } : task))))
+    setViewings((items) => items.map((v) => (moved(v) ? { ...v, leadId: String(lead.id), leadName: lead.name } : v)))
+    setDeals((items) => items.map((deal) => (moved(deal) ? { ...deal, leadId: String(lead.id), leadName: lead.name } : deal)))
+    setStageHistory((items) => items.filter((change) => !sameId(change.leadId, duplicateId)))
+    showNotice(`Duplicate merged into ${lead.name}`)
+    if (!session?.demo) void refresh()
+  }
+
   /** Adds a staff member; resolves to an error message, or null on success. */
-  const addTeamUser = async (name: string, email: string, userRole: Role) => {
-    const result = await addStaffAction(name, email, userRole)
+  const addTeamUser = async (name: string, email: string, userRole: Role, managerId: string | number | null) => {
+    const result = await addStaffAction(name, email, userRole, managerId)
     if (!result.ok) {
       showNotice(result.error)
       return result.error
@@ -3827,6 +4477,27 @@ export default function App({
     showNotice(`${name} added · they can now sign in with ${email}`)
     return null
   }
+  /** Shows a new (or removed) profile picture everywhere at once. */
+  const changeAvatar = (memberId: string | number, avatarUrl: string | null) =>
+    setTeamMembers((items) => items.map((item) => (sameId(item.id, memberId) ? { ...item, avatarUrl } : item)))
+
+  /** Puts an agent under a manager (or none); their clients are handed over on the server. */
+  const setAgentManager = async (agent: TeamMember, manager: TeamMember | null) => {
+    const result = await setAgentManagerAction(agent.id, manager?.id ?? null)
+    if (!result.ok) return showNotice(result.error)
+    setTeamMembers((items) => items.map((item) => (sameId(item.id, agent.id) ? { ...item, ...result.data } : item)))
+    if (session?.demo) {
+      // Demo: clients stay with the old manager, as on the server.
+      const oldManager = hierarchyOf(teamMembers).teams.find((team) => team.agents.some((a) => sameId(a.id, agent.id)))?.manager
+      if (oldManager) {
+        setLeads((items) =>
+          items.map((lead) => (sameId(lead.agentId, agent.id) ? { ...lead, agentId: oldManager.id, agent: oldManager.name } : lead)),
+        )
+      }
+    } else await refresh()
+    showNotice(manager ? `${agent.name} now works under ${manager.name}` : `${agent.name} no longer works under a manager`)
+  }
+
   const updateTeamMember = async (member: TeamMember) => {
     const result = await updateStaffAction(member.id, member.role, member.active)
     if (!result.ok) {
@@ -3852,6 +4523,10 @@ export default function App({
     setTemplates(data.templates)
     setTeams(data.teams)
     setDeals(data.deals)
+    setStageRules(data.stageRules)
+    setStageHistory(data.stageHistory)
+    setTargets(data.targets)
+    setOlderClosed(data.olderClosedLeads)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3862,7 +4537,13 @@ export default function App({
     const sampleLeads = demoLeads()
     setDemoMode(true, member.name)
     setSession({ id: member.id, name: member.name, email: member.email, role: member.role, teamId: null, demo: true })
-    setTeamMembers(team)
+    // As on the server: a manager sees their own team and the agents nobody manages.
+    const tree = hierarchyOf(team)
+    setTeamMembers(
+      demoRole === 'Manager'
+        ? team.filter((item) => sameId(item.teamId, member.teamId) || tree.unmanaged.includes(item))
+        : team,
+    )
     setLeads(sampleLeads)
     setTasks(demoTasks(sampleLeads))
     setActivityDaily([])
@@ -3873,7 +4554,13 @@ export default function App({
     seedDemoDeals(sampleDeals)
     setDeals(sampleDeals)
     setTemplates(DEFAULT_TEMPLATES)
-    setTeams([{ id: 'demo-team', name: 'Demo team', assignmentMode: 'off' }])
+    setStageRules(resetDemoStageRules())
+    setStageHistory(demoStageHistory(sampleLeads))
+    setTargets(demoTargets(team, monthKey()))
+    setOlderClosed(0)
+    setTeams(
+      tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
+    )
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -3917,6 +4604,21 @@ export default function App({
     if (tab) setLeadsTab(tab)
   }
 
+  if (!session && mfaPending) {
+    return (
+      <TwoStepSignIn
+        pending={mfaPending}
+        onSignedIn={(data) => {
+          setMfaPending(null)
+          startSession(data)
+        }}
+        onCancel={() => {
+          setMfaPending(null)
+          void fetch('/api/app-auth/logout', { method: 'POST' }).catch(() => undefined)
+        }}
+      />
+    )
+  }
   if (!session) {
     /** Turns a verified Firebase ID token into an app session. */
     const exchangeToken = async (idToken: string): Promise<LoginFeedback> => {
@@ -3927,7 +4629,8 @@ export default function App({
       })
       const result = (await response.json()) as SignInResult
       if (!result.ok) return result.pending ? { info: result.error } : { error: result.error }
-      startSession(result.data)
+      if ('mfa' in result) setMfaPending({ step: result.mfa, name: result.name })
+      else startSession(result.data)
       return null
     }
     const asFeedback = (error: unknown, fallback: string): LoginFeedback => ({
@@ -4005,13 +4708,17 @@ export default function App({
         userId={session.id}
         userName={session.name}
         userEmail={session.email}
+        avatarUrl={myAvatar}
+        onAvatarChanged={changeAvatar}
         teamMembers={teamMembers}
         activityDaily={activityDaily}
         alerts={alerts}
         readIds={readIds}
         onReadAlerts={markRead}
+        onDeleteAlert={deleteAlert}
         onAddUser={addTeamUser}
         onUpdateTeamMember={updateTeamMember}
+        onSetManager={setAgentManager}
         onPersistLead={persistLead}
         onLocalLeadUpdate={updateLeadLocally}
         onArchived={removeArchived}
@@ -4025,6 +4732,15 @@ export default function App({
         setTemplates={setTemplates}
         teams={teams}
         setTeams={setTeams}
+        stageRules={stageRules}
+        onStageRulesSaved={setStageRules}
+        stageHistory={stageHistory}
+        targets={targets}
+        onTargetsSaved={setTargets}
+        onLeadsMerged={onLeadsMerged}
+        onLeadRestored={restoreLead}
+        olderClosed={olderClosed}
+        onEnsureLead={ensureLead}
         dealProps={dealProps}
         pendingChanges={pendingChanges}
         demo={Boolean(session.demo)}
@@ -4039,8 +4755,11 @@ export default function App({
         page={page}
         setPage={(p) => navigate(p)}
         role={role}
+        userId={session.id}
         userName={session.name}
         userEmail={session.email}
+        avatarUrl={myAvatar}
+        onAvatarChanged={changeAvatar}
         taskCount={openTaskCount}
         onLogout={logout}
         collapsed={collapsed}
@@ -4052,10 +4771,12 @@ export default function App({
         <Topbar
           role={role}
           userName={session.name}
+          avatarUrl={myAvatar}
           setMobileOpen={setMobileOpen}
           alerts={alerts}
           readIds={readIds}
           onRead={markRead}
+          onDelete={deleteAlert}
           onOpenAlert={(alert) => {
             if (alert.leadId != null) setSelectedId(alert.leadId)
           }}
@@ -4098,6 +4819,8 @@ export default function App({
               templates={templates}
               userName={session.name}
               dealProps={dealProps}
+              allLeads={visibleLeads}
+              onLeadsMerged={onLeadsMerged}
             />
           ) : (
             <>
@@ -4109,30 +4832,47 @@ export default function App({
                   viewings={visibleViewings}
                   agents={teamMembers}
                   onOpenLead={(lead) => setSelectedId(lead.id)}
-                  onAssign={(lead, agent) => {
-                    void persistLead(
-                      withAgent(lead, agent),
-                      agent ? `${lead.name} assigned to ${agent.name}` : `${lead.name} unassigned`,
-                    )
-                  }}
                   onNavigate={navigate}
                   onAddLead={openAddLead}
+                  targetsPanel={
+                    <TargetsPanel
+                      members={teamMembers}
+                      targets={targets}
+                      deals={visibleDeals}
+                      viewings={visibleViewings}
+                      role={role}
+                      currentUserId={session.id}
+                      teamId={teamMembers.find((member) => sameId(member.id, session.id))?.teamId ?? session.teamId}
+                      onSaved={(saved) => {
+                        setTargets(saved)
+                        showNotice('Targets saved')
+                      }}
+                    />
+                  }
                 />
               )}
               {page === 'leads' && (
                 <LeadsPage
                   leads={visibleLeads}
+                  viewings={visibleViewings}
                   role={role}
                   currentUserId={session.id}
                   agents={teamMembers}
                   initialTab={leadsTab}
-                  onOpen={(lead) => setSelectedId(lead.id)}
+                  onOpen={(lead) => {
+                    // Older closed leads come from the server page: keep the one opened.
+                    void ensureLead(lead)
+                    setSelectedId(lead.id)
+                  }}
                   onAdd={openAddLead}
                   onBulk={persistBulk}
                   onImported={(message) => {
                     showNotice(message)
                     void refresh()
                   }}
+                  onRestored={restoreLead}
+                  onBulkArchive={archiveMany}
+                  olderClosed={olderClosed}
                 />
               )}
               {page === 'pipeline' && (
@@ -4143,9 +4883,10 @@ export default function App({
                   onOpen={(lead) => setSelectedId(lead.id)}
                   onAdd={openAddLead}
                   onMove={(lead, stage) => {
-                    if (stage === 'Lost') return
+                    if (stage === 'Lost' || stage === 'Won') return
                     void persistLead({ ...lead, stage }, `Moved ${lead.name} to ${stage}`)
                   }}
+                  dealProps={dealProps}
                 />
               )}
               {page === 'properties' && (
@@ -4179,6 +4920,8 @@ export default function App({
                     deals={visibleDeals}
                     activityDaily={activityDaily}
                     role={role}
+                    stageHistory={stageHistory}
+                    olderClosed={olderClosed}
                   />
                 </>
               )}
@@ -4197,10 +4940,13 @@ export default function App({
               {page === 'team' && role !== 'Agent' && (
                 <TeamPage
                   role={role}
+                  currentUserId={session.id}
+                  onAvatarChanged={changeAvatar}
                   members={teamMembers}
                   openTasks={openTasksByAssignee(tasks)}
                   onAddUser={addTeamUser}
                   onUpdateMember={updateTeamMember}
+                  onSetManager={setAgentManager}
                 />
               )}
               {page === 'settings' && (
@@ -4212,6 +4958,8 @@ export default function App({
                   onTemplatesSaved={setTemplates}
                   teams={teams}
                   onTeamsChanged={setTeams}
+                  stageRules={stageRules}
+                  onStageRulesSaved={setStageRules}
                 />
               )}
             </>

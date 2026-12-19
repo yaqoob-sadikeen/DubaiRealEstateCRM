@@ -16,6 +16,7 @@ import {
   json,
   mysqlEnum,
   mysqlTable,
+  smallint,
   text,
   uniqueIndex,
   varchar,
@@ -68,6 +69,12 @@ export const DEAL_TYPES = ['off-plan', 'secondary', 'rental'] as const
 export const DEAL_STAGES = ['reserved', 'contract', 'transfer', 'completed', 'cancelled'] as const
 export const PAYMENT_METHODS = ['bank-transfer', 'mortgage', 'cheque', 'cash', 'virtual-assets', 'mixed'] as const
 export const RISK_LEVELS = ['low', 'medium', 'high'] as const
+export const ID_TYPES = ['emirates-id', 'passport', 'id-card'] as const
+/** Listing portals that read the CRM's feed. */
+export const PORTALS = ['property-finder', 'bayut'] as const
+export const WHATSAPP_DIRECTIONS = ['in', 'out'] as const
+/** Outgoing: sent → delivered → read (or failed). Incoming: received. */
+export const WHATSAPP_STATUSES = ['sent', 'delivered', 'read', 'failed', 'received'] as const
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -113,6 +120,24 @@ export const users = mysqlTable(
     languages: json().$type<string[]>().notNull().default([]),
     /** Which push notifications the person wants; empty means all of them. */
     notificationPrefs: json().$type<Partial<NotificationPrefs>>(),
+    /**
+     * Profile picture: the file lives in private storage at `avatars/<avatarId>`
+     * and is served by /api/avatars/<avatarId>. A new upload gets a new id, so
+     * browsers may cache each picture for good.
+     */
+    avatarId: varchar({ length: 36 }),
+    avatarType: varchar({ length: 20 }),
+    /**
+     * Two-step sign-in (admins): the authenticator-app secret, encrypted with
+     * MFA_SECRET_KEY (src/lib/mfa.ts). Set but not yet confirmed while
+     * `mfaEnabledAt` is empty.
+     */
+    mfaSecret: varchar({ length: 200 }),
+    mfaEnabledAt: datetime({ mode: 'date', fsp: 3 }),
+    /** SHA-256 hashes of the unused one-time recovery codes. */
+    mfaRecoveryCodes: json().$type<string[]>(),
+    /** The last 30-second step a code was accepted for, so a code works only once. */
+    mfaLastStep: int(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -151,6 +176,8 @@ export const leads = mysqlTable(
     financing: mysqlEnum(FINANCING),
     goldenVisa: boolean().notNull().default(false),
     nextFollowUp: datetime({ mode: 'date', fsp: 3 }),
+    /** Unanswered calls in a row since the client last took part (for going-cold reminders). */
+    missedCalls: smallint().notNull().default(0),
     /** Why the lead was lost (set when the stage is Lost). */
     lostReason: varchar({ length: 200 }),
     /** Archived leads are hidden from every list but kept for records. */
@@ -171,6 +198,8 @@ export const leads = mysqlTable(
     index('leads_follow_up_idx').on(t.nextFollowUp),
     index('leads_agent_idx').on(t.assignedAgentId),
     index('leads_team_idx').on(t.teamId),
+    // The screens load open leads and recently closed ones (src/lib/lead-window.ts).
+    index('leads_stage_updated_idx').on(t.stage, t.updatedAt),
   ],
 )
 
@@ -217,24 +246,6 @@ export const activities = mysqlTable(
     index('activities_team_idx').on(t.teamId),
     index('activities_occurred_idx').on(t.occurredAt),
   ],
-)
-
-export const privateNotes = mysqlTable(
-  'private_notes',
-  {
-    id: id(),
-    title: varchar({ length: 160 }).notNull().default('Private lead note'),
-    body: text().notNull(),
-    leadId: ref()
-      .notNull()
-      .references(() => leads.id, { onDelete: 'cascade' }),
-    ownerId: ref()
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (t) => [index('private_notes_lead_idx').on(t.leadId), index('private_notes_owner_idx').on(t.ownerId)],
 )
 
 export const crmTasks = mysqlTable(
@@ -390,6 +401,10 @@ export const properties = mysqlTable(
     /** DLD / Trakheesi advertising permit number. */
     permitNumber: varchar({ length: 40 }),
     description: text(),
+    /** Listed on Property Finder through the portal feed (while available, with a permit). */
+    publishPropertyFinder: boolean().notNull().default(false),
+    /** Listed on Bayut (and dubizzle) through the portal feed. */
+    publishBayut: boolean().notNull().default(false),
     createdById: ref().references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -463,6 +478,84 @@ export const integrationKeys = mysqlTable('integration_keys', {
   createdAt: createdAt(),
 })
 
+/**
+ * Monthly targets per person (managers and agents), set by their manager or the
+ * admin. `month` is the Dubai month, YYYY-MM. Zero means no target for that measure.
+ */
+export const salesTargets = mysqlTable(
+  'sales_targets',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    month: varchar({ length: 7 }).notNull(),
+    deals: smallint().notNull().default(0),
+    viewings: smallint().notNull().default(0),
+    commission: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull().default(0),
+    setById: ref().references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('sales_targets_user_month_idx').on(t.userId, t.month)],
+)
+
+/**
+ * Workspace-wide settings the admin changes in Settings, one row per setting
+ * (e.g. `stage_rules`: which automatic stage changes are on).
+ */
+export const workspaceSettings = mysqlTable('workspace_settings', {
+  key: varchar({ length: 60 }).primaryKey(),
+  value: json().notNull(),
+  updatedById: ref().references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: updatedAt(),
+})
+
+/**
+ * Secret links that Property Finder and Bayut read to copy the listings. Only a
+ * SHA-256 of the link's token is stored; one active link per portal.
+ */
+export const portalFeeds = mysqlTable('portal_feeds', {
+  id: id(),
+  portal: mysqlEnum(PORTALS).notNull(),
+  tokenHash: varchar({ length: 64 }).notNull().unique(),
+  /** First characters, to recognise the link in Settings. */
+  tokenPrefix: varchar({ length: 12 }).notNull(),
+  active: boolean().notNull().default(true),
+  /** When the portal last read the feed. */
+  lastReadAt: datetime({ mode: 'date', fsp: 3 }),
+  createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+})
+
+/**
+ * WhatsApp messages sent from the CRM and replies received through the
+ * WhatsApp Business Platform (Cloud API). Each one is also on the lead's timeline.
+ */
+export const whatsappMessages = mysqlTable(
+  'whatsapp_messages',
+  {
+    id: id(),
+    /** Empty when a message comes from a number that matches no lead. */
+    leadId: ref().references(() => leads.id, { onDelete: 'cascade' }),
+    teamId: ref().references(() => teams.id, { onDelete: 'set null' }),
+    direction: mysqlEnum(WHATSAPP_DIRECTIONS).notNull(),
+    /** The client's number, digits only with country code (e.g. 971501234567). */
+    phone: varchar({ length: 20 }).notNull(),
+    body: text().notNull(),
+    /** WhatsApp's id for the message; replies and status updates refer to it. */
+    waMessageId: varchar({ length: 128 }).unique(),
+    status: mysqlEnum(WHATSAPP_STATUSES).notNull(),
+    /** Why sending failed (WhatsApp's error title). */
+    error: varchar({ length: 200 }),
+    authorId: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('whatsapp_messages_lead_idx').on(t.leadId, t.createdAt),
+    index('whatsapp_messages_phone_idx').on(t.phone),
+  ],
+)
+
 // ---------------------------------------------------------------------------
 // Deals, commissions, compliance and property photos (Phase 3)
 // ---------------------------------------------------------------------------
@@ -515,6 +608,54 @@ export const deals = mysqlTable(
   ],
 )
 
+/**
+ * Commission paid to the agent on a deal (one row per payment; a share can be
+ * paid in parts as the company receives its commission). Kept with the deal:
+ * a deal with payouts cannot be deleted, only cancelled.
+ */
+export const commissionPayouts = mysqlTable(
+  'commission_payouts',
+  {
+    id: id(),
+    dealId: ref()
+      .notNull()
+      .references(() => deals.id, { onDelete: 'restrict' }),
+    agentId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    teamId: ref()
+      .notNull()
+      .references(() => teams.id, { onDelete: 'restrict' }),
+    amountAED: decimal({ precision: 15, scale: 2, mode: 'number' }).notNull(),
+    paidAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    /** e.g. bank transfer reference. */
+    reference: varchar({ length: 80 }),
+    createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('commission_payouts_deal_idx').on(t.dealId),
+    index('commission_payouts_agent_idx').on(t.agentId),
+    index('commission_payouts_paid_idx').on(t.paidAt),
+  ],
+)
+
+/**
+ * A person's private calendar link (viewings they run), for Google, Apple or
+ * Outlook Calendar to subscribe to. Only a SHA-256 hash of the secret is kept.
+ */
+export const calendarFeeds = mysqlTable('calendar_feeds', {
+  id: id(),
+  userId: ref()
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: varchar({ length: 64 }).notNull().unique(),
+  /** When a calendar app last read it. */
+  lastReadAt: datetime({ mode: 'date', fsp: 3 }),
+  createdAt: createdAt(),
+})
+
 /** Know-your-customer checks for a lead (one record per lead). */
 export const kycRecords = mysqlTable('kyc_records', {
   id: id(),
@@ -530,6 +671,15 @@ export const kycRecords = mysqlTable('kyc_records', {
   /** Politically exposed person, or a sanctions-list hit: needs a manager's review. */
   pepMatch: boolean().notNull().default(false),
   sanctionsMatch: boolean().notNull().default(false),
+  /** The ID document seen (typed in, or read from its machine-readable lines on the phone). */
+  idType: mysqlEnum(ID_TYPES),
+  /** Emirates ID number (784-…) or passport number. */
+  idNumber: varchar({ length: 30 }),
+  /** Calendar dates as YYYY-MM-DD: no time zone, so they never shift a day. */
+  idExpiry: varchar({ length: 10 }),
+  dateOfBirth: varchar({ length: 10 }),
+  /** ISO 3166 alpha-3 code from the ID, e.g. "IND". */
+  idNationality: varchar({ length: 3 }),
   updatedById: ref().references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -554,6 +704,33 @@ export const propertyPhotos = mysqlTable(
 )
 
 // ---------------------------------------------------------------------------
+// Signed-in devices
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per sign-in (browser or phone). The session cookie is only accepted
+ * while its row exists, so a device can be signed out from another one
+ * (Settings → Security) or by an admin. Only a SHA-256 hash of the cookie is kept.
+ */
+export const userSessions = mysqlTable(
+  'user_sessions',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sessionHash: varchar({ length: 64 }).notNull().unique(),
+    /** e.g. "Chrome on Windows". */
+    device: varchar({ length: 120 }),
+    ip: varchar({ length: 45 }),
+    lastSeenAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    expiresAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('user_sessions_user_idx').on(t.userId), index('user_sessions_expires_idx').on(t.expiresAt)],
+)
+
+// ---------------------------------------------------------------------------
 // Push notifications
 // ---------------------------------------------------------------------------
 
@@ -573,6 +750,12 @@ export const pushSubscriptions = mysqlTable(
     auth: varchar({ length: 255 }).notNull(),
     /** e.g. "Chrome on Android", shown in Settings. */
     device: varchar({ length: 120 }),
+    /**
+     * The sign-in that last registered this device, so signing that device out
+     * from elsewhere also stops its notifications. Kept (set null) when the
+     * session simply runs out: reminders still arrive between sign-ins.
+     */
+    sessionId: ref().references(() => userSessions.id, { onDelete: 'set null' }),
     lastSentAt: datetime({ mode: 'date', fsp: 3 }),
     createdAt: createdAt(),
   },

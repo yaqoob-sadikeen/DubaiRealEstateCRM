@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { Lead, TaskItem, TeamMember } from '@/data/mockData'
 import {
   agentLoads,
+  assignableMembers,
   buildAlerts,
   calendarItems,
   dashboardStats,
   followUpsDue,
   monthGrid,
+  ownerLabel,
   regroupTasks,
   shiftMonth,
 } from '@/lib/crm-insights'
@@ -15,6 +17,9 @@ import { rateLimit, resetRateLimit } from '@/lib/rate-limit'
 
 const NOW = new Date('2026-12-10T08:00:00Z') // Thursday, 12:00 in Dubai
 const hours = (h: number) => new Date(NOW.getTime() + h * 3_600_000).toISOString()
+
+const member = (over: Partial<TeamMember>): TeamMember =>
+  ({ id: 'p', name: 'Person', email: '', role: 'Agent', initials: 'P', languages: [], active: true, openLeads: 0, teamId: 't1', ...over }) as TeamMember
 
 const lead = (over: Partial<Lead>): Lead => ({
   id: over.id ?? 'L1',
@@ -28,7 +33,7 @@ const lead = (over: Partial<Lead>): Lead => ({
   budget: 1_000_000,
   currency: 'AED',
   purpose: 'Investment',
-  agent: 'Unassigned',
+  agent: '',
   agentId: null,
   nextFollowUp: '',
   nextFollowUpISO: null,
@@ -108,12 +113,24 @@ describe('tasks and reminders', () => {
     expect(grouped.map((t) => t.group)).toEqual(['Overdue', 'Today', 'Upcoming', 'Completed'])
   })
 
-  it('builds reminders, overdue first, and unassigned only for managers', () => {
+  it('builds reminders, overdue first', () => {
     const leads = [lead({ id: 'x', name: 'Overdue lead', nextFollowUpISO: hours(-1) })]
     const tasks = [task({ id: 'y', title: 'Due later', dueAt: hours(2) })]
-    const forManager = buildAlerts(leads, tasks, { canAssign: true }, NOW)
-    expect(forManager.map((a) => a.kind)).toEqual(['overdue-followup', 'task-today', 'unassigned'])
-    expect(buildAlerts(leads, tasks, { canAssign: false }, NOW).some((a) => a.kind === 'unassigned')).toBe(false)
+    expect(buildAlerts(leads, tasks, NOW).map((a) => a.kind)).toEqual(['overdue-followup', 'task-today'])
+  })
+
+  it('lists active agents and managers as owners, and counts open leads per person', () => {
+    const people = [
+      member({ id: 'a', name: 'Zed', role: 'Agent' }),
+      member({ id: 'm', name: 'Mona', role: 'Manager' }),
+      member({ id: 'x', name: 'Gone', role: 'Agent', active: false }),
+    ]
+    expect(assignableMembers(people).map((p) => p.id)).toEqual(['m', 'a'])
+    expect(ownerLabel(people[1], people)).toBe('Mona · Manager')
+    expect(ownerLabel(people[0], people)).toBe('Zed')
+    const loads = agentLoads([lead({ id: '1', agentId: 'm' }), lead({ id: '2', agentId: 'm' })], people)
+    expect(loads.map((p) => [p.id, p.count])).toEqual([['m', 2], ['a', 0]])
+    expect(agentLoads([], people).map((p) => p.id)).toEqual(['a'])
   })
 
   it('puts follow-ups and tasks on the right calendar days', () => {

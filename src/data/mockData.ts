@@ -12,6 +12,10 @@ export type TeamMember = {
   languages: string[]
   active: boolean
   openLeads: number
+  /** Profile picture URL, or null to show initials. */
+  avatarUrl?: string | null
+  /** The team they work in; a team is run by its manager. Null: not in a team yet. */
+  teamId?: string | number | null
 }
 
 export type StaffCredential = {
@@ -36,7 +40,7 @@ export type Lead = {
   budgetMin?: number | null
   currency: 'AED' | 'USD' | 'GBP' | 'EUR' | 'INR' | 'LKR'
   purpose: 'End-use' | 'Investment' | 'Both'
-  /** Display name of the assigned agent, or "Unassigned". */
+  /** Display name of the person the lead is assigned to (an agent, manager or admin). */
   agent: string
   agentId?: string | number | null
   teamId?: string | number | null
@@ -50,6 +54,10 @@ export type Lead = {
   /** WhatsApp number when different from the phone. */
   whatsapp?: string
   lostReason?: string | null
+  /** Unanswered calls in a row since the client last took part (going-cold reminders). */
+  missedCalls?: number
+  /** When the client last took part: an answered call, a meeting, a viewing or a WhatsApp reply. */
+  lastReplyISO?: string | null
   residence: string
   language: string
   area: string
@@ -79,7 +87,8 @@ export const team: TeamMember[] = [
     initials: 'V',
     languages: ['English', 'Arabic', 'Hindi'],
     active: true,
-    openLeads: 3,
+    openLeads: 0,
+    teamId: null,
   },
   {
     id: 2,
@@ -90,6 +99,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Hindi', 'Gujarati'],
     active: true,
     openLeads: 4,
+    teamId: 'demo-team-2',
   },
   {
     id: 3,
@@ -100,6 +110,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Sinhala', 'Tamil'],
     active: true,
     openLeads: 7,
+    teamId: 'demo-team-2',
   },
   {
     id: 4,
@@ -110,6 +121,7 @@ export const team: TeamMember[] = [
     languages: ['English', 'Hindi', 'Gujarati'],
     active: true,
     openLeads: 6,
+    teamId: 'demo-team-2',
   },
   {
     id: 5,
@@ -120,6 +132,41 @@ export const team: TeamMember[] = [
     languages: ['English', 'Arabic', 'Russian'],
     active: true,
     openLeads: 5,
+    teamId: 'demo-team-2',
+  },
+  // A second manager's team, and an agent nobody manages yet (the hierarchy demo).
+  {
+    id: 6,
+    name: 'Nadia Rahman',
+    email: 'nadia@svishrealty.com',
+    role: 'Manager',
+    initials: 'NR',
+    languages: ['English', 'Arabic'],
+    active: true,
+    openLeads: 0,
+    teamId: 'demo-team-6',
+  },
+  {
+    id: 7,
+    name: 'Omar Farouk',
+    email: 'omar@svishrealty.com',
+    role: 'Agent',
+    initials: 'OF',
+    languages: ['English', 'Arabic', 'French'],
+    active: true,
+    openLeads: 0,
+    teamId: 'demo-team-6',
+  },
+  {
+    id: 8,
+    name: 'Priya Nair',
+    email: 'priya@svishrealty.com',
+    role: 'Agent',
+    initials: 'PN',
+    languages: ['English', 'Malayalam', 'Hindi'],
+    active: true,
+    openLeads: 0,
+    teamId: null,
   },
 ]
 
@@ -299,7 +346,7 @@ const baseLeads: Array<
     2750000,
     'AED',
     'End-use',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Dubai Hills',
     'Hindi',
   ],
@@ -397,7 +444,7 @@ const baseLeads: Array<
     1250000,
     'AED',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'JVC',
     'Gujarati',
   ],
@@ -439,7 +486,7 @@ const baseLeads: Array<
     29000000,
     'INR',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Business Bay',
     'Hindi',
   ],
@@ -481,7 +528,7 @@ const baseLeads: Array<
     145000000,
     'LKR',
     'Investment',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Dubai South',
     'Sinhala',
   ],
@@ -509,7 +556,7 @@ const baseLeads: Array<
     5200000,
     'AED',
     'End-use',
-    'Unassigned',
+    'Suhail Sadikeen',
     'Meydan',
     'Arabic',
   ],
@@ -553,6 +600,7 @@ export function demoLeads(now: Date = new Date()): Lead[] {
       purpose: l[8],
       agent: l[9],
       agentId: member?.id ?? null,
+      teamId: member?.teamId ?? null,
       area: l[10],
       language: l[11],
       nextFollowUp: formatDateTime(followUp),
@@ -697,6 +745,8 @@ export function demoProperties(): import('@/lib/crm-types').PropertyItem[] {
     paymentPlan: '',
     permitNumber: '',
     description: '',
+    publishPropertyFinder: false,
+    publishBayut: false,
     createdById: null,
     createdBy: 'Demo admin',
     developer: '',
@@ -798,8 +848,55 @@ export function demoDeals(
                 { id: 'dp2', label: 'Instalment 10%', amountAED: property.priceAED / 10, dueAt: new Date(now.getTime() + 20 * day).toISOString(), status: 'pending' as const, receivedAt: null, reference: '' },
               ]
             : [],
+        // The completed deal: half the agent's share paid so far, the rest still owed.
+        payouts:
+          stage === 'completed'
+            ? [{ id: `dpo${index + 1}`, amountAED: Math.round(commission / 4), paidAt: new Date(now.getTime() - 3 * day).toISOString(), reference: 'TRF-2207', recordedBy: 'Vishwa' }]
+            : [],
         kycComplete: stage === 'completed',
       },
     ]
   })
+}
+
+/**
+ * Demo stage history: each sample lead walked from New to its current stage,
+ * with waits that vary from lead to lead, so the stage-time report has data.
+ */
+export function demoStageHistory(leads: Lead[], now: Date = new Date()): import('@/lib/stage-time').StageChange[] {
+  const order: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation', 'Won']
+  const day = 24 * 60 * 60 * 1000
+  return leads.flatMap((lead, index) => {
+    const created = lead.createdAtISO ? new Date(lead.createdAtISO).getTime() : now.getTime() - 30 * day
+    const target = lead.stage === 'Lost' ? order[1 + (index % 3)] : lead.stage
+    const steps = order.slice(0, order.indexOf(target) + 1)
+    const span = Math.max(day, now.getTime() - created)
+    const changes: import('@/lib/stage-time').StageChange[] = []
+    // Spread the moves over the lead's life; later stages take longer.
+    const weights = steps.slice(1).map((_, i) => 1 + ((index + i) % 3))
+    const total = weights.reduce((a, b) => a + b, 0) + 1
+    let at = created
+    steps.slice(1).forEach((stage, i) => {
+      at += (span * 0.8 * weights[i]) / total
+      changes.push({ leadId: lead.id, from: steps[i], to: stage, at: new Date(at).toISOString() })
+    })
+    if (lead.stage === 'Lost') {
+      at += (span * 0.15) / total
+      changes.push({ leadId: lead.id, from: target, to: 'Lost', at: new Date(at).toISOString() })
+    }
+    return changes
+  })
+}
+
+/** Demo targets for this month: a spread so the leaderboard has someone ahead. */
+export function demoTargets(members: TeamMember[], month: string): import('@/lib/targets').TargetItem[] {
+  return members
+    .filter((member) => member.active && member.role !== 'Admin')
+    .map((member, index) => ({
+      userId: String(member.id),
+      month,
+      deals: member.role === 'Manager' ? 3 : 2,
+      viewings: member.role === 'Manager' ? 6 : 8 + (index % 3) * 2,
+      commission: member.role === 'Manager' ? 250_000 : 120_000 + (index % 3) * 40_000,
+    }))
 }

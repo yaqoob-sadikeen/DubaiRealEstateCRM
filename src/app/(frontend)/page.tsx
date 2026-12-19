@@ -1,12 +1,15 @@
 import CRMApp from '@/components/CRMApp'
-import { getCurrentAppUser } from '@/lib/app-auth'
+import { getSessionState } from '@/lib/app-auth'
 import { loadCRMData, serializeSession } from '@/lib/crm-data'
 
 // Always render per request: the page depends on the signed-in user.
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
-  const user = await getCurrentAppUser()
+  const state = await getSessionState()
+  // Admins who haven't given their two-step code yet get the code screen, and no data.
+  const user = state?.mfa === 'ok' ? state.user : null
+  const initialMfa = state && state.mfa !== 'ok' ? { step: state.mfa, name: state.user.name } : null
   const data = user ? await loadCRMData(user) : null
   // One-click role logins load sample data in the browser only. They are on for
   // local development and hidden in production builds unless explicitly enabled.
@@ -25,6 +28,7 @@ export default async function HomePage() {
     <CRMApp
       initialSession={user ? serializeSession(user) : null}
       initialData={data}
+      initialMfa={initialMfa}
       demoLoginEnabled={demoLoginEnabled}
       firebaseEnabled={firebaseEnabled}
     />

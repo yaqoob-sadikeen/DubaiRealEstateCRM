@@ -8,12 +8,12 @@
 
 import { dayLabel, dubaiDayKey, dubaiParts, formatClock } from './dubai-time'
 
-export type NotificationKind = 'assignments' | 'reminders' | 'summary'
+export type NotificationKind = 'assignments' | 'reminders' | 'summary' | 'messages'
 
 /** Which notifications a person wants. Every kind is on unless turned off. */
 export type NotificationPrefs = Record<NotificationKind, boolean>
 
-export const DEFAULT_PREFS: NotificationPrefs = { assignments: true, reminders: true, summary: true }
+export const DEFAULT_PREFS: NotificationPrefs = { assignments: true, reminders: true, summary: true, messages: true }
 
 export const NOTIFICATION_OPTIONS: Array<{ key: NotificationKind; label: string; hint: string }> = [
   {
@@ -30,6 +30,11 @@ export const NOTIFICATION_OPTIONS: Array<{ key: NotificationKind; label: string;
     key: 'summary',
     label: 'Morning summary',
     hint: '08:30 Dubai time: today’s viewings, tasks and follow-ups, and anything overdue.',
+  },
+  {
+    key: 'messages',
+    label: 'WhatsApp replies',
+    hint: 'When one of your clients replies to a WhatsApp message sent from the CRM (the message itself is not shown on the lock screen).',
   },
 ]
 
@@ -135,12 +140,6 @@ export const messages = {
     url: '/?page=leads',
     tag: 'lead-import',
   }),
-  leadWaiting: (lead: { id: string; name: string; source: string }): PushPayload => ({
-    title: 'New lead waiting for an agent',
-    body: `${lead.name} · ${lead.source}`,
-    url: leadUrl(lead.id),
-    tag: `lead-${lead.id}`,
-  }),
   viewingBooked: (
     viewing: { leadId: string; leadName: string; place: string; at: Date },
     by: string,
@@ -150,6 +149,13 @@ export const messages = {
     title: moved ? 'Viewing moved' : 'Viewing booked for you',
     body: `${viewing.leadName} · ${viewing.place} · ${whenLabel(viewing.at, now)} (by ${by})`,
     url: leadUrl(viewing.leadId),
+  }),
+  /** Never includes the message text: it would show on the lock screen. */
+  whatsappReply: (lead: { id: string; name: string }): PushPayload => ({
+    title: 'WhatsApp reply',
+    body: `${lead.name} replied on WhatsApp`,
+    url: leadUrl(lead.id),
+    tag: `whatsapp-${lead.id}`,
   }),
   test: (): PushPayload => ({
     title: 'Notifications are working',
@@ -168,8 +174,6 @@ export type SummaryCounts = {
   tasksOverdue: number
   followUpsOverdue: number
   paymentsOverdue: number
-  /** Managers and admins only. */
-  unassigned: number
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
@@ -189,7 +193,6 @@ export function summaryMessage(name: string, counts: SummaryCounts): PushPayload
   const parts = [
     today.length ? `Today: ${today.join(', ')}.` : '',
     overdue.length ? `Overdue: ${overdue.join(', ')}.` : '',
-    counts.unassigned ? `${plural(counts.unassigned, 'lead')} waiting for an agent.` : '',
   ].filter(Boolean)
   if (!parts.length) return null
   const first = name.trim().split(/\s+/)[0] || 'there'

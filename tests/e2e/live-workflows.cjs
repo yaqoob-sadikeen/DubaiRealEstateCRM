@@ -1,7 +1,7 @@
 // Phase 0 end-to-end test: every fix, on desktop and mobile, checked against MySQL.
 // Needs fixtures from mysql-fixtures.cjs (setup). Run from the project folder:
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb } = require('./lib.cjs')
+const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -44,7 +44,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // 30 extra leads for pagination; one with an overdue follow-up for notifications.
   for (let i = 0; i < 30; i++) {
     await db.query(
-      "INSERT INTO leads (id, name, phone, source, stage, currency, team_id, next_follow_up) VALUES (?, ?, ?, ?, 'new', 'AED', ?, ?)",
+      // Every lead has an owner: these belong to the team's manager.
+      "INSERT INTO leads (id, name, phone, source, stage, currency, team_id, next_follow_up, assigned_agent_id) VALUES (?, ?, ?, ?, 'new', 'AED', ?, ?, (SELECT id FROM users WHERE team_id = ? AND role = 'manager' LIMIT 1))",
       [
         randomUUID(),
         `Test Bulk ${String(i).padStart(2, '0')}`,
@@ -52,6 +53,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
         i % 2 ? 'Bayut' : 'Referral',
         teamA,
         i === 0 ? new Date(Date.now() - 3 * 3600_000) : null,
+        teamA,
       ],
     )
   }
@@ -70,7 +72,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('input[type=email]').fill(`admin@${DOMAIN}`)
   await page.locator('.password-wrap input').fill(PASSWORD)
   await page.getByRole('button', { name: /^Sign in/ }).click()
-  await page.waitForSelector('.sidebar', { timeout: 30000 })
+  await passTwoStep(page, `admin@${DOMAIN}`, '.sidebar')
   check('desktop: email sign-in works', true)
 
   // Dashboard numbers are real (34 test leads were all created today).
@@ -109,6 +111,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('#lead-budget').fill('2500000')
   await page.locator('.tag-picker button', { hasText: 'Dubai Marina' }).click()
   await page.locator('.tag-picker button', { hasText: 'JLT' }).click()
+  // Admins own no leads, so the admin picks who does.
+  await page.getByRole('button', { name: 'Add lead' }).last().click()
+  check('admin must choose a manager or agent', (await page.locator('.drawer-footer [role=alert]').innerText()).includes('manager or agent'))
+  await page.locator('.drawer').getByLabel('Assigned to').selectOption({ label: 'Test agentA1' })
   await page.getByRole('button', { name: 'Add lead' }).last().click()
   const created = await poll("SELECT * FROM leads WHERE name = 'Phase0 Lead'")
   check('new lead saved', Boolean(created), await notice())
@@ -144,18 +150,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.locator('.add-activity').getByRole('button', { name: /Pick a due date/ }).click()
   await page.getByRole('dialog', { name: 'Choose due date' }).getByRole('button', { name: 'Tomorrow' }).click()
   await page.getByRole('button', { name: 'Add activity' }).click()
-  const act = await poll("SELECT * FROM activities WHERE notes = 'Phase0 call about payment plans'")
+  const act = await poll("SELECT * FROM activities WHERE notes = 'Answered — Phase0 call about payment plans'")
   check('activity saved with the chosen time (Dubai 15:30 = 11:30 UTC)', act && act.occurred_at.toISOString().slice(11, 16) === '11:30', act && act.occurred_at.toISOString())
   const fu = await poll("SELECT next_follow_up FROM leads WHERE name = 'Phase0 Lead'", [], (r) => r && r.next_follow_up)
   check('activity also set the next follow-up', Boolean(fu && fu.next_follow_up))
   check('timeline shows the new activity', (await page.locator('.timeline').innerText()).includes('Phase0 call about payment plans'))
 
-  // Private note appears in the list.
-  await page.locator('.activity-tabs button', { hasText: 'Notes' }).click()
-  await page.getByPlaceholder(/Keep private context/).fill('Phase0 private note')
-  await page.getByRole('button', { name: 'Save private note' }).click()
-  await poll("SELECT id FROM private_notes WHERE body = 'Phase0 private note'")
-  check('saved private note is listed', (await page.locator('.private-notes').innerText()).includes('Phase0 private note'))
+  check('lead has no private notes tab', (await page.locator('.activity-tabs button', { hasText: 'Notes' }).count()) === 0)
 
   // Property: add, edit, remove.
   await page.getByRole('button', { name: /Add property or project/ }).click()
@@ -222,9 +223,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await page.getByPlaceholder(/Search by name/).fill('Test Bulk 0')
   await page.getByLabel('Select Test Bulk 01').check()
   await page.getByLabel('Select Test Bulk 02').check()
-  await page.getByLabel('Agent for selected leads').selectOption({ label: `Test Twin (twin-b@${DOMAIN})` })
+  await page.getByLabel('Assign selected leads to').selectOption({ label: `Test Twin (twin-b@${DOMAIN})` })
   await page.locator('.bulkbar').getByRole('button', { name: 'Assign' }).click()
-  const bulk = await poll("SELECT assigned_agent_id FROM leads WHERE name = 'Test Bulk 02'", [], (r) => r && r.assigned_agent_id)
+  const bulk = await poll("SELECT assigned_agent_id FROM leads WHERE name = 'Test Bulk 02'", [], (r) => r && r.assigned_agent_id === twinB)
   check('bulk assign picks the right agent when two share a name', bulk && bulk.assigned_agent_id === twinB, bulk && bulk.assigned_agent_id)
   await page.getByLabel('Select Test Bulk 03').check()
   await page.getByLabel('Stage for selected leads').selectOption('Viewing')
@@ -240,12 +241,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     'Full name;Mobile;Email;Source;Budget\nPhase0 Import One;+971 55 123 4501;one@example.com;Bayut;2.5M\nPhase0 Duplicate;+971 50 900 1005;;Bayut;\nPhase0 Bad Email;+971 55 123 4502;not-an-email;Bayut;\n',
   )
   await page.getByLabel('Choose CSV file').setInputFiles(csvPath)
+  // Admins choose which manager's team gets the leads.
+  await page.getByRole('button', { name: /Import 3 leads/ }).click()
+  check('admin import asks for the manager’s team', (await page.locator('.desktop-modal .login-error').innerText()).includes('Choose the manager'))
+  await page.getByLabel('Manager’s team').selectOption({ label: 'Test managerA’s team' })
   await page.getByRole('button', { name: /Import 3 leads/ }).click()
   await page.locator('.desktop-modal li').first().waitFor({ timeout: 15000 })
   const report = await page.locator('.desktop-modal').innerText()
   check('import report lists the duplicate and the invalid row', /duplicates skipped/.test(report) && /Row 4/.test(report), report.slice(0, 300))
-  const imported = await one("SELECT budget, source FROM leads WHERE name = 'Phase0 Import One'")
+  const imported = await one("SELECT budget, source, team_id, assigned_agent_id FROM leads WHERE name = 'Phase0 Import One'")
   check('valid CSV row imported with parsed budget (2.5M)', imported && Number(imported.budget) === 2500000, JSON.stringify(imported))
+  const managerA = await one("SELECT id FROM users WHERE email = ?", [`managera@${DOMAIN}`])
+  check('imported lead goes to that manager’s team, owned by the manager', imported && imported.team_id === teamA && imported.assigned_agent_id === managerA?.id, JSON.stringify(imported))
   await page.locator('.desktop-modal-footer').getByRole('button', { name: 'Close', exact: true }).click()
 
   // --- Pipeline drag and drop -------------------------------------------------------
@@ -277,7 +284,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
   // --- Team and Settings -----------------------------------------------------------------
   await page.locator('.sidebar nav button', { hasText: 'Team' }).click()
-  check('team cards show real open-task counts', (await page.locator('.team-grid').innerText()).includes('Open tasks'))
+  check('team cards show real open-task counts', (await page.locator('.team-grid').first().innerText()).includes('Open tasks'))
+  const sections = await page.locator('.team-section-head h2').allInnerTexts()
+  check('team page shows the hierarchy: admin, then each manager’s team', sections[0] === 'Admin' && sections.includes('Test managerA’s team') && sections.includes('Test managerB’s team'), sections.join(' | '))
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
   const settings = await page.locator('.content').innerText()
   check('settings have no fake biometrics, idle lock or company fields', !/fingerprint|Lock app when idle|Company name/.test(settings), settings.slice(0, 200))
@@ -301,9 +310,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   check('audit: document upload and every opening recorded', has('document.upload') && has('document.download', 'Phase0 Lead'))
   check('audit: CSV import recorded', has('lead.import'))
   check('audit: task deletion and bulk changes recorded', auditRows.some((row) => row.action === 'lead.update' && row.changes && 'agent' in row.changes))
-  check('audit: no note text stored', !auditRows.some((row) => /Phase0 private note|payment plans/.test(row.summary + JSON.stringify(row.changes))))
+  check('audit: no note text stored', !auditRows.some((row) => /payment plans/.test(row.summary + JSON.stringify(row.changes))))
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-  await page.locator('.settings-nav button', { hasText: 'Audit log' }).click()
+  await page.getByRole('radio', { name: 'Audit log', exact: true }).click()
   await page.getByText(/Created lead Phase0 Lead/).first().waitFor({ timeout: 15000 })
   check('admin can read the audit log on desktop', (await page.locator('.settings-panel').innerText()).includes('Opened passport document'))
   await page.getByRole('tab', { name: 'Documents' }).click()
@@ -319,10 +328,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await m.locator('input[type=email]').fill(`admin@${DOMAIN}`)
   await m.locator('.password-wrap input').fill(PASSWORD)
   await m.getByRole('button', { name: /^Sign in/ }).click()
-  await m.waitForSelector('.m-bottom-nav', { timeout: 30000 })
+  await passTwoStep(m, `admin@${DOMAIN}`, '.m-bottom-nav')
   const home = await m.locator('.m-main').innerText()
   check('mobile home: no hard-coded "18 / 7 / 9 / 6" stats', !/New leads\s*18/.test(home))
-  check('mobile home: follow-ups due shows the overdue lead', home.includes(overdueLead))
+  // The admin's own day is empty; "Everyone" shows the agents' overdue follow-ups.
+  await m.locator('.m-my-day').getByRole('radio', { name: 'Everyone' }).click()
+  const overdueGroup = m.locator('.m-day-group', { hasText: 'Overdue' })
+  const showAll = overdueGroup.locator('.m-day-more', { hasText: 'Show all' })
+  if (await showAll.count()) await showAll.click()
+  check('mobile My day (Everyone): overdue shows the overdue lead', (await overdueGroup.innerText().catch(() => '')).includes(overdueLead))
   check('mobile: Tasks is in the bottom bar', (await m.locator('.m-bottom-nav').innerText()).includes('Tasks'))
 
   // Quick lead with extra details: every field saved.
@@ -340,6 +354,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await m.getByPlaceholder('Optional').fill('Phase0 campaign')
   await m.getByLabel(/Interested in Golden Visa/).check()
   await m.getByPlaceholder('1500000').fill('900000')
+  await m.locator('.m-sheet select[aria-label="Assigned to"]').selectOption({ label: 'Test agentA1' }) // admins pick the owner
   await m.getByRole('button', { name: 'Add lead', exact: true }).click()
   const ml = await poll("SELECT * FROM leads WHERE name = 'Phase0 Mobile'")
   check(
@@ -386,7 +401,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
   // Tasks: tick saves.
   await m.locator('.m-bottom-nav button', { hasText: 'Tasks' }).click()
-  await m.locator('.m-task-group label', { hasText: 'Phase0 task today' }).getByRole('button').click()
+  await m.locator('.m-task-group label', { hasText: 'Phase0 task today' }).getByRole('checkbox').click()
   check('mobile task tick saves to MySQL', (await poll("SELECT status FROM crm_tasks WHERE title = 'Phase0 task today'", [], (r) => r && r.status === 'completed'))?.status === 'completed')
 
   // More: only real tools; calendar and reports use real data.
@@ -420,11 +435,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   check('demo dashboard has follow-ups (dates relative to today)', (await demo.locator('.followup-list .followup-row').count()) > 0)
   await demo.locator('.followup-list .followup-row').first().locator('button').first().click()
   await demo.waitForSelector('.detail-header')
-  await demo.locator('.activity-tabs button', { hasText: 'Notes' }).click()
-  await demo.getByPlaceholder(/Keep private context/).fill('Demo note once')
-  await demo.getByRole('button', { name: 'Save private note' }).click()
+  await demo.locator('textarea[placeholder^="What happened"]').fill('Demo activity once')
+  await demo.getByRole('button', { name: 'Add activity' }).click()
   await demo.waitForTimeout(500)
-  check('demo: a saved note appears exactly once', (await demo.getByText('Demo note once').count()) === 1)
+  check('demo: a logged activity appears exactly once', (await demo.getByText('Demo activity once').count()) === 1)
 
   check('no browser errors', errors.length === 0, errors.join(' | '))
   await browser.close()
