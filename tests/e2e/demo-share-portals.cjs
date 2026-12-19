@@ -161,8 +161,12 @@ const login = async (page, role) => {
   const mBell = m.locator('.m-topbar .bell-ring-btn')
   const mBox = await mBell.boundingBox()
   check('phone bell: the same 50px tap area', Math.round(mBox.width) === 50 && Math.round(mBox.height) === 50, `${mBox.width}×${mBox.height}`)
-  const mBell2 = await mBell.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, fill: getComputedStyle(el.querySelector('path')).fill }))
-  check('phone bell: white bell, no circle', mBell2.bg === 'rgba(0, 0, 0, 0)' && mBell2.fill === 'rgb(255, 255, 255)', JSON.stringify(mBell2))
+  const mBell2 = await mBell.evaluate((el) => ({
+    bg: getComputedStyle(el).backgroundColor,
+    fill: getComputedStyle(el.querySelector('path')).fill,
+    ink: getComputedStyle(el.closest('.m-topbar')).color,
+  }))
+  check('phone bell: the bar\'s text colour, no circle', mBell2.bg === 'rgba(0, 0, 0, 0)' && mBell2.fill === mBell2.ink, JSON.stringify(mBell2))
   await m.screenshot({ path: `${OUT}/bell-mobile.png`, clip: { x: 0, y: 0, width: 390, height: 120 } })
   await m.locator('nav button', { hasText: 'More' }).click()
   await m.getByRole('button', { name: /^Properties/ }).click()

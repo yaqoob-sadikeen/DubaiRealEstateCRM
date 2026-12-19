@@ -1,7 +1,7 @@
-// The official logo: reversed (white & burgundy) on black — login panel, phone
-// header, and the desktop sidebar in dark mode — with no white box; primary
-// (black & burgundy) artwork on white — phone login card and the desktop sidebar
-// in light mode. The phone header has only the bell.
+// The official logo: reversed (white & burgundy) on black — login panel, and the
+// desktop sidebar and phone header in dark mode — with no white box; primary
+// (black & burgundy) artwork on white — phone login card, and the desktop sidebar
+// and phone header in light mode. The phone header has only the bell.
 const { BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
 const OUT = OUTPUT_DIR
 const results = []
@@ -63,7 +63,7 @@ const transparent = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'
   await ctx.close()
 
   // ================= Mobile =================
-  const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' })
   const m = await mctx.newPage()
   watch(m)
   await m.goto(BASE, { waitUntil: 'networkidle', timeout: 180000 })
@@ -75,18 +75,32 @@ const transparent = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'
   const header = m.locator('.m-topbar')
   check('phone header: no search button', (await header.getByRole('button', { name: 'Search leads' }).count()) === 0)
   check('phone header: one bell button', (await header.getByRole('button', { name: /^Notifications/ }).count()) === 1)
-  const top = await logoInfo(m.locator('.m-top-logo'))
+  const headerBg = () => header.evaluate((el) => getComputedStyle(el).backgroundColor)
+  // The bar is 96% opaque (blur behind it), so browsers report it as color(srgb …).
+  const isWhite = (bg) => /^rgba?\(255, 255, 255/.test(bg) || /^color\(srgb 1 1 1/.test(bg)
+  const isBlack = (bg) => /^rgba?\(5, 5, 6/.test(bg) || /^color\(srgb 0\.0196\d* 0\.0196\d* 0\.0235/.test(bg)
+  check('phone header (light): white', isWhite(await headerBg()), await headerBg())
+  check('phone header (light): one logo shown', (await m.locator('.m-top-logo:visible').count()) === 1)
+  const top = await logoInfo(m.locator('.m-top-logo:visible'))
   const firstCard = await m.locator('.m-main-home').boundingBox()
-  check('phone header: official reversed logo', top.src === '/brand/svish-realty-reversed.svg' && top.loaded, top.src)
+  check('phone header (light): official primary logo', top.src === '/brand/svish-realty-primary.svg' && top.loaded, top.src)
   check('phone header: logo is 70px tall', Math.round(top.height) === 70, `${top.height}px`)
   check('phone header: no white box', transparent(top.background), top.background)
   const hb = await header.boundingBox()
-  const lb = await m.locator('.m-top-logo').boundingBox()
+  const lb = await m.locator('.m-top-logo:visible').boundingBox()
   const bell = await header.getByRole('button', { name: /^Notifications/ }).boundingBox()
   check('phone header: logo centred', Math.abs(lb.x + lb.width / 2 - hb.width / 2) <= 2, `centre ${Math.round(lb.x + lb.width / 2)} of ${hb.width}`)
   check('phone header: logo clear of the bell', lb.x + lb.width < bell.x, `${Math.round(lb.x + lb.width)} < ${Math.round(bell.x)}`)
   check('phone home: content starts below the taller header', Math.round(firstCard.y) === 0 && (await m.locator('.m-main-home').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop))) === Math.round(hb.height), `header ${hb.height}px`)
   await m.screenshot({ path: `${OUT}/brand-mobile-header.png`, clip: { x: 0, y: 0, width: 390, height: 160 } })
+
+  // Dark mode: the bar turns black and shows the reversed artwork.
+  await m.evaluate(() => (document.documentElement.dataset.mobileTheme = 'dark'))
+  check('phone header (dark): black', isBlack(await headerBg()), await headerBg())
+  check('phone header (dark): one logo shown', (await m.locator('.m-top-logo:visible').count()) === 1)
+  const darkTop = await logoInfo(m.locator('.m-top-logo:visible'))
+  check('phone header (dark): official reversed logo', darkTop.src === '/brand/svish-realty-reversed.svg' && darkTop.loaded, darkTop.src)
+  await m.screenshot({ path: `${OUT}/brand-mobile-header-dark.png`, clip: { x: 0, y: 0, width: 390, height: 160 } })
   await mctx.close()
 
   check('no browser errors', errors.length === 0, errors.slice(0, 4).join(' | '))

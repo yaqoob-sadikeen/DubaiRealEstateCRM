@@ -3077,15 +3077,27 @@ export default function MobileApp({
       <header className={`m-topbar ${page === 'home' ? 'm-topbar-home' : ''}`}>
         <div className="m-topbar-title">
           {page === 'home' ? (
-            <Image
-              className="m-top-logo"
-              src="/brand/svish-realty-reversed.svg"
-              alt="Svish Realty"
-              width={612}
-              height={546}
-              priority
-              unoptimized
-            />
+            // The official logo: primary on the white bar (light), reversed on the black one (dark).
+            <>
+              <Image
+                className="m-top-logo m-logo-for-light"
+                src="/brand/svish-realty-primary.svg"
+                alt="Svish Realty"
+                width={612}
+                height={546}
+                priority
+                unoptimized
+              />
+              <Image
+                className="m-top-logo m-logo-for-dark"
+                src="/brand/svish-realty-reversed.svg"
+                alt="Svish Realty"
+                width={612}
+                height={546}
+                priority
+                unoptimized
+              />
+            </>
           ) : (
             <span>SVISH REALTY</span>
           )}

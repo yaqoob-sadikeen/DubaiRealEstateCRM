@@ -12,7 +12,7 @@ const login = async (page, role, theme = 'Light') => {
   await page.goto(BASE, { waitUntil: 'networkidle', timeout: 180000 })
   await page.evaluate((t) => {
     localStorage.setItem('svish-desktop-theme', t)
-    localStorage.setItem('svish-mobile-theme', 'light')
+    localStorage.setItem('svish-theme', 'Light')
   }, theme)
   await page.goto(BASE, { waitUntil: 'networkidle', timeout: 180000 })
   await page.getByRole('button', { name: new RegExp(`^${role}`) }).click()
@@ -165,7 +165,7 @@ const inside = (outer, inner) =>
   const mWa = m.locator('.m-detail-contact .contact-btn--whatsapp')
   await mCall.waitFor()
   const mStyle = await mCall.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, ink: getComputedStyle(el).color }))
-  check('phone: same buttons, dark set on the black header', mStyle.bg === 'rgb(36, 32, 34)' && mStyle.ink === 'rgb(247, 244, 245)', JSON.stringify(mStyle))
+  check('phone (light): white header, light buttons', mStyle.bg === 'rgb(232, 232, 232)' && mStyle.ink === 'rgb(9, 9, 9)' && (await m.locator('.m-detail-header').evaluate((el) => getComputedStyle(el).backgroundColor)) === 'rgb(255, 255, 255)', JSON.stringify(mStyle))
   const shape = (el) => {
     const s = getComputedStyle(el)
     return `${s.borderRadius}|${s.backgroundColor}|${s.height}`
@@ -187,6 +187,13 @@ const inside = (outer, inner) =>
   await m.mouse.move(0, 0)
   await m.waitForTimeout(900)
   await m.locator('.m-detail-header').screenshot({ path: `${OUT}/contact-buttons-phone.png` })
+  await m.evaluate(() => (document.documentElement.dataset.mobileTheme = 'dark'))
+  await m.waitForTimeout(500) // the buttons fade between themes
+  const mDark = await mCall.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, ink: getComputedStyle(el).color }))
+  const mHeadDark = await m.locator('.m-detail-header').evaluate((el) => getComputedStyle(el).backgroundColor)
+  check('phone (dark): black header, dark buttons', mDark.bg === 'rgb(36, 32, 34)' && mDark.ink === 'rgb(247, 244, 245)' && mHeadDark === 'rgb(5, 5, 6)', JSON.stringify([mDark, mHeadDark]))
+  await m.locator('.m-detail-header').screenshot({ path: `${OUT}/contact-buttons-phone-dark.png` })
+  await m.evaluate(() => (document.documentElement.dataset.mobileTheme = 'light'))
 
   // Archive on the phone, then restore from More → Archived leads.
   m.once('dialog', (d) => d.accept())
@@ -197,6 +204,7 @@ const inside = (outer, inner) =>
   const mRow = m.locator('.archived-leads li', { hasText: mName })
   await mRow.waitFor({ timeout: 10000 })
   check('phone: archived lead listed under More → Archived leads', true)
+  check('phone (light): inner page header is white', (await m.locator('.m-feature-header').evaluate((el) => getComputedStyle(el).backgroundColor)) === 'rgb(255, 255, 255)')
   await m.screenshot({ path: `${OUT}/archived-leads-phone.png` })
   const mRowBox = await mRow.boundingBox()
   check('phone: archived list fits the screen', mRowBox.x >= 0 && mRowBox.x + mRowBox.width <= 390, JSON.stringify(mRowBox))

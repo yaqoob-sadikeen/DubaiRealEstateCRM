@@ -176,10 +176,12 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   (`bg-[var(--tone-amber-bg)]` etc.) on desktop and mobile. `tests/e2e/demo-contrast.cjs`
   checks text contrast on every desktop screen in light and dark.
 - Logo: only the client's official artwork in `public/brand/`, unchanged and never
-  redrawn. On black (phone header, login panel) use `svish-realty-reversed.svg`
+  redrawn. On black (login panel) use `svish-realty-reversed.svg`
   (white & burgundy, background removed); on white use `svish-realty-primary.svg`.
-  The desktop sidebar is white in light mode and dark in dark mode, so it carries
-  both (`<Brand themed />`) and CSS shows the matching one. Never put the logo in a
+  The desktop sidebar and the phone's top bars are white in light mode and black in
+  dark mode, so they carry both (`<Brand themed />`; `.m-logo-for-light/-dark` on the
+  phone) and CSS shows the matching one. Phone bars use the `--m-head-*` tokens,
+  never fixed black. Never put the logo in a
   white box. Sidebar buttons are the Uiverse pill style (credit kept in styles.css):
   burgundy `--navy` on hover and for the current page, never another hue.
 - Other Uiverse pieces (credit kept in the component and in styles.css): `BellButton`

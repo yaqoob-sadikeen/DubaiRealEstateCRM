@@ -4010,6 +4010,13 @@
     --m-navy: #711323;
     --m-gold: #7a1021;
     --m-safe: env(safe-area-inset-bottom, 0px);
+    /* Phone top bars (home, lead page, inner pages): white in light mode, black in dark. */
+    --m-head-bg: #ffffff;
+    --m-head-ink: #151517;
+    --m-head-kicker: #711323;
+    --m-head-soft: rgb(21 21 23 / 0.06);
+    --m-head-line: #e3dcde;
+    --m-head-shadow: 0 1px 0 #e9e3e5, 0 5px 18px rgb(21 21 23 / 0.06);
   }
 
   body {
@@ -4052,8 +4059,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    color: white;
-    background: color-mix(in srgb, #0b0b0d 96%, transparent);
+    color: var(--m-head-ink);
+    background: color-mix(in srgb, var(--m-head-bg) 96%, transparent);
+    box-shadow: var(--m-head-shadow);
     backdrop-filter: blur(16px);
   }
 
@@ -4079,7 +4087,7 @@
 
   .m-topbar span {
     display: block;
-    color: #d69aa6;
+    color: var(--m-head-kicker);
     font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.16em;
@@ -4105,8 +4113,8 @@
     border-radius: 50%;
     display: grid;
     place-items: center;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
   }
 
   .m-bottom-nav {
@@ -5048,9 +5056,9 @@
     inset: 0 0 auto;
     min-height: 138px;
     padding: max(10px, env(safe-area-inset-top)) 14px 12px;
-    color: white;
-    background: #0b0b0d;
-    box-shadow: 0 5px 18px rgb(15 31 61 / 0.2);
+    color: var(--m-head-ink);
+    background: var(--m-head-bg);
+    box-shadow: var(--m-head-shadow);
   }
 
   .m-detail-name,
@@ -5086,10 +5094,10 @@
     max-width: 112px;
     min-height: 40px;
     padding: 0 8px;
-    border: 1px solid rgb(255 255 255 / 0.2);
+    border: 1px solid var(--m-head-line);
     border-radius: 8px;
-    color: white;
-    background: #1b3157;
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
     font-size: 13px;
   }
 
@@ -5098,14 +5106,7 @@
     gap: 9px;
   }
 
-  /* The phone's lead header is always black, so its buttons use the dark set. */
   .m-detail-contact .contact-btn {
-    --contact-bg: var(--contact-night-bg);
-    --contact-ink: var(--contact-night-ink);
-    --contact-ink-pressed: var(--contact-night-ink-pressed);
-    --contact-shade: var(--contact-night-shade);
-    --contact-light: var(--contact-night-light);
-    --contact-ripple: var(--contact-night-ripple);
     /* Not the phone's usual flex buttons: the logo must follow the label. */
     display: block;
     flex: 1;
@@ -6130,8 +6131,9 @@
     display: grid;
     grid-template-columns: 44px 1fr 44px;
     align-items: center;
-    color: white;
-    background: #0b0b0d;
+    color: var(--m-head-ink);
+    background: var(--m-head-bg);
+    box-shadow: var(--m-head-shadow);
   }
 
   .m-feature-header button {
@@ -6139,8 +6141,8 @@
     height: 44px;
     border: 0;
     border-radius: 50%;
-    color: white;
-    background: rgb(255 255 255 / 0.08);
+    color: var(--m-head-ink);
+    background: var(--m-head-soft);
     font-size: 28px;
   }
 
@@ -7203,11 +7205,12 @@
     --m-muted: #aaa3a5;
     --m-line: #302b2d;
     --m-navy: #711323;
-  }
-
-  .m-topbar,
-  .m-detail-header {
-    background: #050506;
+    --m-head-bg: #050506;
+    --m-head-ink: #ffffff;
+    --m-head-kicker: #d69aa6;
+    --m-head-soft: rgb(255 255 255 / 0.08);
+    --m-head-line: rgb(255 255 255 / 0.2);
+    --m-head-shadow: 0 5px 18px rgb(0 0 0 / 0.4);
   }
 
   .m-followup-card {
@@ -7243,6 +7246,12 @@
     --m-text: #151517;
     --m-muted: #746c6e;
     --m-line: #e9e3e5;
+    --m-head-bg: #ffffff;
+    --m-head-ink: #151517;
+    --m-head-kicker: #711323;
+    --m-head-soft: rgb(21 21 23 / 0.06);
+    --m-head-line: #e3dcde;
+    --m-head-shadow: 0 1px 0 #e9e3e5, 0 5px 18px rgb(21 21 23 / 0.06);
     color-scheme: light;
   }
 
@@ -7252,13 +7261,13 @@
     --m-text: #ffffff;
     --m-muted: #aaa3a5;
     --m-line: #302b2d;
+    --m-head-bg: #050506;
+    --m-head-ink: #ffffff;
+    --m-head-kicker: #d69aa6;
+    --m-head-soft: rgb(255 255 255 / 0.08);
+    --m-head-line: rgb(255 255 255 / 0.2);
+    --m-head-shadow: 0 5px 18px rgb(0 0 0 / 0.4);
     color-scheme: dark;
-  }
-
-  :root[data-mobile-theme='dark'] .m-topbar,
-  :root[data-mobile-theme='dark'] .m-detail-header,
-  :root[data-mobile-theme='dark'] .m-feature-header {
-    background: #050506;
   }
 }
 
@@ -8261,7 +8270,7 @@
    MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
    Notification bell button (src/components/BellButton.tsx); classes renamed
    from .button/.bell. No background circle: just the ringing bell, in the
-   text colour of the bar it sits in (ink on desktop, white in the phone header). */
+   text colour of the bar it sits in (ink on desktop, the phone bar's ink on the phone). */
 .bell-ring-btn,
 .mobile-app .m-topbar .bell-ring-btn {
   width: 50px;
@@ -9042,15 +9051,53 @@
 }
 @media (max-width: 767px) and (prefers-color-scheme: dark) {
   :root:not([data-mobile-theme='light']) {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
     --contact-call: #8f1a2e;
   }
 }
 @media (max-width: 767px) {
   :root[data-mobile-theme='dark'] {
+    --contact-bg: var(--contact-night-bg);
+    --contact-ink: var(--contact-night-ink);
+    --contact-ink-pressed: var(--contact-night-ink-pressed);
+    --contact-shade: var(--contact-night-shade);
+    --contact-light: var(--contact-night-light);
+    --contact-ripple: var(--contact-night-ripple);
     --contact-call: #8f1a2e;
   }
   :root[data-mobile-theme='light'] {
+    --contact-bg: #e8e8e8;
+    --contact-ink: #090909;
+    --contact-ink-pressed: #595959;
+    --contact-shade: #c5c5c5;
+    --contact-light: #ffffff;
+    --contact-ripple: rgba(0, 0, 0, 0.05);
     --contact-call: #711323;
+  }
+}
+/* Phone home logo: primary on the white bar, reversed on the black one. */
+.m-logo-for-dark {
+  display: none !important;
+}
+@media (max-width: 767px) and (prefers-color-scheme: dark) {
+  :root:not([data-mobile-theme='light']) .m-logo-for-light {
+    display: none !important;
+  }
+  :root:not([data-mobile-theme='light']) .m-logo-for-dark {
+    display: block !important;
+  }
+}
+@media (max-width: 767px) {
+  :root[data-mobile-theme='dark'] .m-logo-for-light {
+    display: none !important;
+  }
+  :root[data-mobile-theme='dark'] .m-logo-for-dark {
+    display: block !important;
   }
 }
 .contact-btn {
