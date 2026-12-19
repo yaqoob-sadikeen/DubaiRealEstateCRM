@@ -19,6 +19,8 @@ import {
 } from '@/lib/crm-insights'
 import type { DailyCount, PropertyItem, TeamItem, TemplateItem, ViewingItem } from '@/lib/crm-types'
 import { addDaysToKey, dayLabel, dubaiDayKey, formatDateTime } from '@/lib/dubai-time'
+import type { StageRuleSettings } from '@/lib/stage-rules'
+import { StageRulesSettings } from '../components/realestate/StageRulesSettings'
 
 export type FeatureKey =
   | 'work'
@@ -31,6 +33,7 @@ export type FeatureKey =
   | 'templates'
   | 'leadcapture'
   | 'portals'
+  | 'stages'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
@@ -43,6 +46,7 @@ const featureTitles: Record<FeatureKey, string> = {
   templates: 'WhatsApp templates',
   leadcapture: 'Lead capture',
   portals: 'Portal listings',
+  stages: 'Automatic stages',
 }
 
 export function MobileMore({
@@ -74,6 +78,7 @@ export function MobileMore({
         ['calendar', 'Calendar', 'calendar'],
         ['notifications', 'Notifications', 'bell'],
         ['properties', 'Properties', 'building'],
+        ['stages', 'Automatic stages', 'pipeline'],
       ],
     },
     {
@@ -152,6 +157,8 @@ export type FeatureContext = {
   userName: string
   notify: (message: string) => void
   deals: DealsShared
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
 }
 
 export function FeaturePage({
@@ -216,6 +223,15 @@ export function FeaturePage({
           />
         )}
         {feature === 'deals' && <DealsView {...context.deals} />}
+        {feature === 'stages' && (
+          <div className="m-card p-4">
+            <StageRulesSettings
+              rules={context.stageRules}
+              canEdit={role === 'Admin'}
+              onSaved={context.onStageRulesSaved}
+            />
+          </div>
+        )}
         {feature === 'properties' && (
           <PropertiesView
             properties={context.properties}

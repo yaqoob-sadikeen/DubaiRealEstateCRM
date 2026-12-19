@@ -23,10 +23,28 @@
   --surface-2: #f6f4f4;
   --ink: #171719;
   --ink-2: #332e30;
+  /* Galaxy button (Convert to deal): its own colours, the same in light and dark. */
+  /* Glass switch gliders (phone List / Board / Calendar): silver, gold, platinum. */
+  --glass-silver-from: #c0c0c055;
+  --glass-silver-to: #e0e0e0;
+  --glass-silver-glow: rgba(192, 192, 192, 0.5);
+  --glass-gold-from: #ffd70055;
+  --glass-gold-to: #ffcc00;
+  --glass-gold-glow: rgba(255, 215, 0, 0.5);
+  --glass-platinum-from: #d0e7ff55;
+  --glass-platinum-to: #a0d8ff;
+  --glass-platinum-glow: rgba(160, 216, 255, 0.5);
+  --glass-shine: rgba(255, 255, 255, 0.4);
+  --glass-shade: rgba(0, 0, 0, 0.3);
+  /* Text on the light gliders (white would be unreadable on silver and gold). */
+  --glass-on: #17161a;
+  --galaxy-bg: #0c0c14;
+  --galaxy-text: #ffffff;
+  --galaxy-primary: #8553f4;
+  --galaxy-secondary: #3b82f6;
+  --galaxy-accent: #f43f5e;
+  --galaxy-shadow: rgba(133, 83, 244, 0.4);
   /* Notification bell (Uiverse button): dark circle, white bell, in both themes. */
-  --bell-bg: rgb(44, 44, 44);
-  --bell-bg-hover: rgb(56, 56, 56);
-  --bell-ink: #ffffff;
   --accent-text: #711323;
   --gold-text: #7a1021;
   --green-text: #137c5b;
@@ -2230,17 +2248,6 @@
 .task-row:last-child {
   border: 0;
 }
-.task-check {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--green-text);
-  display: grid;
-  place-items: center;
-}
 .task-row strong {
   display: block;
   color: var(--ink-2);
@@ -2452,24 +2459,88 @@
   align-items: start;
 }
 .settings-nav {
-  display: grid;
-  gap: 4px;
+  min-width: 0;
 }
-.settings-nav button {
-  height: 40px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
+/* From Uiverse.io by Smit-Prajapati - https://uiverse.io/Smit-Prajapati/quick-panther-98
+   MIT License, Copyright (c) Smit-Prajapati (Smit Prajapati)
+   The Settings section list (src/components/SettingsNav.tsx). The yellow is the
+   app's burgundy text token, so it follows light and dark mode; the glider's
+   position comes from --glider-index / --glider-total instead of nth-of-type rules. */
+.glider-radio {
+  --main-color: var(--accent-text);
+  --main-color-opacity: color-mix(in srgb, var(--accent-text) 11%, transparent);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding-left: 0.5rem;
+}
+.glider-radio label {
+  position: relative;
+  cursor: pointer;
+  padding: 1rem;
   color: var(--muted);
-  text-align: left;
-  padding: 0 12px;
   font-size: 12.5px;
+  transition: all 0.3s ease-in-out;
 }
-.settings-nav button.active {
-  background: var(--surface);
-  color: var(--accent-text);
-  font-weight: 600;
-  box-shadow: 0 1px 4px #71132314;
+/* The real radio covers its label: clicks, taps and arrow keys all work. */
+.glider-radio input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.glider-radio label.is-checked {
+  color: var(--main-color);
+}
+.glider-radio label:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+  border-radius: 7px;
+}
+.glider-radio-track {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(0deg, transparent 0%, var(--line-strong) 50%, transparent 100%);
+  pointer-events: none;
+}
+.glider-radio-glider {
+  position: relative;
+  height: calc(100% / var(--glider-total, 1));
+  width: 100%;
+  background: linear-gradient(0deg, transparent 0%, var(--main-color) 50%, transparent 100%);
+  transform: translateY(calc(var(--glider-index, 0) * 100%));
+  transition: transform 0.5s cubic-bezier(0.37, 1.95, 0.66, 0.56);
+}
+.glider-radio-glider::before {
+  content: '';
+  position: absolute;
+  height: 60%;
+  width: 300%;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--main-color);
+  filter: blur(10px);
+}
+.glider-radio-glider::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  height: 100%;
+  width: 150px;
+  background: linear-gradient(90deg, var(--main-color-opacity) 0%, transparent 100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .glider-radio label,
+  .glider-radio-glider {
+    transition: none;
+  }
 }
 .settings-panel {
   padding: 0 22px 25px;
@@ -3630,11 +3701,22 @@
     grid-template-columns: 1fr;
   }
   .settings-nav {
-    display: flex;
     overflow-x: auto;
   }
-  .settings-nav button {
+  /* Narrow windows: the sections sit in a row, the chosen one underlined. */
+  .glider-radio {
+    flex-direction: row;
+    padding-left: 0;
+  }
+  .glider-radio label {
+    padding: 0.7rem 0.9rem;
     white-space: nowrap;
+  }
+  .glider-radio label.is-checked {
+    box-shadow: inset 0 -2px var(--main-color);
+  }
+  .glider-radio-track {
+    display: none;
   }
   .kanban {
     margin-right: -15px;
@@ -3780,8 +3862,6 @@
 }
 
 :root[data-desktop-theme='dark'] {
-  --bell-bg: #333335;
-  --bell-bg-hover: #434346;
   --line: #302b2d;
   --page: #0b0b0d;
   --surface: #171719;
@@ -3866,8 +3946,6 @@
 
 @media (prefers-color-scheme: dark) and (min-width: 768px) {
   :root[data-desktop-theme='system'] {
-    --bell-bg: #333335;
-    --bell-bg-hover: #434346;
     --line: #302b2d;
     --page: #0b0b0d;
     --surface: #171719;
@@ -5246,11 +5324,6 @@
     border-bottom: 1px solid var(--m-line);
   }
 
-  .m-detail-tasks input {
-    width: 22px;
-    height: 22px;
-  }
-
   .m-detail-tasks strong,
   .m-detail-tasks small {
     display: block;
@@ -5351,17 +5424,6 @@
     gap: 9px;
     align-items: center;
     background: var(--m-card);
-  }
-
-  .m-task-group label > button {
-    width: 26px;
-    height: 26px;
-    border: 1px solid #cbd1d9;
-    border-radius: 7px;
-    display: grid;
-    place-items: center;
-    color: #158866;
-    background: transparent;
   }
 
   .m-task-group strong,
@@ -7990,6 +8052,14 @@
   .m-day-actions a[aria-label^='WhatsApp'] {
     color: var(--tone-green-fg);
   }
+  .m-day-actions button.is-lost {
+    color: var(--tone-red-fg);
+  }
+  .m-day-hint {
+    margin: -4px 14px 6px;
+    color: var(--m-muted);
+    font-size: 12px;
+  }
   .m-day-more {
     width: 100%;
     min-height: 44px;
@@ -8027,6 +8097,10 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+  /* An odd one out (Making an offer) takes the whole last row. */
+  .m-outcome-grid button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .m-outcome-grid button {
     min-height: 52px;
@@ -8108,9 +8182,15 @@
   gap: 12px;
   flex-wrap: wrap;
 }
-.convert-deal span {
+.convert-deal > span {
   color: var(--muted);
   font-size: 12px;
+}
+.mobile-app .m-convert-deal .m-galaxy-wide {
+  width: 100%;
+}
+.mobile-app .m-convert-deal .m-galaxy-wide .galaxy-btn__content {
+  justify-content: center;
 }
 .mobile-app .m-convert-deal {
   margin-top: 16px;
@@ -8190,7 +8270,8 @@
 /* From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/tricky-bullfrog-41
    MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
    Notification bell button (src/components/BellButton.tsx); classes renamed
-   from .button/.bell, colours moved to the --bell-* theme tokens. */
+   from .button/.bell. No background circle: just the ringing bell, in the
+   text colour of the bar it sits in (ink on desktop, white in the phone header). */
 .bell-ring-btn,
 .mobile-app .m-topbar .bell-ring-btn {
   width: 50px;
@@ -8200,22 +8281,22 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--bell-bg);
+  color: var(--ink-2);
+  background: transparent;
   border-radius: 50%;
   cursor: pointer;
   transition-duration: 0.3s;
-  box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.13);
+  box-shadow: none;
   border: none;
+}
+.mobile-app .m-topbar .bell-ring-btn {
+  color: inherit;
 }
 .bell-ring-icon {
   width: 18px;
 }
 .bell-ring-icon path {
-  fill: var(--bell-ink);
-}
-.bell-ring-btn:hover,
-.mobile-app .m-topbar .bell-ring-btn:hover {
-  background-color: var(--bell-bg-hover);
+  fill: currentColor;
 }
 .bell-ring-btn:hover .bell-ring-icon {
   animation: bellRing 0.9s both;
@@ -8248,13 +8329,14 @@
   outline: 2px solid var(--navy);
   outline-offset: 2px;
 }
-/* Unread dot, on the circle's edge. */
-.bell-ring-btn.notification i {
-  top: 9px;
-  right: 9px;
+/* Unread dot, on the bell's shoulder. */
+.bell-ring-btn.notification i,
+.mobile-app .m-topbar .bell-ring-btn i {
+  top: 12px;
+  right: 13px;
   width: 9px;
   height: 9px;
-  box-shadow: 0 0 0 2px var(--bell-bg);
+  box-shadow: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .bell-ring-btn:hover .bell-ring-icon {
@@ -8267,4 +8349,296 @@
 }
 .mobile-app .m-topbar-home::before {
   width: 50px;
+}
+
+/* From Uiverse.io by zaby_4213 - https://uiverse.io/zaby_4213/tough-lionfish-7
+   MIT License, Copyright (c) zaby_4213 (Ferro)
+   "Convert to deal" (src/components/GalaxyButton.tsx), in the button's original
+   colours (the --galaxy-* tokens). */
+.galaxy-btn {
+  --btn-bg: var(--galaxy-bg);
+  --btn-text: var(--galaxy-text);
+  --btn-primary: var(--galaxy-primary);
+  --btn-secondary: var(--galaxy-secondary);
+  --btn-accent: var(--galaxy-accent);
+  --btn-font-size: 16px;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: var(--btn-font-size);
+  padding: 0.9em 2em;
+  border-radius: 0.75em;
+  border: none;
+  background: var(--btn-bg);
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  z-index: 1;
+  transition: transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  box-shadow: 0 0.5em 1.5em -0.5em var(--galaxy-shadow);
+}
+.galaxy-btn:focus-visible {
+  outline: 2px solid var(--btn-primary);
+  outline-offset: 4px;
+}
+.galaxy-btn:active {
+  transform: scale(0.96);
+}
+.galaxy-btn__content {
+  display: flex;
+  align-items: center;
+  gap: 0.75em;
+  position: relative;
+  z-index: 2;
+  color: var(--btn-text);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.galaxy-btn__icon {
+  width: 1.25em;
+  height: 1.25em;
+  transition: transform 0.3s ease;
+  fill: var(--btn-text);
+}
+.galaxy-btn:hover .galaxy-btn__icon {
+  transform: translateX(0.25em) rotate(-10deg);
+}
+.galaxy-btn::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  z-index: 0;
+  background: conic-gradient(
+    from 0deg,
+    var(--btn-bg) 0deg,
+    var(--btn-primary) 60deg,
+    var(--btn-secondary) 120deg,
+    var(--btn-bg) 180deg,
+    var(--btn-accent) 240deg,
+    var(--btn-primary) 300deg,
+    var(--btn-bg) 360deg
+  );
+  border-radius: 0.75em;
+  animation: galaxy-rotate-nebula 4s linear infinite;
+  filter: blur(8px);
+  opacity: 0.7;
+  transition: opacity 0.3s ease;
+}
+.galaxy-btn:hover::before {
+  opacity: 1;
+  animation-duration: 2s;
+}
+.galaxy-btn::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  background: var(--btn-bg);
+  border-radius: 0.6em;
+  z-index: 1;
+}
+.galaxy-btn__stars {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 20% 30%, var(--btn-text) 1px, transparent 1.5px),
+    radial-gradient(circle at 80% 70%, var(--btn-text) 1px, transparent 1.5px),
+    radial-gradient(circle at 40% 80%, var(--btn-text) 0.5px, transparent 1px);
+  background-size: 120% 120%;
+  opacity: 0.3;
+  transition:
+    opacity 0.3s ease,
+    background-position 0.3s ease;
+}
+.galaxy-btn:hover .galaxy-btn__stars {
+  opacity: 0.8;
+  animation: galaxy-star-drift 5s linear infinite alternate;
+}
+@keyframes galaxy-rotate-nebula {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes galaxy-star-drift {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.1) translate(-2%, -2%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .galaxy-btn::before,
+  .galaxy-btn:hover .galaxy-btn__stars {
+    animation: none;
+  }
+}
+
+/* From Uiverse.io by SelfMadeSystem - https://uiverse.io/SelfMadeSystem/green-bobcat-29
+   MIT License, Copyright (c) SelfMadeSystem (SelfMadeSystem)
+   Task tick boxes (src/components/TaskTick.tsx), desktop and phone. The outline
+   is the muted text colour; the tick is green (--tone-green-fg) instead of white.
+   The checkbox is invisible but covers the drawing, so it stays focusable. */
+.task-tick {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.task-tick input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.task-tick svg {
+  display: block;
+  overflow: visible;
+}
+.task-tick-path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    stroke-dasharray 0.5s ease,
+    stroke-dashoffset 0.5s ease,
+    stroke 0.5s ease;
+  stroke-dasharray: 241 9999999;
+  stroke-dashoffset: 0;
+}
+.task-tick input:checked ~ svg .task-tick-path {
+  stroke: var(--tone-green-fg);
+  stroke-dasharray: 70.5096664428711 9999999;
+  stroke-dashoffset: -262.2723388671875;
+}
+.task-tick:has(input:focus-visible) svg {
+  outline: 2px solid var(--navy);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+.mobile-app .task-tick {
+  color: var(--m-muted);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-tick-path {
+    transition: none;
+  }
+}
+
+/* From Uiverse.io by chase2k25 - https://uiverse.io/chase2k25/slimy-chipmunk-97
+   MIT License, Copyright (c) chase2k25 (chandu.exe)
+   Phone List / Board / Calendar switch (src/components/GlassRadio.tsx). The glass
+   follows the phone theme (text-tinted glass, muted labels); the glider keeps its
+   silver / gold / platinum colours, with dark text on it so it stays readable.
+   Positions come from --glass-index / --glass-count instead of per-id rules. */
+.mobile-app .m-view-switch-glass {
+  margin-bottom: 14px;
+}
+.glass-radio-group {
+  --bg: color-mix(in srgb, var(--m-text, var(--ink)) 6%, transparent);
+  --text: var(--m-muted, var(--muted));
+
+  display: flex;
+  position: relative;
+  width: 100%;
+  background: var(--bg);
+  border-radius: 1rem;
+  backdrop-filter: blur(12px);
+  box-shadow:
+    inset 1px 1px 4px color-mix(in srgb, var(--glass-shine) 50%, transparent),
+    inset -1px -1px 6px var(--glass-shade),
+    0 4px 12px color-mix(in srgb, var(--glass-shade) 50%, transparent);
+  overflow: hidden;
+}
+.glass-radio-group label {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 80px;
+  font-size: 14px;
+  padding: 0.8rem 1.6rem;
+  cursor: pointer;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text);
+  position: relative;
+  z-index: 2;
+  transition: color 0.3s ease-in-out;
+}
+.glass-radio-group label:hover {
+  color: var(--m-text, var(--ink));
+}
+.glass-radio-group label.is-checked {
+  color: var(--glass-on);
+}
+.glass-radio-group input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  opacity: 0;
+}
+.glass-radio-group label:has(input:focus-visible) {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+  border-radius: 1rem;
+}
+.glass-glider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% / var(--glass-count, 3));
+  border-radius: 1rem;
+  z-index: 1;
+  transform: translateX(calc(var(--glass-index, 0) * 100%));
+  transition:
+    transform 0.5s cubic-bezier(0.37, 1.95, 0.66, 0.56),
+    background 0.4s ease-in-out,
+    box-shadow 0.4s ease-in-out;
+}
+.glass-glider[data-tone='0'] {
+  background: linear-gradient(135deg, var(--glass-silver-from), var(--glass-silver-to));
+  box-shadow:
+    0 0 18px var(--glass-silver-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+.glass-glider[data-tone='1'] {
+  background: linear-gradient(135deg, var(--glass-gold-from), var(--glass-gold-to));
+  box-shadow:
+    0 0 18px var(--glass-gold-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+.glass-glider[data-tone='2'] {
+  background: linear-gradient(135deg, var(--glass-platinum-from), var(--glass-platinum-to));
+  box-shadow:
+    0 0 18px var(--glass-platinum-glow),
+    0 0 10px var(--glass-shine) inset;
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-glider,
+  .glass-radio-group label {
+    transition: none;
+  }
 }

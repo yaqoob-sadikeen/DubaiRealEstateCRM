@@ -143,7 +143,7 @@ const idPhoto = (page, title, lines) =>
   await sheet.waitFor({ timeout: 5000 })
   check('coming back from the call asks how it went', (await sheet.innerText()).includes(callee), callee)
   const outcomes = await sheet.getByRole('radiogroup', { name: 'Call outcome' }).getByRole('radio').allInnerTexts()
-  check('one-tap outcomes', outcomes.join('|') === 'Answered|No answer|Call back later|Wrong number', outcomes.join('|'))
+  check('one-tap outcomes', outcomes.join('|') === 'Answered|No answer|Call back later|Wrong number|Making an offer', outcomes.join('|'))
   await sheet.getByRole('button', { name: 'Save call' }).click()
   check('an outcome is required', (await sheet.innerText()).includes('Choose how the call went.'))
   await sheet.getByRole('radio', { name: 'Wrong number' }).click()

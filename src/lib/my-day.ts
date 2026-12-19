@@ -1,15 +1,17 @@
 // "My day" on the phone's home screen: what is overdue, today's agenda in time
-// order, and new leads nobody has contacted yet. Pure (client-safe, unit-tested).
+// order, new leads nobody has contacted yet, and open leads going cold.
+// Pure (client-safe, unit-tested).
 
 import type { Lead, TaskItem } from '@/data/mockData'
 import type { ViewingItem } from '@/lib/crm-types'
 import { followUpOverdue, isOpenLead } from '@/lib/crm-insights'
 import { isPast, isToday } from '@/lib/dubai-time'
+import { coldReason } from '@/lib/stage-rules'
 
 export type DayEntry = {
   id: string
-  kind: 'viewing' | 'followup' | 'task' | 'new-lead'
-  /** When it is due (ISO), or when a new lead arrived. */
+  kind: 'viewing' | 'followup' | 'task' | 'new-lead' | 'cold-lead'
+  /** When it is due (ISO), when a new lead arrived, or when a cold lead was last contacted. */
   at: string | null
   title: string
   detail: string
@@ -22,6 +24,8 @@ export type MyDay = {
   overdue: DayEntry[]
   today: DayEntry[]
   newLeads: DayEntry[]
+  /** Open leads nobody has reached for a while: "Still interested?" */
+  cold: DayEntry[]
 }
 
 const same = (a: unknown, b: unknown) => a != null && b != null && String(a) === String(b)
@@ -37,6 +41,7 @@ export function buildMyDay({
   viewings,
   userId,
   everyone,
+  coldReminders = false,
   now = new Date(),
 }: {
   leads: Lead[]
@@ -44,6 +49,8 @@ export function buildMyDay({
   viewings: ViewingItem[]
   userId: string | number
   everyone: boolean
+  /** List leads going cold (the admin can turn this off in Settings). */
+  coldReminders?: boolean
   now?: Date
 }): MyDay {
   const mine = (owner: unknown) => everyone || same(owner, userId)
@@ -116,7 +123,32 @@ export function buildMyDay({
       leadId: lead.id,
     }))
 
-  return { overdue: overdue.sort(byTime), today: today.sort(byTime), newLeads }
+  // Going cold: a viewing still to come counts as a plan, like a follow-up.
+  const upcomingViewing = new Set(
+    viewings
+      .filter((viewing) => viewing.status === 'scheduled' && new Date(viewing.scheduledAt).getTime() > now.getTime())
+      .map((viewing) => String(viewing.leadId)),
+  )
+  const cold = !coldReminders
+    ? []
+    : leads
+        .filter((lead) => mine(lead.agentId) && !scheduled.has(String(lead.id)) && !upcomingViewing.has(String(lead.id)))
+        .map((lead) => ({ lead, reason: coldReason(lead, now) }))
+        .filter((item): item is { lead: Lead; reason: string } => item.reason !== null)
+        // Longest without contact first.
+        .sort((a, b) =>
+          (a.lead.lastContactedISO ?? a.lead.createdAtISO ?? '').localeCompare(b.lead.lastContactedISO ?? b.lead.createdAtISO ?? ''),
+        )
+        .map<DayEntry>(({ lead, reason }) => ({
+          id: `cold:${lead.id}`,
+          kind: 'cold-lead',
+          at: lead.lastContactedISO ?? lead.createdAtISO ?? null,
+          title: lead.name,
+          detail: `${reason} · ${lead.stage}`,
+          leadId: lead.id,
+        }))
+
+  return { overdue: overdue.sort(byTime), today: today.sort(byTime), newLeads, cold }
 }
 
 /** "3 viewings · 5 follow-ups · 2 tasks" for today's agenda. */

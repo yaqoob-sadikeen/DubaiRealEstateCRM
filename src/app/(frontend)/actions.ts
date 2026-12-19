@@ -84,6 +84,8 @@ import {
 import { hashKey } from '@/lib/integration-keys'
 import { logError } from '@/lib/log'
 import { phoneKey } from '@/lib/phone'
+import { applyStageEvent } from '@/lib/stage-automation'
+import { activityEvent, type LeadAutomation } from '@/lib/stage-rules'
 import { deleteStoredFile, saveFile } from '@/lib/storage'
 import type { Lead, Role, TeamMember } from '@/data/mockData'
 
@@ -227,6 +229,11 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
           : []
         delete changes.assignedAgentId
         changes.agent = [previous?.name ?? 'Nobody', agent.name]
+      }
+      // Budget, area or bedrooms filled in on a lead whose stage was left alone.
+      const detailsChanged = Object.keys(diff(existing, data, ['budget', 'area', 'bedrooms'])).length > 0
+      if (detailsChanged && values.stage === existing.stage) {
+        await applyStageEvent({ ...existing, ...data }, { kind: 'details', reason: 'budget and area added' }, user)
       }
       if (Object.keys(changes).length) {
         await audit({
@@ -521,7 +528,7 @@ export async function saveActivityAction(
   notesValue: string,
   nextFollowUp?: string | null,
   occurredAtValue?: string | null,
-): Promise<ActionResult<LeadActivity>> {
+): Promise<ActionResult<LeadActivity & { automation?: LeadAutomation }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -558,9 +565,12 @@ export async function saveActivityAction(
         await tx.update(leads).set({ nextFollowUp: followUp }).where(eq(leads.id, lead.id))
       }
     })
+    // Calls, meetings and messages move the lead forward (Settings → Pipeline & sources).
+    const event = activityEvent(type, notes)
+    const automation = event ? await applyStageEvent(lead, event, user, { at: occurredAt }) : undefined
     return {
       ok: true,
-      data: { id, type, notes, occurredAt: occurredAt.toISOString(), author: user.name },
+      data: { id, type, notes, occurredAt: occurredAt.toISOString(), author: user.name, automation },
     }
   } catch (error) {
     logError('saveActivityAction', error, { userId: user.id })
@@ -1283,7 +1293,6 @@ export async function deletePropertyAction(propertyId: string): Promise<ActionRe
 // Viewings
 // ---------------------------------------------------------------------------
 
-const EARLY_STAGES = new Set(['new', 'contacted', 'qualified'])
 
 const viewingNotice = (viewing: ViewingItem) => ({
   leadId: viewing.leadId,
@@ -1292,7 +1301,11 @@ const viewingNotice = (viewing: ViewingItem) => ({
   at: new Date(viewing.scheduledAt),
 })
 
-/** Schedules a viewing; leads in an early stage move to "Viewing". */
+/** "21 Dec" in Dubai time (for timeline notes that stay true after the day passes). */
+const dubaiShortDate = (date: Date) =>
+  new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dubai' }).format(date)
+
+/** Schedules a viewing; leads in an early stage move to "Viewing" (when that rule is on). */
 export async function scheduleViewingAction(input: {
   leadId: Lead['id']
   propertyId?: string | null
@@ -1329,18 +1342,7 @@ export async function scheduleViewingAction(input: {
       agentId,
       teamId: lead.teamId,
     })
-    if (EARLY_STAGES.has(lead.stage)) {
-      await db.update(leads).set({ stage: 'viewing' }).where(eq(leads.id, lead.id))
-      await audit({
-        actor: user,
-        action: 'lead.update',
-        entityType: 'lead',
-        entityId: lead.id,
-        teamId: lead.teamId,
-        summary: `Updated ${lead.name} (stage)`,
-        changes: { stage: [lead.stage, 'viewing'] },
-      })
-    }
+    await applyStageEvent(lead, { kind: 'viewing-booked', reason: `viewing booked for ${dubaiShortDate(scheduledAt)}` }, user)
     await audit({
       actor: user,
       action: 'viewing.schedule',
@@ -1366,8 +1368,8 @@ export async function scheduleViewingAction(input: {
 /** Reschedules a viewing or records its result (completed with feedback, cancelled, no-show). */
 export async function updateViewingAction(
   viewingId: string,
-  input: { status?: string; outcome?: string; scheduledAt?: string },
-): Promise<ActionResult<ViewingItem>> {
+  input: { status?: string; outcome?: string; scheduledAt?: string; offer?: boolean },
+): Promise<ActionResult<ViewingItem & { automation?: LeadAutomation }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -1390,7 +1392,9 @@ export async function updateViewingAction(
         ...(scheduledAt ? { scheduledAt } : {}),
       })
       .where(and(eq(viewings.id, viewingId), viewingScope(user)))
-    const [lead] = await db.select({ teamId: leads.teamId }).from(leads).where(eq(leads.id, current.leadId)).limit(1)
+    const [lead] = await db.select().from(leads).where(eq(leads.id, current.leadId)).limit(1)
+    const offer = status === 'completed' && input.offer === true
+    let automation: LeadAutomation | undefined
     if (status && status !== current.status && (status === 'completed' || status === 'no-show') && lead) {
       // The result goes on the lead's timeline too.
       await db.insert(activities).values({
@@ -1398,13 +1402,20 @@ export async function updateViewingAction(
         type: 'viewing',
         notes:
           status === 'completed'
-            ? `Viewing of ${current.propertyTitle || current.location}${outcome ? ` — ${outcome}` : ''}`
+            ? `Viewing of ${current.propertyTitle || current.location}${offer ? ' · Making an offer' : ''}${outcome ? ` — ${outcome}` : ''}`
             : `Client did not attend the viewing of ${current.propertyTitle || current.location}`,
         occurredAt: new Date(),
         leadId: current.leadId,
         authorId: user.id,
         teamId: lead.teamId,
       })
+      if (status === 'completed') {
+        automation = await applyStageEvent(
+          lead,
+          offer ? { kind: 'offer', reason: 'viewing done, making an offer' } : { kind: 'viewing-done', reason: 'viewing done' },
+          user,
+        )
+      }
     }
     if (status && status !== current.status) {
       await audit({
@@ -1422,7 +1433,7 @@ export async function updateViewingAction(
       const booked = viewingNotice(updated)
       pushLater(() => sendPush([updated.agentId], messages.viewingBooked(booked, user.name, true), { kind: 'assignments' }))
     }
-    return { ok: true, data: updated }
+    return { ok: true, data: { ...updated, automation } }
   } catch (error) {
     logError('updateViewingAction', error, { userId: user.id })
     return fail('The viewing could not be updated.')

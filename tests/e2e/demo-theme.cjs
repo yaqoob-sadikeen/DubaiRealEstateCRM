@@ -46,7 +46,7 @@ const check = (name, ok, detail = '') => {
   // Settings page reflects the switch
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
   await page.waitForTimeout(300)
-  await page.getByRole('button', { name: 'General', exact: true }).click()
+  await page.getByRole('radio', { name: 'General', exact: true }).click()
   await page.waitForTimeout(300)
   const active = await page.locator(".settings-choice:has-text('Appearance') button.active").first().textContent()
   check('Settings shows "Dark" after using the switch', active?.trim() === 'Dark', active)
@@ -76,7 +76,7 @@ const check = (name, ok, detail = '') => {
 
   // System mode follows the OS
   await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-  await page.getByRole('button', { name: 'General', exact: true }).click()
+  await page.getByRole('radio', { name: 'General', exact: true }).click()
   await page.locator('.settings-choice', { hasText: 'Appearance' }).getByRole('button', { name: 'System' }).click()
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(300)

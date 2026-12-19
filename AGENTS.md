@@ -79,6 +79,14 @@ Figma Make; do not reintroduce either.
   with `WHATSAPP_APP_SECRET`), are matched to a lead by phone and logged on the timeline
   (`whatsapp_messages` + an activity); the owner gets a push without the message text.
   Without the settings the composer only opens WhatsApp (`wa.me`) as before.
+- Automatic stage changes: `src/lib/stage-rules.ts` (pure, shared with the demo logins)
+  and `src/lib/stage-automation.ts` (`applyStageEvent`, called after a call/meeting/WhatsApp
+  is logged, a WhatsApp is sent or received, a viewing is booked or done, or the budget and
+  area are filled in). Forward only, never into or out of Won/Lost; each move adds a timeline
+  note (no author, shown as "Automatic") and an audit entry. A call counts as answered unless
+  its notes start with No answer / Call back later / Wrong number (`leads.missed_calls` counts
+  unanswered ones for the "Still interested?" list in My day). The admin turns rules on or off
+  in Settings → Pipeline & sources (`workspace_settings`, `stage-actions.ts`).
 - Sharing a property: `src/lib/property-share.ts`; the Share button uses the phone's
   share menu with the photos as files (fetched with the session, never made public) and
   copies the text on computers; an optional lead gets a timeline note.
@@ -162,6 +170,11 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   both (`<Brand themed />`) and CSS shows the matching one. Never put the logo in a
   white box. Sidebar buttons are the Uiverse pill style (credit kept in styles.css):
   burgundy `--navy` on hover and for the current page, never another hue.
+- Other Uiverse pieces (credit kept in the component and in styles.css): `BellButton`
+  (no circle, bar text colour), `SettingsNav` (glider radio, burgundy `--accent-text`),
+  `GalaxyButton` (Convert to deal, its own `--galaxy-*` colours), `TaskTick` (task tick
+  boxes, green tick, desktop and phone) and `GlassRadio` (phone List / Board / Calendar).
+  Each keeps a real, focusable input or button underneath.
 - Server Actions: call `throttle(user)` after the session check, log unexpected
   errors with `logError`, and `audit()` important changes.
 - No sample or hard-coded data in real screens; demo data lives only in

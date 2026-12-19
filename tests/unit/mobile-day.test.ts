@@ -105,6 +105,7 @@ describe('call log', () => {
       'no-answer': 'Tomorrow',
       'call-back': 'Tomorrow',
       'wrong-number': 'No follow-up',
+      offer: 'Tomorrow',
     })
   })
 
@@ -203,7 +204,7 @@ describe('my day', () => {
 
   it('summarises the day', () => {
     expect(daySummary(mine)).toBe('1 viewing · 2 follow-ups · 1 task')
-    expect(daySummary({ overdue: [], today: [], newLeads: [] })).toBe('')
+    expect(daySummary({ overdue: [], today: [], newLeads: [], cold: [] })).toBe('')
   })
 })
 

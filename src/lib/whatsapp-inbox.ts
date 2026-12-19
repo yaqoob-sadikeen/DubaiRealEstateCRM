@@ -11,6 +11,7 @@ import { logError } from '@/lib/log'
 import { messages as pushMessages } from '@/lib/notifications'
 import { phoneKey } from '@/lib/phone'
 import { pushLater, sendPush } from '@/lib/push'
+import { applyStageEvent } from '@/lib/stage-automation'
 import { statusMovesForward, type IncomingMessage, type StatusUpdate } from '@/lib/whatsapp-format'
 
 const isDuplicate = (error: unknown) =>
@@ -70,6 +71,10 @@ export async function recordIncoming(items: IncomingMessage[]) {
         leadId: lead.id,
         authorId: null,
         teamId: lead.teamId,
+      })
+      // A reply is a conversation: it can move the lead on and resets unanswered calls.
+      await applyStageEvent(lead, { kind: 'contact', twoWay: true, reason: 'client replied on WhatsApp' }, null, {
+        at: item.at,
       })
       if (lead.assignedAgentId) {
         const owner = lead.assignedAgentId

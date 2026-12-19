@@ -16,6 +16,7 @@ import {
   json,
   mysqlEnum,
   mysqlTable,
+  smallint,
   text,
   uniqueIndex,
   varchar,
@@ -164,6 +165,8 @@ export const leads = mysqlTable(
     financing: mysqlEnum(FINANCING),
     goldenVisa: boolean().notNull().default(false),
     nextFollowUp: datetime({ mode: 'date', fsp: 3 }),
+    /** Unanswered calls in a row since the client last took part (for going-cold reminders). */
+    missedCalls: smallint().notNull().default(0),
     /** Why the lead was lost (set when the stage is Lost). */
     lostReason: varchar({ length: 200 }),
     /** Archived leads are hidden from every list but kept for records. */
@@ -460,6 +463,17 @@ export const integrationKeys = mysqlTable('integration_keys', {
   lastUsedAt: datetime({ mode: 'date', fsp: 3 }),
   createdById: ref().references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
+})
+
+/**
+ * Workspace-wide settings the admin changes in Settings, one row per setting
+ * (e.g. `stage_rules`: which automatic stage changes are on).
+ */
+export const workspaceSettings = mysqlTable('workspace_settings', {
+  key: varchar({ length: 60 }).primaryKey(),
+  value: json().notNull(),
+  updatedById: ref().references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: updatedAt(),
 })
 
 /**

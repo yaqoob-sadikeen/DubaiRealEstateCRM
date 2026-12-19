@@ -161,7 +161,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
     // --- Admin: WhatsApp templates ----------------------------------------------------------
     await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await page.getByRole('button', { name: 'WhatsApp templates', exact: true }).click()
+    await page.getByRole('radio', { name: 'WhatsApp templates', exact: true }).click()
     await page.getByLabel('Template name').first().fill('E2E Greeting')
     await page.getByLabel('Template message').first().fill('Hi {client}, this is {agent} from Svish Realty.')
     await page.getByRole('button', { name: 'Save templates' }).click()
@@ -169,7 +169,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     check('admin edits to WhatsApp templates are saved', template && template.body.includes('{agent}'), JSON.stringify(template))
 
     // --- Admin: routing and lead-capture keys ----------------------------------------------
-    await page.getByRole('button', { name: 'Lead capture', exact: true }).click()
+    await page.getByRole('radio', { name: 'Lead capture', exact: true }).click()
     const teamRow = page.locator('div', { has: page.locator('strong', { hasText: /^Test Team A$/ }) }).last()
     await teamRow.getByRole('button', { name: 'Round-robin' }).click()
     const mode = await poll('SELECT assignment_mode FROM teams WHERE id = ?', [teamA], (r) => r && r.assignment_mode === 'round-robin')

@@ -15,6 +15,8 @@ import type { LeadActivity } from '@/lib/crm-types'
 import { cleanText } from '@/lib/lead-validation'
 import { logError } from '@/lib/log'
 import { rateLimit } from '@/lib/rate-limit'
+import { applyStageEvent } from '@/lib/stage-automation'
+import type { LeadAutomation } from '@/lib/stage-rules'
 import { openingTemplate, sendOpeningTemplate, sendText, whatsappConfigured } from '@/lib/whatsapp'
 import {
   MAX_MESSAGE_LENGTH,
@@ -79,7 +81,7 @@ export async function loadWhatsAppThreadAction(leadId: string): Promise<ActionRe
 export async function sendWhatsAppAction(
   leadId: string,
   text: string,
-): Promise<ActionResult<{ thread: WhatsAppThread; activity: LeadActivity }>> {
+): Promise<ActionResult<{ thread: WhatsAppThread; activity: LeadActivity; automation: LeadAutomation }>> {
   const user = await getCurrentAppUser()
   if (!user) return fail(SESSION_EXPIRED)
   const limited = throttle(user)
@@ -140,6 +142,9 @@ export async function sendWhatsAppAction(
       teamId: lead.teamId,
       summary: `Sent a WhatsApp message to ${lead.name}`,
     })
+    const automation = await applyStageEvent(lead, { kind: 'contact', twoWay: false, reason: 'WhatsApp sent' }, user, {
+      at: occurredAt,
+    })
     return {
       ok: true,
       data: {
@@ -151,6 +156,7 @@ export async function sendWhatsAppAction(
           occurredAt: occurredAt.toISOString(),
           author: user.name,
         },
+        automation,
       },
     }
   } catch (error) {

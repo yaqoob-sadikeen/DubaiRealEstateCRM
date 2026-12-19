@@ -1,5 +1,6 @@
 'use client'
 
+import { GalaxyButton } from '../GalaxyButton'
 import { useMemo, useState } from 'react'
 import type { DealSaved } from '@/app/(frontend)/deal-actions'
 import type { Lead, Role, TeamMember } from '@/data/mockData'
@@ -900,9 +901,9 @@ export function ConvertToDeal(
     <>
       {canConvert && (
         <div className={wrapperClassName}>
-          <button className={className} onClick={() => setOpen(true)}>
+          <GalaxyButton className={className} onClick={() => setOpen(true)}>
             Convert to deal
-          </button>
+          </GalaxyButton>
           {hint}
         </div>
       )}

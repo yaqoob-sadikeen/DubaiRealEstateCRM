@@ -90,7 +90,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await agent.waitForSelector('.sidebar', { timeout: 30000 })
   const openSettings = async () => {
     await agent.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await agent.locator('.settings-nav button', { hasText: 'Notifications' }).click()
+    await agent.getByRole('radio', { name: 'Notifications', exact: true }).click()
     await agent.getByText('What to send me').waitFor()
   }
   await openSettings()

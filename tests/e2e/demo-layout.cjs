@@ -47,7 +47,7 @@ const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b
 
     // ---- Pipeline & sources ----
     await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await page.getByRole('button', { name: 'Pipeline & sources' }).click()
+    await page.getByRole('radio', { name: 'Pipeline & sources' }).click()
     const stages = await page.locator('.stage-row').evaluateAll((els) =>
       els.map((el) => {
         const box = (n) => {

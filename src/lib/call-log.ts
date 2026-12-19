@@ -7,6 +7,8 @@ export const CALL_OUTCOMES = [
   { key: 'no-answer', label: 'No answer', followUp: 'Tomorrow' },
   { key: 'call-back', label: 'Call back later', followUp: 'Tomorrow' },
   { key: 'wrong-number', label: 'Wrong number', followUp: 'No follow-up' },
+  // Moves the lead to Negotiation (src/lib/stage-rules.ts reads the label back from the notes).
+  { key: 'offer', label: 'Making an offer', followUp: 'Tomorrow' },
 ] as const
 
 export type CallOutcome = (typeof CALL_OUTCOMES)[number]['key']

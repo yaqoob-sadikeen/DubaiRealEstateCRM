@@ -79,7 +79,7 @@ const PNG = Buffer.from(
     admin.on('dialog', (dialog) => dialog.accept())
     await signIn(admin, 'admin', '.sidebar')
     await admin.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await admin.getByRole('button', { name: 'Portal listings' }).click()
+    await admin.getByRole('radio', { name: 'Portal listings' }).click()
     const pf = admin.getByRole('region', { name: 'Property Finder' })
     await pf.getByRole('button', { name: 'Create feed link' }).click()
     const url = (await pf.getByLabel('Property Finder feed link').innerText()).trim()
@@ -107,7 +107,7 @@ const PNG = Buffer.from(
 
     await admin.reload({ waitUntil: 'networkidle' })
     await admin.locator('.sidebar nav button', { hasText: 'Settings' }).click()
-    await admin.getByRole('button', { name: 'Portal listings' }).click()
+    await admin.getByRole('radio', { name: 'Portal listings' }).click()
     const pfText = await admin.getByRole('region', { name: 'Property Finder' }).innerText()
     check('settings show when the portal last read the feed', pfText.includes('last read by Property Finder') && pfText.includes('1 listing in the feed'), pfText)
     await admin.screenshot({ path: `${OUTPUT_DIR}/live-portals-settings.png` })

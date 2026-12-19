@@ -13,12 +13,25 @@ import * as dealServer from '@/app/(frontend)/deal-actions'
 import * as portalServer from '@/app/(frontend)/portal-actions'
 import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
+import * as stageServer from '@/app/(frontend)/stage-actions'
 import * as whatsappServer from '@/app/(frontend)/whatsapp-actions'
-import type { TeamMember } from '@/data/mockData'
+import type { Lead, TeamMember } from '@/data/mockData'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
 import type { DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
 import { commissionFor, DEFAULT_AGENT_SHARE_PCT, DEFAULT_COMMISSION_PCT } from '@/lib/deals'
 import { enqueue, isNetworkError, isOffline, queueOwner, readQueue, removeFromQueue } from '@/lib/offline-queue'
+import {
+  activityEvent,
+  AUTOMATIC_AUTHOR,
+  callResult,
+  DEFAULT_STAGE_RULES,
+  isConversation,
+  normalizeStageRules,
+  stageAfter,
+  stageNoteText,
+  type LeadAutomation,
+  type StageEvent,
+} from '@/lib/stage-rules'
 
 let demoMode = false
 let demoUserName = 'You'
@@ -116,6 +129,69 @@ export const deleteLeadPropertyAction: typeof server.deleteLeadPropertyAction = 
   return { ok: true, data: undefined }
 }
 
+// Automatic stage changes for demo logins: the same rules as the server, applied
+// to the leads and viewings the screens show (they share them through syncDemoData).
+let demoRules = { ...DEFAULT_STAGE_RULES }
+const demoLeads = new Map<string, Lead>()
+const demoViewingLeads = new Map<string, string>()
+
+export function syncDemoData(leads: Lead[], viewings: ViewingItem[]) {
+  if (!demoMode) return
+  demoLeads.clear()
+  for (const lead of leads) demoLeads.set(String(lead.id), lead)
+  for (const viewing of viewings) demoViewingLeads.set(String(viewing.id), String(viewing.leadId))
+}
+
+/** Whether the client took part before, from the demo timeline. */
+const demoTalked = (leadId: string) =>
+  demoDetail(leadId).activities.some(
+    (item) =>
+      item.type === 'meeting' ||
+      item.type === 'viewing' ||
+      (item.type === 'call' && callResult(item.notes) === 'answered') ||
+      item.notes.startsWith('Reply:'),
+  )
+
+function demoAutomation(leadId: string | number, event: StageEvent): LeadAutomation | undefined {
+  const lead = demoLeads.get(String(leadId))
+  if (!lead) return undefined
+  const automation: LeadAutomation = {}
+  const missed = lead.missedCalls ?? 0
+  if (event.kind === 'missed-call') automation.missedCalls = missed + 1
+  else if (isConversation(event) && missed > 0) automation.missedCalls = 0
+  const target = stageAfter(lead, event, demoRules, demoTalked(String(leadId)))
+  if (target) {
+    const note = {
+      id: localId(),
+      type: 'note' as const,
+      notes: stageNoteText(target, event.reason),
+      occurredAt: new Date(Date.now() + 1).toISOString(),
+      author: AUTOMATIC_AUTHOR,
+    }
+    demoDetail(leadId).activities.unshift(note)
+    automation.stage = target
+    automation.note = note
+  }
+  demoLeads.set(String(leadId), {
+    ...lead,
+    ...(automation.stage ? { stage: automation.stage } : {}),
+    missedCalls: automation.missedCalls ?? missed,
+  })
+  return automation
+}
+
+export const saveStageRulesAction: typeof stageServer.saveStageRulesAction = async (rules) => {
+  if (!demoMode) return stageServer.saveStageRulesAction(rules)
+  demoRules = normalizeStageRules(rules)
+  return { ok: true, data: demoRules }
+}
+
+/** The demo starts with every rule on. */
+export const resetDemoStageRules = () => {
+  demoRules = { ...DEFAULT_STAGE_RULES }
+  return demoRules
+}
+
 export const saveActivityAction: typeof server.saveActivityAction = async (
   leadId,
   type,
@@ -165,7 +241,8 @@ export const saveActivityAction: typeof server.saveActivityAction = async (
     author: demoUserName,
   }
   demoDetail(leadId).activities.unshift(activity)
-  return { ok: true, data: activity }
+  const event = activityEvent(type.toLowerCase(), notes)
+  return { ok: true, data: { ...activity, automation: event ? demoAutomation(leadId, event) : undefined } }
 }
 
 export const saveTaskAction: typeof server.saveTaskAction = async (...args) =>
@@ -314,13 +391,17 @@ export const savePropertyAction: typeof server.savePropertyAction = async (input
 export const deletePropertyAction: typeof server.deletePropertyAction = async (id) =>
   demoMode ? { ok: true, data: undefined } : server.deletePropertyAction(id)
 
-export const scheduleViewingAction: typeof server.scheduleViewingAction = async (input) =>
-  demoMode
-    ? {
+export const scheduleViewingAction: typeof server.scheduleViewingAction = async (input) => {
+  if (!demoMode) return server.scheduleViewingAction(input)
+  const id = localId()
+  demoViewingLeads.set(id, String(input.leadId))
+  const automation = demoAutomation(input.leadId, { kind: 'viewing-booked', reason: 'viewing booked' })
+  const lead = demoLeads.get(String(input.leadId))
+  return {
         ok: true,
         data: {
           viewing: {
-            id: localId(),
+            id,
             leadId: String(input.leadId),
             leadName: '',
             propertyId: input.propertyId ?? null,
@@ -332,16 +413,25 @@ export const scheduleViewingAction: typeof server.scheduleViewingAction = async 
             status: 'scheduled',
             outcome: '',
           },
-          lead: null,
+          lead: automation?.stage && lead ? lead : null,
         },
       }
-    : server.scheduleViewingAction(input)
+}
 
-export const updateViewingAction: typeof server.updateViewingAction = async (id, input) =>
-  demoMode
-    ? // Only the changed fields; the screen merges them into the viewing it shows.
-      { ok: true, data: { id, ...input } as ViewingItem }
-    : server.updateViewingAction(id, input)
+export const updateViewingAction: typeof server.updateViewingAction = async (id, input) => {
+  if (!demoMode) return server.updateViewingAction(id, input)
+  const { offer, ...changes } = input
+  const leadId = demoViewingLeads.get(String(id))
+  const automation =
+    changes.status === 'completed' && leadId
+      ? demoAutomation(
+          leadId,
+          offer ? { kind: 'offer', reason: 'viewing done, making an offer' } : { kind: 'viewing-done', reason: 'viewing done' },
+        )
+      : undefined
+  // Only the changed fields; the screen merges them into the viewing it shows.
+  return { ok: true, data: { id, ...changes, automation } as ViewingItem & { automation?: LeadAutomation } }
+}
 
 export const saveTemplatesAction: typeof server.saveTemplatesAction = async (input) =>
   demoMode

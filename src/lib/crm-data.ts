@@ -44,6 +44,8 @@ import { emptyKyc, kycComplete } from '@/lib/compliance'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai-time'
 import { nationalityFlag } from '@/data/countries'
+import { AUTOMATIC_AUTHOR, STAGE_NOTE_SUMMARY, type StageRuleSettings } from '@/lib/stage-rules'
+import { loadStageRules } from '@/lib/stage-automation'
 import { taskGroup, type Lead, type Role, type TaskItem, type TeamMember } from '@/data/mockData'
 
 const titleCase = (value: string) =>
@@ -77,6 +79,8 @@ export type CRMInitialData = {
   teams: TeamItem[]
   /** Deals this person may see, with payment schedules. */
   deals: DealItem[]
+  /** Which automatic stage changes are on (Settings → Pipeline & sources). */
+  stageRules: StageRuleSettings
 }
 
 export type AppSession = {
@@ -160,6 +164,7 @@ export function toLead(
     overdue: OPEN_STAGES.has(lead.stage) && isPast(followUp),
     sourceDetail: lead.sourceDetail || '',
     lostReason: lead.lostReason,
+    missedCalls: lead.missedCalls ?? 0,
   }
 }
 
@@ -214,7 +219,7 @@ function staffListScope(user: DbUser): SQL | undefined {
 /** Everything the CRM screens need for one signed-in staff member. */
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList] = await Promise.all([
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules] = await Promise.all([
     db.select().from(users).where(staffListScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user),
     db
@@ -240,6 +245,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     loadTemplates(),
     loadTeams(user),
     loadDeals(user),
+    loadStageRules(),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -281,6 +287,7 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     templates,
     teams: teamList,
     deals: dealList,
+    stageRules,
   }
 }
 
@@ -345,8 +352,10 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       type: row.type,
       notes: row.notes || row.summary,
       occurredAt: row.occurredAt.toISOString(),
-      // No author = an automatic entry (e.g. a portal enquiry).
-      author: row.author || 'Lead capture',
+      // No author = an automatic entry: a stage change, a WhatsApp reply or a portal enquiry.
+      author:
+        row.author ||
+        (row.summary === STAGE_NOTE_SUMMARY ? AUTOMATIC_AUTHOR : row.summary.startsWith('WhatsApp from') ? 'WhatsApp' : 'Lead capture'),
     })),
     documents: documentRows.map((row) => ({
       id: row.id,

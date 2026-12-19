@@ -14,7 +14,9 @@ import {
   saveLeadPropertyAction,
   saveTaskAction,
   seedDemoDeals,
+  resetDemoStageRules,
   setDemoMode,
+  syncDemoData,
   syncOfflineQueue,
   setTaskStatusAction,
   setAgentManagerAction,
@@ -34,6 +36,8 @@ import {
   groupForDue,
 } from './DueDateTimePicker'
 import ThemeSwitch from './ThemeSwitch'
+import { SettingsNav } from './SettingsNav'
+import { TaskTick } from './TaskTick'
 import {
   sendPasswordReset,
   signInWithEmail,
@@ -103,11 +107,20 @@ import {
   type TemplateItem,
   type ViewingItem,
 } from '@/lib/crm-types'
+import { CALL_OUTCOMES, callNotes, type CallOutcome } from '@/lib/call-log'
 import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
+import {
+  DEFAULT_STAGE_RULES,
+  withAutomation,
+  withStageNotice,
+  withTimelineEntries,
+  type StageRuleSettings,
+} from '@/lib/stage-rules'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { useLeadDetail } from '@/lib/use-lead-detail'
 import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
+import { StageRulesSettings } from './realestate/StageRulesSettings'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
 import { hierarchyOf } from '@/lib/hierarchy'
@@ -1944,6 +1957,7 @@ function LeadDetail({
   const [composerOpen, setComposerOpen] = useState(false)
   // Timeline form
   const [activityType, setActivityType] = useState<ActivityKind>('call')
+  const [callOutcomeKey, setCallOutcomeKey] = useState<CallOutcome>('answered')
   const [activityWhen, setActivityWhen] = useState(nowLocalInput)
   const [activity, setActivity] = useState('')
   const [activityFollowUp, setActivityFollowUp] = useState<DueValue>({ date: '', time: '' })
@@ -1993,39 +2007,38 @@ function LeadDetail({
   }
 
   const addActivity = async () => {
-    if (!activity.trim()) return setActivityError('Add notes about what happened.')
+    if (!activity.trim() && activityType !== 'call') return setActivityError('Add notes about what happened.')
     const [day, time] = activityWhen.split('T')
     const occurredAt = day && time ? dueToISO({ date: day, time }) : new Date().toISOString()
     const nextISO = activityFollowUp.date ? dueToISO(activityFollowUp) : null
     setSavingActivity(true)
-    const result = await saveActivityAction(lead.id, activityType, activity, nextISO, occurredAt)
+    const notes = activityType === 'call' ? callNotes(callOutcomeKey, activity) : activity
+    const result = await saveActivityAction(lead.id, activityType, notes, nextISO, occurredAt)
     setSavingActivity(false)
     if (!result.ok) return setActivityError(result.error)
+    const { automation, ...saved } = result.data
     setActivityError('')
     setActivity('')
     setActivityFollowUp({ date: '', time: '' })
     setActivityWhen(nowLocalInput())
     setDetail((current) =>
-      current
-        ? {
-            ...current,
-            activities: [result.data, ...current.activities].sort((a, b) =>
-              b.occurredAt.localeCompare(a.occurredAt),
-            ),
-          }
-        : current,
+      current ? { ...current, activities: withTimelineEntries(current.activities, saved, automation) } : current,
     )
     const last =
-      !lead.lastContactedISO || result.data.occurredAt > lead.lastContactedISO
-        ? result.data.occurredAt
-        : lead.lastContactedISO
-    onLocalUpdate({
-      ...lead,
-      lastContactedISO: last,
-      lastContacted: formatRelative(last),
-      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-    })
-    notify(`${ACTIVITY_LABELS[activityType]} logged`)
+      !lead.lastContactedISO || saved.occurredAt > lead.lastContactedISO ? saved.occurredAt : lead.lastContactedISO
+    onLocalUpdate(
+      withAutomation(
+        {
+          ...lead,
+          lastContactedISO: last,
+          lastContacted: formatRelative(last),
+          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+        },
+        automation,
+      ),
+    )
+    setCallOutcomeKey('answered')
+    notify(withStageNotice(`${ACTIVITY_LABELS[activityType]} logged`, automation))
   }
 
   return (
@@ -2189,7 +2202,7 @@ function LeadDetail({
           <ConvertToDeal
             {...dealProps}
             lead={lead}
-            className="primary-btn"
+            className=""
             wrapperClassName="convert-deal"
             hint={<span>Client committed? Record the deal: the lead becomes Won.</span>}
           />
@@ -2246,17 +2259,32 @@ function LeadDetail({
             <>
               <div className="add-activity">
                 <div>
-                  <select
-                    aria-label="Activity type"
-                    value={activityType}
-                    onChange={(event) => setActivityType(event.target.value as ActivityKind)}
-                  >
-                    {(Object.keys(ACTIVITY_LABELS) as ActivityKind[]).map((kind) => (
-                      <option value={kind} key={kind}>
-                        {ACTIVITY_LABELS[kind]}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="flex gap-3">
+                    <select
+                      aria-label="Activity type"
+                      value={activityType}
+                      onChange={(event) => setActivityType(event.target.value as ActivityKind)}
+                    >
+                      {(Object.keys(ACTIVITY_LABELS) as ActivityKind[]).map((kind) => (
+                        <option value={kind} key={kind}>
+                          {ACTIVITY_LABELS[kind]}
+                        </option>
+                      ))}
+                    </select>
+                    {activityType === 'call' && (
+                      <select
+                        aria-label="Call result"
+                        value={callOutcomeKey}
+                        onChange={(event) => setCallOutcomeKey(event.target.value as CallOutcome)}
+                      >
+                        {CALL_OUTCOMES.map((item) => (
+                          <option value={item.key} key={item.key}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </span>
                   <input
                     type="datetime-local"
                     aria-label="When it happened"
@@ -2368,8 +2396,7 @@ function LeadDetail({
               {leadTasks.length === 0 && <EmptyState title="No tasks for this lead yet" />}
               {leadTasks.map((t) => (
                 <label className="detail-task" key={t.id}>
-                  <input
-                    type="checkbox"
+                  <TaskTick
                     checked={t.done}
                     onChange={async () => {
                       const flip = (item: TaskItem) =>
@@ -2579,11 +2606,17 @@ function LeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
-          onLogged={(activity) => {
+          onLogged={(activity, automation) => {
             setDetail((current) =>
-              current ? { ...current, activities: [activity, ...current.activities] } : current,
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
             )
-            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
           }}
         />
       )}
@@ -2929,9 +2962,11 @@ function TasksPage({
                 .filter((t) => t.group === group)
                 .map((task) => (
                   <div className={`task-row ${task.done ? 'done' : ''}`} key={task.id}>
-                    <button className="task-check" onClick={() => void toggleDone(task)}>
-                      {task.done && <Icon name="check" size={14} />}
-                    </button>
+                    <TaskTick
+                      checked={task.done}
+                      onChange={() => void toggleDone(task)}
+                      label={task.done ? `Reopen “${task.title}”` : `Mark “${task.title}” done`}
+                    />
                     <div>
                       <strong>{task.title}</strong>
                       {task.leadId != null ? (
@@ -3473,6 +3508,8 @@ function SettingsPage({
   onTemplatesSaved,
   teams,
   onTeamsChanged,
+  stageRules,
+  onStageRulesSaved,
 }: {
   userEmail: string
   demo: boolean
@@ -3481,6 +3518,8 @@ function SettingsPage({
   onTemplatesSaved: (templates: TemplateItem[]) => void
   teams: TeamItem[]
   onTeamsChanged: (teams: TeamItem[]) => void
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
 }) {
   const [settingsTab, setSettingsTab] = useState('General')
   const [passwordNotice, setPasswordNotice] = useState('')
@@ -3503,11 +3542,7 @@ function SettingsPage({
       <PageHeader title="Settings" description="Your workspace preferences." />
       <div className="settings-layout">
         <aside className="settings-nav">
-          {tabs.map((t) => (
-            <button className={settingsTab === t ? 'active' : ''} onClick={() => setSettingsTab(t)} key={t}>
-              {t}
-            </button>
-          ))}
+          <SettingsNav sections={tabs} value={settingsTab} onChange={setSettingsTab} />
         </aside>
         <section className="panel settings-panel">
           <div className="settings-head">
@@ -3517,7 +3552,7 @@ function SettingsPage({
                 {settingsTab === 'Notifications'
                   ? 'Reminders and new leads on your phone or computer.'
                   : settingsTab === 'Pipeline & sources'
-                  ? 'The stages and lead sources your team uses.'
+                  ? 'The stages, automatic stage changes and lead sources your team uses.'
                   : settingsTab === 'Security'
                     ? 'Manage how you sign in.'
                     : settingsTab === 'Audit log'
@@ -3560,6 +3595,7 @@ function SettingsPage({
           )}
           {settingsTab === 'Pipeline & sources' && (
             <div className="flex flex-col gap-5">
+              <StageRulesSettings rules={stageRules} canEdit={role === 'Admin'} onSaved={onStageRulesSaved} />
               <div>
                 <h3 className="mb-2 text-xs font-semibold">Pipeline stages</h3>
                 <div className="editable-list">
@@ -3651,6 +3687,7 @@ export default function App({
   const [templates, setTemplates] = useState<TemplateItem[]>(initialData?.templates ?? [])
   const [teams, setTeams] = useState<TeamItem[]>(initialData?.teams ?? [])
   const [deals, setDeals] = useState<DealItem[]>(initialData?.deals ?? [])
+  const [stageRules, setStageRules] = useState<StageRuleSettings>(initialData?.stageRules ?? DEFAULT_STAGE_RULES)
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -3670,6 +3707,11 @@ export default function App({
 
   const role: Role = session?.role ?? 'Agent'
   const userKey = session ? String(session.id) : ''
+
+  // Demo logins apply the automatic stage rules in the browser, to the leads shown here.
+  useEffect(() => {
+    if (session?.demo) syncDemoData(leads, viewings)
+  }, [session, leads, viewings])
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 767px)')
@@ -3707,6 +3749,7 @@ export default function App({
     setTemplates(result.data.templates)
     setTeams(result.data.teams)
     setDeals(result.data.deals)
+    setStageRules(result.data.stageRules)
     return true
   }, [session])
 
@@ -4024,6 +4067,7 @@ export default function App({
     setTemplates(data.templates)
     setTeams(data.teams)
     setDeals(data.deals)
+    setStageRules(data.stageRules)
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -4051,6 +4095,7 @@ export default function App({
     seedDemoDeals(sampleDeals)
     setDeals(sampleDeals)
     setTemplates(DEFAULT_TEMPLATES)
+    setStageRules(resetDemoStageRules())
     setTeams(
       tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
     )
@@ -4208,6 +4253,8 @@ export default function App({
         setTemplates={setTemplates}
         teams={teams}
         setTeams={setTeams}
+        stageRules={stageRules}
+        onStageRulesSaved={setStageRules}
         dealProps={dealProps}
         pendingChanges={pendingChanges}
         demo={Boolean(session.demo)}
@@ -4397,6 +4444,8 @@ export default function App({
                   onTemplatesSaved={setTemplates}
                   teams={teams}
                   onTeamsChanged={setTeams}
+                  stageRules={stageRules}
+                  onStageRulesSaved={setStageRules}
                 />
               )}
             </>

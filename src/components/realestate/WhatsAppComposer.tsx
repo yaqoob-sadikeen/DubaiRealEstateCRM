@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/dubai-time'
 import { propertySummary } from '@/lib/matching'
 import { formatMoney } from '@/lib/money'
 import { fillTemplate, whatsappUrl } from '@/lib/templates'
+import type { LeadAutomation } from '@/lib/stage-rules'
 import { STATUS_LABELS, type WhatsAppThread } from '@/lib/whatsapp-format'
 import { btn, Dialog, ErrorText, inputClass } from './ui'
 
@@ -34,7 +35,8 @@ export function WhatsAppComposer({
   property?: PropertyItem | null
   viewing?: ViewingItem | null
   onClose: () => void
-  onLogged?: (activity: LeadActivity) => void
+  /** After a message is logged or sent; `automation` says if the lead moved stage. */
+  onLogged?: (activity: LeadActivity, automation?: LeadAutomation) => void
 }) {
   const values = useMemo(
     () => ({
@@ -97,7 +99,8 @@ export function WhatsAppComposer({
       const template = templates.find((t) => t.id === templateId)
       const result = await saveActivityAction(lead.id, 'whatsapp', `${template ? `${template.name}: ` : ''}${message}`)
       if (!result.ok) return setError(`WhatsApp opened, but logging failed: ${result.error}`)
-      onLogged?.(result.data)
+      const { automation, ...activity } = result.data
+      onLogged?.(activity, automation)
     }
     onClose()
   }
@@ -110,7 +113,7 @@ export function WhatsAppComposer({
     setSending(false)
     if (!result.ok) return setError(result.error)
     setThread(result.data.thread)
-    onLogged?.(result.data.activity)
+    onLogged?.(result.data.activity, result.data.automation)
     setNotice(thread?.windowOpen ? 'Sent. Replies will appear here and on the timeline.' : 'Opening message sent. When they reply you can write freely.')
     if (thread?.windowOpen) setMessage('')
   }

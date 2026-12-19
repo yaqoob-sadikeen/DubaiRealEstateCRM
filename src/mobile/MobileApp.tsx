@@ -65,6 +65,8 @@ import type {
 import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
 import { BellButton } from '../components/BellButton'
+import { TaskTick } from '../components/TaskTick'
+import { GlassRadio } from '../components/GlassRadio'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
 import { PersonAvatar, ProfilePhotoEditor } from '../components/realestate/ProfilePhoto'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
@@ -101,6 +103,13 @@ import {
   type PendingCall,
 } from '@/lib/call-log'
 import { buildMyDay, daySummary, type DayEntry } from '@/lib/my-day'
+import {
+  withAutomation,
+  withStageNotice,
+  withTimelineEntries,
+  type LeadAutomation,
+  type StageRuleSettings,
+} from '@/lib/stage-rules'
 
 type MobilePage = 'home' | 'leads' | 'tasks' | 'pipeline' | 'team' | 'settings' | 'profile' | 'more'
 type Sheet = 'quick' | 'filters' | 'log' | 'lead' | 'task' | 'note' | 'edit' | 'actions' | 'lost' | 'convert' | null
@@ -138,6 +147,9 @@ type MobileAppProps = {
   setTemplates: (templates: TemplateItem[]) => void
   teams: TeamItem[]
   setTeams: (teams: TeamItem[]) => void
+  /** Which automatic stage changes are on (going-cold reminders in My day, Settings). */
+  stageRules: StageRuleSettings
+  onStageRulesSaved: (rules: StageRuleSettings) => void
   /** Deals and their shared screen props (from the desktop shell). */
   dealProps: DealsShared
   /** Changes made offline that haven't been sent yet. */
@@ -363,7 +375,7 @@ const greeting = (now = new Date()) => {
 /** "2:30 PM" for today; "Yesterday" or "Tue, 8 Dec" for earlier days; "3 h ago" for new leads. */
 function dayEntryWhen(entry: DayEntry) {
   if (!entry.at) return ''
-  if (entry.kind === 'new-lead') return formatRelative(entry.at)
+  if (entry.kind === 'new-lead' || entry.kind === 'cold-lead') return formatRelative(entry.at)
   const { date, time } = dubaiParts(new Date(entry.at))
   return date === dubaiDayKey() ? formatClock(time) : dayLabel(date)
 }
@@ -373,6 +385,7 @@ const DAY_ICONS: Record<DayEntry['kind'], string> = {
   followup: 'phone',
   task: 'check',
   'new-lead': 'users',
+  'cold-lead': 'bell',
 }
 
 function DayRow({
@@ -381,12 +394,15 @@ function DayRow({
   overdue,
   openLead,
   onToggleTask,
+  cold,
 }: {
   entry: DayEntry
   lead: Lead | undefined
   overdue?: boolean
   openLead: (lead: Lead) => void
   onToggleTask: (task: TaskItem) => void
+  /** "Still interested?" answers for a lead going cold. */
+  cold?: ColdActions
 }) {
   return (
     <li className={`m-day-row ${overdue ? 'is-overdue' : ''}`} data-kind={entry.kind}>
@@ -405,7 +421,17 @@ function DayRow({
             <Icon name="check" size={18} />
           </button>
         )}
-        {lead && !entry.task && (
+        {lead && entry.kind === 'cold-lead' && cold && (
+          <>
+            <button aria-label={`Follow up with ${lead.name} tomorrow`} onClick={() => cold.followUp(lead)}>
+              <Icon name="calendar" size={18} />
+            </button>
+            <button className="is-lost" aria-label={`Mark ${lead.name} as lost`} onClick={() => cold.markLost(lead)}>
+              <Icon name="x" size={18} />
+            </button>
+          </>
+        )}
+        {lead && !entry.task && entry.kind !== 'cold-lead' && (
           <>
             <a href={telLink(lead)} aria-label={`Call ${lead.name}`} onClick={() => rememberCall(lead)}>
               <Icon name="phone" size={18} />
@@ -420,7 +446,9 @@ function DayRow({
   )
 }
 
-/** Overdue items, today's agenda in time order and uncontacted new leads. */
+type ColdActions = { followUp: (lead: Lead) => void; markLost: (lead: Lead) => void }
+
+/** Overdue items, today's agenda in time order, uncontacted new leads and leads going cold. */
 function MyDayPanel({
   leads,
   tasks,
@@ -430,6 +458,8 @@ function MyDayPanel({
   userName,
   openLead,
   onToggleTask,
+  coldReminders,
+  cold,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -439,16 +469,18 @@ function MyDayPanel({
   userName: string
   openLead: (lead: Lead) => void
   onToggleTask: (task: TaskItem) => void
+  coldReminders: boolean
+  cold: ColdActions
 }) {
   const [scope, setScope] = useState<'mine' | 'everyone'>('mine')
   const [showAll, setShowAll] = useState<Record<string, boolean>>({})
   // An agent only ever sees their own leads and tasks.
   const everyone = role === 'Agent' || scope === 'everyone'
-  const day = buildMyDay({ leads, tasks, viewings, userId, everyone })
+  const day = buildMyDay({ leads, tasks, viewings, userId, everyone, coldReminders })
   const leadById = new Map(leads.map((lead) => [String(lead.id), lead]))
   const summary = daySummary(day)
-  const empty = !day.overdue.length && !day.today.length && !day.newLeads.length
-  const group = (key: string, title: string, entries: DayEntry[], limit: number, overdue = false) => {
+  const empty = !day.overdue.length && !day.today.length && !day.newLeads.length && !day.cold.length
+  const group = (key: string, title: string, entries: DayEntry[], limit: number, overdue = false, hint = '') => {
     if (!entries.length) return null
     const shown = showAll[key] ? entries : entries.slice(0, limit)
     return (
@@ -456,6 +488,7 @@ function MyDayPanel({
         <h3 className={overdue ? 'is-overdue' : ''}>
           {title} <span>{entries.length}</span>
         </h3>
+        {hint && <p className="m-day-hint">{hint}</p>}
         <ul>
           {shown.map((entry) => (
             <DayRow
@@ -465,6 +498,7 @@ function MyDayPanel({
               overdue={overdue}
               openLead={openLead}
               onToggleTask={onToggleTask}
+              cold={cold}
             />
           ))}
         </ul>
@@ -516,6 +550,14 @@ function MyDayPanel({
           {group('overdue', 'Overdue', day.overdue, 4, true)}
           {group('today', 'Today', day.today, 8)}
           {group('new', 'New leads to contact', day.newLeads, 4)}
+          {group(
+            'cold',
+            'Still interested?',
+            day.cold,
+            3,
+            false,
+            'No reply for a while. Plan a follow-up for tomorrow, or mark the lead as lost.',
+          )}
         </>
       )}
     </section>
@@ -534,6 +576,8 @@ function MobileHome({
   openLead,
   onToggleTask,
   goTo,
+  coldReminders,
+  cold,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -541,6 +585,8 @@ function MobileHome({
   role: Role
   userId: string | number
   userName: string
+  coldReminders: boolean
+  cold: ColdActions
   onToggleTask: (task: TaskItem) => void
   agents: TeamMember[]
   pins: string[]
@@ -570,6 +616,8 @@ function MobileHome({
         userName={userName}
         openLead={openLead}
         onToggleTask={onToggleTask}
+        coldReminders={coldReminders}
+        cold={cold}
       />
       <div className="m-stat-row">
         {(
@@ -814,12 +862,8 @@ function MobileLeads({
           Refreshing leads…
         </div>
       )}
-      <div className="m-view-switch">
-        {(['List', 'Board', 'Calendar'] as const).map((item) => (
-          <button className={mode === item ? 'active' : ''} onClick={() => setMode(item)} key={item}>
-            {item}
-          </button>
-        ))}
+      <div className="m-view-switch-glass">
+        <GlassRadio label="Leads view" options={['List', 'Board', 'Calendar'] as const} value={mode} onChange={setMode} />
       </div>
       {mode === 'Board' && <LeadBoard leads={filtered} openLead={openLead} moveLead={moveLead} />}
       {mode === 'Calendar' && (
@@ -907,7 +951,7 @@ function MobileLeadDetail({
   leads: Lead[]
   dealProps: DealsShared
   /** A call just logged from the "How did the call go?" sheet. */
-  loggedCall: { leadId: string | number; activity: LeadActivity } | null
+  loggedCall: { leadId: string | number; activity: LeadActivity; automation?: LeadAutomation } | null
   properties: PropertyItem[]
   viewings: ViewingItem[]
   setViewings: React.Dispatch<React.SetStateAction<ViewingItem[]>>
@@ -948,34 +992,29 @@ function MobileLeadDetail({
     if (!loggedCall || !sameId(loggedCall.leadId, lead.id)) return
     setDetail((current) =>
       current && !current.activities.some((item) => item.id === loggedCall.activity.id)
-        ? {
-            ...current,
-            activities: [loggedCall.activity, ...current.activities].sort((a, b) =>
-              b.occurredAt.localeCompare(a.occurredAt),
-            ),
-          }
+        ? { ...current, activities: withTimelineEntries(current.activities, loggedCall.activity, loggedCall.automation) }
         : current,
     )
   }, [loggedCall, lead.id, setDetail])
-  const onActivitySaved = (activity: LeadActivity, nextISO: string | null) => {
+  const onActivitySaved = (activity: LeadActivity, nextISO: string | null, automation?: LeadAutomation) => {
     setDetail((current) =>
-      current
-        ? {
-            ...current,
-            activities: [activity, ...current.activities].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
-          }
-        : current,
+      current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
     )
     const last =
       !lead.lastContactedISO || activity.occurredAt > lead.lastContactedISO ? activity.occurredAt : lead.lastContactedISO
-    onLocalUpdate({
-      ...lead,
-      lastContactedISO: last,
-      lastContacted: formatRelative(last),
-      ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-    })
+    onLocalUpdate(
+      withAutomation(
+        {
+          ...lead,
+          lastContactedISO: last,
+          lastContacted: formatRelative(last),
+          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+        },
+        automation,
+      ),
+    )
     setSheet(null)
-    notify(`${ACTIVITY_LABELS[activity.type]} logged`)
+    notify(withStageNotice(`${ACTIVITY_LABELS[activity.type]} logged`, automation))
   }
   const toggleTask = async (task: TaskItem) => {
     setTasks((items) =>
@@ -1194,7 +1233,7 @@ function MobileLeadDetail({
             <ConvertToDeal
               {...dealProps}
               lead={lead}
-              className="m-primary"
+              className="m-galaxy-wide"
               wrapperClassName="m-convert-deal"
               hint={<small>Client committed? Record the deal: the lead becomes Won.</small>}
             />
@@ -1277,7 +1316,7 @@ function MobileLeadDetail({
             {leadTasks.length === 0 && <p>No tasks for this lead yet. Add one with the + button.</p>}
             {leadTasks.map((task) => (
               <label key={task.id}>
-                <input type="checkbox" checked={task.done} onChange={() => void toggleTask(task)} />
+                <TaskTick checked={task.done} onChange={() => void toggleTask(task)} />
                 <span>
                   <strong>{task.title}</strong>
                   <small className={task.group === 'Overdue' ? 'text-[var(--tone-red-fg)]' : ''}>
@@ -1379,9 +1418,17 @@ function MobileLeadDetail({
           templates={templates}
           agentName={userName}
           onClose={() => setComposerOpen(false)}
-          onLogged={(activity) => {
-            setDetail((current) => (current ? { ...current, activities: [activity, ...current.activities] } : current))
-            onLocalUpdate({ ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) })
+          onLogged={(activity, automation) => {
+            setDetail((current) =>
+              current ? { ...current, activities: withTimelineEntries(current.activities, activity, automation) } : current,
+            )
+            onLocalUpdate(
+              withAutomation(
+                { ...lead, lastContactedISO: activity.occurredAt, lastContacted: formatRelative(activity.occurredAt) },
+                automation,
+              ),
+            )
+            if (automation?.stage) notify(`Moved to ${automation.stage}`)
           }}
         />
       )}
@@ -1392,7 +1439,7 @@ function MobileLeadDetail({
           fixedLead={lead}
           online={online}
           onClose={() => setSheet(null)}
-          onSaved={(activity, _lead, nextISO) => onActivitySaved(activity, nextISO)}
+          onSaved={(activity, _lead, nextISO, automation) => onActivitySaved(activity, nextISO, automation)}
         />
       )}
       {sheet === 'edit' && (
@@ -1524,9 +1571,7 @@ function MobileTasks({
             </header>
             {list.map((task) => (
               <label key={task.id}>
-                <button onClick={() => onToggle(task)} aria-label={task.done ? 'Reopen task' : 'Complete task'}>
-                  {task.done && <Icon name="check" />}
-                </button>
+                <TaskTick checked={task.done} onChange={() => onToggle(task)} />
                 <span>
                   <strong>{task.title}</strong>
                   {task.leadId != null ? (
@@ -2065,7 +2110,7 @@ function LogActivitySheet({
   fixedLead: Lead | null
   online: boolean
   onClose: () => void
-  onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null) => void
+  onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null, automation?: LeadAutomation) => void
 }) {
   const [type, setType] = useState<ActivityKind>(initialType)
   const [leadId, setLeadId] = useState(fixedLead ? String(fixedLead.id) : '')
@@ -2089,7 +2134,8 @@ function LogActivitySheet({
           const result = await saveActivityAction(lead.id, type, note, nextISO)
           setSaving(false)
           if (!result.ok) return setError(result.error)
-          onSaved(result.data, lead, nextISO)
+          const { automation, ...activity } = result.data
+          onSaved(activity, lead, nextISO, automation)
         }}
       >
         <div className="m-followup-chips" role="radiogroup" aria-label="Activity type">
@@ -2157,7 +2203,7 @@ function CallOutcomeSheet({
   call: PendingCall
   lead: Lead
   onClose: () => void
-  onSaved: (activity: LeadActivity, nextISO: string | null) => void
+  onSaved: (activity: LeadActivity, nextISO: string | null, automation?: LeadAutomation) => void
 }) {
   const [outcome, setOutcome] = useState<CallOutcome | null>(null)
   const [note, setNote] = useState('')
@@ -2189,7 +2235,8 @@ function CallOutcomeSheet({
           )
           setSaving(false)
           if (!result.ok) return setError(result.error)
-          onSaved(result.data, nextISO)
+          const { automation, ...activity } = result.data
+          onSaved(activity, nextISO, automation)
         }}
       >
         <p className="m-call-who">
@@ -2669,6 +2716,8 @@ export default function MobileApp({
   setTemplates,
   teams,
   setTeams,
+  stageRules,
+  onStageRulesSaved,
   dealProps: sharedDealProps,
   pendingChanges,
   demo,
@@ -2696,7 +2745,11 @@ export default function MobileApp({
   const toastTimer = useRef<number | undefined>(undefined)
   /** A call to ask about ("How did the call go?"), and the last call logged from it. */
   const [callPrompt, setCallPrompt] = useState<PendingCall | null>(null)
-  const [loggedCall, setLoggedCall] = useState<{ leadId: string | number; activity: LeadActivity } | null>(null)
+  const [loggedCall, setLoggedCall] = useState<{
+    leadId: string | number
+    activity: LeadActivity
+    automation?: LeadAutomation
+  } | null>(null)
   const { pins, toggle: togglePin } = usePinnedLeads(userId)
   const selected = selectedId != null ? (leads.find((lead) => sameId(lead.id, selectedId)) ?? null) : null
   const unreadAlerts = alerts.filter((alert) => !readIds.has(alert.id)).length
@@ -2827,21 +2880,26 @@ export default function MobileApp({
       call={callPrompt}
       lead={callLead}
       onClose={closeCallPrompt}
-      onSaved={(activity, nextISO) => {
+      onSaved={(activity, nextISO, automation) => {
         const last =
           !callLead.lastContactedISO || activity.occurredAt > callLead.lastContactedISO
             ? activity.occurredAt
             : callLead.lastContactedISO
-        onLocalLeadUpdate({
-          ...callLead,
-          lastContactedISO: last,
-          lastContacted: formatRelative(last),
-          firstContactISO: callLead.firstContactISO ?? activity.occurredAt,
-          ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-        })
-        setLoggedCall({ leadId: callLead.id, activity })
+        onLocalLeadUpdate(
+          withAutomation(
+            {
+              ...callLead,
+              lastContactedISO: last,
+              lastContacted: formatRelative(last),
+              firstContactISO: callLead.firstContactISO ?? activity.occurredAt,
+              ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+            },
+            automation,
+          ),
+        )
+        setLoggedCall({ leadId: callLead.id, activity, automation })
         closeCallPrompt()
-        notify(`Call logged for ${callLead.name}`)
+        notify(withStageNotice(`Call logged for ${callLead.name}`, automation))
       }}
     />
   )
@@ -2876,6 +2934,8 @@ export default function MobileApp({
             userName,
             notify,
             deals: dealProps,
+            stageRules,
+            onStageRulesSaved,
           }}
         />
         {callSheet}
@@ -2980,6 +3040,20 @@ export default function MobileApp({
             openLead={(lead) => setSelectedId(lead.id)}
             onToggleTask={(task) => void toggleTask(task)}
             goTo={navigate}
+            coldReminders={stageRules.cold}
+            cold={{
+              followUp: (lead) => {
+                const iso = tomorrowMorning()
+                void persist(
+                  { ...lead, nextFollowUpISO: iso, nextFollowUp: formatDateTime(iso), overdue: false },
+                  `Follow-up with ${lead.name} set for tomorrow, 10:00 AM`,
+                )
+              },
+              markLost: (lead) => {
+                setActionLead(lead)
+                setSheet('lost')
+              },
+            }}
           />
         )}
         {page === 'leads' && (
@@ -3276,15 +3350,20 @@ export default function MobileApp({
           fixedLead={actionLead}
           online={online}
           onClose={() => setSheet(null)}
-          onSaved={(activity, lead, nextISO) => {
-            onLocalLeadUpdate({
-              ...lead,
-              lastContactedISO: activity.occurredAt,
-              lastContacted: formatRelative(activity.occurredAt),
-              ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
-            })
+          onSaved={(activity, lead, nextISO, automation) => {
+            onLocalLeadUpdate(
+              withAutomation(
+                {
+                  ...lead,
+                  lastContactedISO: activity.occurredAt,
+                  lastContacted: formatRelative(activity.occurredAt),
+                  ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
+                },
+                automation,
+              ),
+            )
             setSheet(null)
-            notify(`${ACTIVITY_LABELS[activity.type]} logged for ${lead.name}`)
+            notify(withStageNotice(`${ACTIVITY_LABELS[activity.type]} logged for ${lead.name}`, automation))
           }}
         />
       )}

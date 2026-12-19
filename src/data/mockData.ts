@@ -54,6 +54,8 @@ export type Lead = {
   /** WhatsApp number when different from the phone. */
   whatsapp?: string
   lostReason?: string | null
+  /** Unanswered calls in a row since the client last took part (going-cold reminders). */
+  missedCalls?: number
   residence: string
   language: string
   area: string
