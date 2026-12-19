@@ -10,8 +10,10 @@
 import * as server from '@/app/(frontend)/actions'
 import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
+import * as portalServer from '@/app/(frontend)/portal-actions'
 import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
+import * as whatsappServer from '@/app/(frontend)/whatsapp-actions'
 import type { TeamMember } from '@/data/mockData'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
 import type { DealItem, KycRecord, LeadDetailData, ViewingItem } from '@/lib/crm-types'
@@ -280,7 +282,9 @@ export const findDuplicatesAction: typeof server.findDuplicatesAction = async (i
   demoMode ? { ok: true, data: [] } : server.findDuplicatesAction(input)
 
 export const savePropertyAction: typeof server.savePropertyAction = async (input) =>
-  demoMode
+  demoMode && (input.publishPropertyFinder || input.publishBayut) && !input.permitNumber?.trim()
+    ? { ok: false, error: 'Add the DLD / Trakheesi permit number before listing the property on the portals.' }
+    : demoMode
     ? {
         ok: true,
         data: {
@@ -296,6 +300,8 @@ export const savePropertyAction: typeof server.savePropertyAction = async (input
           paymentPlan: '',
           permitNumber: '',
           description: '',
+          publishPropertyFinder: false,
+          publishBayut: false,
           photos: [],
           ...input,
           id: input.id ?? localId(),
@@ -501,3 +507,48 @@ export const removeAvatarAction: typeof profileServer.removeAvatarAction = async
   demoAvatars.delete(String(memberId))
   return { ok: true, data: { avatarUrl: null } }
 }
+
+// --- Portal listings and WhatsApp sending ----------------------------------------
+
+export const listPortalFeedsAction: typeof portalServer.listPortalFeedsAction = async () =>
+  demoMode
+    ? {
+        ok: true,
+        data: (['property-finder', 'bayut'] as const).map((portal) => ({
+          portal,
+          label: portal === 'bayut' ? 'Bayut & dubizzle' : 'Property Finder',
+          tokenPrefix: null,
+          createdAt: null,
+          lastReadAt: null,
+          listed: [],
+          waiting: [],
+        })),
+      }
+    : portalServer.listPortalFeedsAction()
+
+const portalsNeedAccount = { ok: false as const, error: 'Portal links need a real account; demo data stays in this browser.' }
+
+export const createPortalFeedAction: typeof portalServer.createPortalFeedAction = async (portal) =>
+  demoMode ? portalsNeedAccount : portalServer.createPortalFeedAction(portal)
+
+export const revokePortalFeedAction: typeof portalServer.revokePortalFeedAction = async (portal) =>
+  demoMode ? portalsNeedAccount : portalServer.revokePortalFeedAction(portal)
+
+// Demo logins have no WhatsApp Business number: the composer just opens WhatsApp.
+export const loadWhatsAppThreadAction: typeof whatsappServer.loadWhatsAppThreadAction = async (leadId) =>
+  demoMode
+    ? { ok: true, data: { enabled: false, windowOpen: false, openingTemplate: null, messages: [] } }
+    : whatsappServer.loadWhatsAppThreadAction(leadId)
+
+export const sendWhatsAppAction: typeof whatsappServer.sendWhatsAppAction = async (leadId, text) =>
+  demoMode
+    ? { ok: false, error: 'Sending from the CRM needs a real account. Use “Open WhatsApp”.' }
+    : whatsappServer.sendWhatsAppAction(leadId, text)
+
+export const whatsappSetupAction: typeof whatsappServer.whatsappSetupAction = async () =>
+  demoMode
+    ? {
+        ok: true,
+        data: { connected: false, missing: [], openingTemplate: null, sentThisWeek: 0, repliesThisWeek: 0, unmatchedThisWeek: 0 },
+      }
+    : whatsappServer.whatsappSetupAction()

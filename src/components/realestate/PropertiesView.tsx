@@ -1,10 +1,11 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { areas, type Lead, type Role } from '@/data/mockData'
 import {
   deletePropertyAction,
   deletePropertyPhotoAction,
+  saveActivityAction,
   savePropertyAction,
   setCoverPhotoAction,
   uploadPropertyPhotoAction,
@@ -22,6 +23,8 @@ import {
 } from '@/lib/crm-types'
 import { matchLeadsForProperty, propertySummary } from '@/lib/matching'
 import { formatMoney } from '@/lib/money'
+import { listingReference, PORTAL_LABELS } from '@/lib/portal-feed'
+import { MAX_SHARED_PHOTOS, propertyShareText, shareActivityText, sharedPhotoName } from '@/lib/property-share'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
 import { WhatsAppComposer } from './WhatsAppComposer'
 
@@ -173,6 +176,7 @@ export function PropertiesView({
                 <Pill>{PROPERTY_MARKET_LABELS[property.market]}</Pill>
                 {property.handover && <Pill>Handover {property.handover}</Pill>}
                 {matches > 0 && <Pill tone="blue">{matches} matching lead{matches === 1 ? '' : 's'}</Pill>}
+                <PortalPills property={property} />
               </span>
             </button>
           )
@@ -205,6 +209,7 @@ export function PropertiesView({
         <PropertyForm
           property={editing === 'new' ? null : editing}
           canDelete={role !== 'Agent'}
+          canPublish={role !== 'Agent'}
           onClose={() => setEditing(null)}
           onSaved={(saved) => {
             setProperties((items) =>
@@ -261,6 +266,7 @@ function PropertyDetail({
 }) {
   const matches = matchLeadsForProperty(property, leads)
   const [whatsappLead, setWhatsappLead] = useState<Lead | null>(null)
+  const [sharing, setSharing] = useState(false)
   return (
     <>
       <Dialog
@@ -269,6 +275,9 @@ function PropertyDetail({
         wide
         footer={
           <>
+            <button className={`${btn.secondary} mr-auto`} onClick={() => setSharing(true)}>
+              <ShareIcon /> Share
+            </button>
             <button className={btn.secondary} onClick={onClose}>
               Close
             </button>
@@ -286,6 +295,7 @@ function PropertyDetail({
             <span className="text-xl font-bold">{formatMoney(property.priceAED)}</span>
             <Pill tone={STATUS_TONE[property.status]}>{PROPERTY_STATUS_LABELS[property.status]}</Pill>
             <Pill>{PROPERTY_MARKET_LABELS[property.market]}</Pill>
+            <PortalPills property={property} />
           </div>
           <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Fact label="Area" value={property.area} />
@@ -298,6 +308,10 @@ function PropertyDetail({
             <Fact label="Handover" value={property.handover} />
             <Fact label="Payment plan" value={property.paymentPlan} />
             <Fact label="Permit no." value={property.permitNumber} />
+            <Fact
+              label="Portal reference"
+              value={property.publishPropertyFinder || property.publishBayut ? listingReference(property.id) : ''}
+            />
             <Fact label="Added by" value={property.createdBy} />
           </dl>
           {property.description && <p className="whitespace-pre-wrap text-sm">{property.description}</p>}
@@ -341,7 +355,205 @@ function PropertyDetail({
           onClose={() => setWhatsappLead(null)}
         />
       )}
+      {sharing && (
+        <ShareDialog property={property} leads={leads} userName={userName} onClose={() => setSharing(false)} notify={notify} />
+      )}
     </>
+  )
+}
+
+/** "On Property Finder" / "On Bayut" when the property is ticked for a portal. */
+function PortalPills({ property }: { property: PropertyItem }) {
+  const live = property.status === 'available' && Boolean(property.permitNumber.trim())
+  const tone = live ? 'green' : 'neutral'
+  const hint = live ? '' : ' (paused)'
+  return (
+    <>
+      {property.publishPropertyFinder && <Pill tone={tone}>Property Finder{hint}</Pill>}
+      {property.publishBayut && <Pill tone={tone}>Bayut{hint}</Pill>}
+    </>
+  )
+}
+
+function ShareIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** The phone's own share menu is used where there is one; computers copy the text. */
+const nativeShare = () =>
+  typeof navigator !== 'undefined' &&
+  typeof navigator.share === 'function' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches
+
+/**
+ * Share a property: the phone's share menu (WhatsApp, email, ...) with the
+ * photos as files and the details as text, so nothing in the CRM becomes
+ * public. Optionally notes the share on a lead's timeline.
+ */
+function ShareDialog({
+  property,
+  leads,
+  userName,
+  onClose,
+  notify,
+}: {
+  property: PropertyItem
+  leads: Lead[]
+  userName: string
+  onClose: () => void
+  notify: (message: string) => void
+}) {
+  const text = useMemo(() => propertyShareText(property, userName), [property, userName])
+  const [canShare] = useState(nativeShare)
+  const [leadId, setLeadId] = useState('')
+  const [withPhotos, setWithPhotos] = useState(true)
+  const [files, setFiles] = useState<File[] | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const photos = property.photos.slice(0, MAX_SHARED_PHOTOS)
+  const matching = useMemo(() => matchLeadsForProperty(property, leads).map((match) => match.item), [property, leads])
+  const others = useMemo(
+    () =>
+      leads
+        .filter((lead) => !matching.some((match) => match.id === lead.id) && lead.stage !== 'Lost')
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [leads, matching],
+  )
+
+  // Fetch the photos as soon as the dialog opens, so the Share tap can open the
+  // share menu straight away (phones only allow it right after a tap).
+  useEffect(() => {
+    if (!canShare || photos.length === 0) return
+    let cancelled = false
+    void Promise.all(
+      photos.map(async (photo, index) => {
+        const response = await fetch(photo.url, { credentials: 'same-origin' })
+        if (!response.ok) throw new Error('photo')
+        const blob = await response.blob()
+        return new File([blob], sharedPhotoName(property, index, blob.type), { type: blob.type || 'image/jpeg' })
+      }),
+    )
+      .then((loaded) => !cancelled && setFiles(loaded))
+      .catch(() => !cancelled && setFiles([]))
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once per opened dialog
+  }, [canShare, property.id])
+
+  const logShare = async () => {
+    if (!leadId) return
+    const lead = leads.find((item) => String(item.id) === leadId)
+    const result = await saveActivityAction(lead?.id ?? leadId, 'note', shareActivityText(property))
+    if (!result.ok) return setError(`Shared, but the timeline note failed: ${result.error}`)
+    notify(`Shared with ${lead?.name ?? 'the client'} and noted on their timeline`)
+  }
+  const copy = async () => {
+    setError('')
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      return setError('Copying is blocked in this browser. Select the text above and copy it.')
+    }
+    if (leadId) await logShare()
+    else notify('Property details copied')
+    onClose()
+  }
+  const share = async () => {
+    setError('')
+    const attach = withPhotos && files && files.length > 0 && navigator.canShare?.({ files }) ? files : undefined
+    setBusy(true)
+    try {
+      await navigator.share({ title: property.title, text, ...(attach ? { files: attach } : {}) })
+    } catch (caught) {
+      setBusy(false)
+      // Closing the share menu is not an error.
+      if ((caught as DOMException)?.name === 'AbortError') return
+      return setError(
+        attach ? 'This phone couldn’t share the photos. Untick “Include photos” and try again.' : 'Sharing didn’t work. Use “Copy text” instead.',
+      )
+    }
+    setBusy(false)
+    if (leadId) await logShare()
+    else notify('Property shared')
+    onClose()
+  }
+
+  const photosLoading = canShare && withPhotos && photos.length > 0 && files === null
+
+  return (
+    <Dialog
+      title={`Share ${property.title}`}
+      onClose={onClose}
+      footer={
+        <>
+          {error && <ErrorText>{error}</ErrorText>}
+          <button className={btn.secondary} onClick={onClose}>
+            Cancel
+          </button>
+          {canShare ? (
+            <>
+              <button className={btn.secondary} onClick={() => void copy()}>
+                Copy text
+              </button>
+              <button className={btn.primary} disabled={busy || photosLoading} onClick={() => void share()}>
+                {photosLoading ? 'Preparing photos…' : 'Share…'}
+              </button>
+            </>
+          ) : (
+            <button className={btn.primary} onClick={() => void copy()}>
+              Copy details
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Field label="Sharing with (optional)" hint="Notes the share on the client’s timeline.">
+          <select className={inputClass} value={leadId} onChange={(event) => setLeadId(event.target.value)} aria-label="Sharing with">
+            <option value="">Nobody in particular</option>
+            {matching.length > 0 && (
+              <optgroup label="Matching leads">
+                {matching.map((lead) => (
+                  <option key={lead.id} value={String(lead.id)}>
+                    {lead.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {others.length > 0 && (
+              <optgroup label="Other leads">
+                {others.map((lead) => (
+                  <option key={lead.id} value={String(lead.id)}>
+                    {lead.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </Field>
+        <pre aria-label="Message" className="whitespace-pre-wrap rounded-lg bg-[var(--ui-soft)] p-3 font-sans text-sm">
+          {text}
+        </pre>
+        {photos.length > 0 &&
+          (canShare ? (
+            <label className="flex items-center gap-2 text-xs font-semibold">
+              <input type="checkbox" checked={withPhotos} onChange={(event) => setWithPhotos(event.target.checked)} />
+              Include photos ({photos.length}
+              {property.photos.length > photos.length ? ` of ${property.photos.length}` : ''}), sent as files
+            </label>
+          ) : (
+            <p className="text-xs !text-[var(--ui-muted)]">
+              Only the text is copied here. On the phone, Share also sends the photos.
+            </p>
+          ))}
+      </div>
+    </Dialog>
   )
 }
 
@@ -361,17 +573,22 @@ const emptyForm = {
   paymentPlan: '',
   permitNumber: '',
   description: '',
+  publishPropertyFinder: false,
+  publishBayut: false,
 }
 
 export function PropertyForm({
   property,
   canDelete,
+  canPublish = false,
   onClose,
   onSaved,
   onDeleted,
 }: {
   property: PropertyItem | null
   canDelete: boolean
+  /** Managers and admins choose which portals list the property. */
+  canPublish?: boolean
   onClose: () => void
   onSaved: (property: PropertyItem) => void
   onDeleted: (id: string) => void
@@ -413,6 +630,8 @@ export function PropertyForm({
       paymentPlan: form.paymentPlan,
       permitNumber: form.permitNumber,
       description: form.description,
+      publishPropertyFinder: form.publishPropertyFinder,
+      publishBayut: form.publishBayut,
     })
     setSaving(false)
     if (!result.ok) return setError(result.error)
@@ -522,6 +741,27 @@ export function PropertyForm({
             <textarea className={`${inputClass} min-h-24`} value={form.description} onChange={set('description')} />
           </Field>
         </div>
+        {canPublish && (
+          <fieldset className="flex flex-col gap-2 rounded-lg border border-[var(--ui-line)] p-3 md:col-span-3">
+            <legend className="px-1 text-xs font-semibold">List on the portals</legend>
+            <div className="flex flex-wrap gap-4">
+              {(['publishPropertyFinder', 'publishBayut'] as const).map((key) => (
+                <label key={key} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={form[key]}
+                    onChange={(event) => setForm((current) => ({ ...current, [key]: event.target.checked }))}
+                  />
+                  {PORTAL_LABELS[key === 'publishBayut' ? 'bayut' : 'property-finder']}
+                </label>
+              ))}
+            </div>
+            <small className="text-xs !text-[var(--ui-muted)]">
+              Sent automatically through the portal feed while the property is Available and has a permit number. Reserved
+              or sold properties come off the portals at their next update.
+            </small>
+          </fieldset>
+        )}
       </div>
     </Dialog>
   )

@@ -401,6 +401,8 @@ export const toProperty = (row: PropertyRow, createdBy: string | null, photoIds:
   paymentPlan: row.paymentPlan ?? '',
   permitNumber: row.permitNumber ?? '',
   description: row.description ?? '',
+  publishPropertyFinder: row.publishPropertyFinder,
+  publishBayut: row.publishBayut,
   createdById: row.createdById,
   createdBy: createdBy ?? '',
   photos: photoIds.map((id) => ({ id, url: `/api/property-photos/${id}` })),

@@ -69,6 +69,11 @@ export const DEAL_STAGES = ['reserved', 'contract', 'transfer', 'completed', 'ca
 export const PAYMENT_METHODS = ['bank-transfer', 'mortgage', 'cheque', 'cash', 'virtual-assets', 'mixed'] as const
 export const RISK_LEVELS = ['low', 'medium', 'high'] as const
 export const ID_TYPES = ['emirates-id', 'passport', 'id-card'] as const
+/** Listing portals that read the CRM's feed. */
+export const PORTALS = ['property-finder', 'bayut'] as const
+export const WHATSAPP_DIRECTIONS = ['in', 'out'] as const
+/** Outgoing: sent → delivered → read (or failed). Incoming: received. */
+export const WHATSAPP_STATUSES = ['sent', 'delivered', 'read', 'failed', 'received'] as const
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -380,6 +385,10 @@ export const properties = mysqlTable(
     /** DLD / Trakheesi advertising permit number. */
     permitNumber: varchar({ length: 40 }),
     description: text(),
+    /** Listed on Property Finder through the portal feed (while available, with a permit). */
+    publishPropertyFinder: boolean().notNull().default(false),
+    /** Listed on Bayut (and dubizzle) through the portal feed. */
+    publishBayut: boolean().notNull().default(false),
     createdById: ref().references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -452,6 +461,52 @@ export const integrationKeys = mysqlTable('integration_keys', {
   createdById: ref().references(() => users.id, { onDelete: 'set null' }),
   createdAt: createdAt(),
 })
+
+/**
+ * Secret links that Property Finder and Bayut read to copy the listings. Only a
+ * SHA-256 of the link's token is stored; one active link per portal.
+ */
+export const portalFeeds = mysqlTable('portal_feeds', {
+  id: id(),
+  portal: mysqlEnum(PORTALS).notNull(),
+  tokenHash: varchar({ length: 64 }).notNull().unique(),
+  /** First characters, to recognise the link in Settings. */
+  tokenPrefix: varchar({ length: 12 }).notNull(),
+  active: boolean().notNull().default(true),
+  /** When the portal last read the feed. */
+  lastReadAt: datetime({ mode: 'date', fsp: 3 }),
+  createdById: ref().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: createdAt(),
+})
+
+/**
+ * WhatsApp messages sent from the CRM and replies received through the
+ * WhatsApp Business Platform (Cloud API). Each one is also on the lead's timeline.
+ */
+export const whatsappMessages = mysqlTable(
+  'whatsapp_messages',
+  {
+    id: id(),
+    /** Empty when a message comes from a number that matches no lead. */
+    leadId: ref().references(() => leads.id, { onDelete: 'cascade' }),
+    teamId: ref().references(() => teams.id, { onDelete: 'set null' }),
+    direction: mysqlEnum(WHATSAPP_DIRECTIONS).notNull(),
+    /** The client's number, digits only with country code (e.g. 971501234567). */
+    phone: varchar({ length: 20 }).notNull(),
+    body: text().notNull(),
+    /** WhatsApp's id for the message; replies and status updates refer to it. */
+    waMessageId: varchar({ length: 128 }).unique(),
+    status: mysqlEnum(WHATSAPP_STATUSES).notNull(),
+    /** Why sending failed (WhatsApp's error title). */
+    error: varchar({ length: 200 }),
+    authorId: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('whatsapp_messages_lead_idx').on(t.leadId, t.createdAt),
+    index('whatsapp_messages_phone_idx').on(t.phone),
+  ],
+)
 
 // ---------------------------------------------------------------------------
 // Deals, commissions, compliance and property photos (Phase 3)

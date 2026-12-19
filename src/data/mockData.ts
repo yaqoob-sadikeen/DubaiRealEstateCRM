@@ -741,6 +741,8 @@ export function demoProperties(): import('@/lib/crm-types').PropertyItem[] {
     paymentPlan: '',
     permitNumber: '',
     description: '',
+    publishPropertyFinder: false,
+    publishBayut: false,
     createdById: null,
     createdBy: 'Demo admin',
     developer: '',

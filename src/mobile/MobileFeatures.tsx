@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
-import { LeadCaptureSettings, TemplatesEditor } from '../components/realestate/AdminSettings'
+import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from '../components/realestate/AdminSettings'
 import { DealsView, type DealsShared } from '../components/realestate/DealsView'
 import { PersonAvatar } from '../components/realestate/ProfilePhoto'
 import { PropertiesView } from '../components/realestate/PropertiesView'
@@ -30,6 +30,7 @@ export type FeatureKey =
   | 'audit'
   | 'templates'
   | 'leadcapture'
+  | 'portals'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
@@ -41,6 +42,7 @@ const featureTitles: Record<FeatureKey, string> = {
   audit: 'Audit log',
   templates: 'WhatsApp templates',
   leadcapture: 'Lead capture',
+  portals: 'Portal listings',
 }
 
 export function MobileMore({
@@ -88,6 +90,7 @@ export function MobileMore({
             items: [
               ['templates', 'WhatsApp templates', 'message'],
               ['leadcapture', 'Lead capture', 'upload'],
+              ['portals', 'Portal listings', 'building'],
               ['audit', 'Audit log', 'lock'],
             ] as Array<[FeatureKey, string, string]>,
           },
@@ -233,7 +236,13 @@ export function FeaturePage({
         )}
         {feature === 'templates' && role === 'Admin' && (
           <section className="m-card p-4">
+            <WhatsAppConnection />
             <TemplatesEditor templates={context.templates} onSaved={context.setTemplates} />
+          </section>
+        )}
+        {feature === 'portals' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <PortalListingsSettings />
           </section>
         )}
         {feature === 'leadcapture' && role === 'Admin' && (

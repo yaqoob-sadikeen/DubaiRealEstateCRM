@@ -2,15 +2,22 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { sources } from '@/data/mockData'
+import type { PortalFeedStatus } from '@/app/(frontend)/portal-actions'
+import type { WhatsAppSetup } from '@/app/(frontend)/whatsapp-actions'
 import {
   createIntegrationKeyAction,
+  createPortalFeedAction,
   listIntegrationKeysAction,
+  listPortalFeedsAction,
   revokeIntegrationKeyAction,
+  revokePortalFeedAction,
   saveTemplatesAction,
   setAssignmentModeAction,
+  whatsappSetupAction,
 } from '@/lib/crm-actions'
 import type { AssignmentMode, IntegrationKeyItem, TeamItem, TemplateItem } from '@/lib/crm-types'
 import { formatDateTime } from '@/lib/dubai-time'
+import { feedPath, type Portal } from '@/lib/portal-feed'
 import { PLACEHOLDERS } from '@/lib/templates'
 import { btn, ErrorText, Field, inputClass, Pill } from './ui'
 
@@ -268,5 +275,172 @@ export function LeadCaptureSettings({
         </details>
       </section>
     </div>
+  )
+}
+
+const origin = () => (typeof window === 'undefined' ? '' : window.location.origin)
+
+/** Admin: the Property Finder and Bayut feed links and what each portal receives. */
+export function PortalListingsSettings() {
+  const [feeds, setFeeds] = useState<PortalFeedStatus[] | null>(null)
+  const [error, setError] = useState('')
+  const [fresh, setFresh] = useState<{ portal: Portal; url: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const load = useCallback(async () => {
+    const result = await listPortalFeedsAction()
+    if (result.ok) setFeeds(result.data)
+    else setError(result.error)
+  }, [])
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const create = async (feed: PortalFeedStatus) => {
+    if (feed.tokenPrefix && !window.confirm(`Make a new ${feed.label} link? The current link stops working, so give the new one to ${feed.label} straight away.`)) return
+    setError('')
+    const result = await createPortalFeedAction(feed.portal)
+    if (!result.ok) return setError(result.error)
+    setFresh({ portal: feed.portal, url: `${origin()}${feedPath(result.data.token)}` })
+    setCopied(false)
+    void load()
+  }
+
+  return (
+    <div className="ui-scope flex flex-col gap-4">
+      <p className="text-xs !text-[var(--ui-muted)]">
+        Tick “List on the portals” on a property and it goes to Property Finder and Bayut automatically, so agents don’t post
+        listings twice. Each portal gets a private feed link: send it to your account manager there, who connects it once.
+        The portals read it every 30 minutes to 2 hours. Only properties that are Available and have a DLD / Trakheesi
+        permit number are sent; reserved and sold ones come off at the next read. (The CRM must be hosted on the internet
+        for the portals to reach it.)
+      </p>
+      {error && <ErrorText>{error}</ErrorText>}
+      {feeds === null && !error && <p className="text-xs !text-[var(--ui-muted)]">Loading…</p>}
+      {feeds?.map((feed) => (
+        <section key={feed.portal} aria-label={feed.label} className="flex flex-col gap-2 rounded-lg border border-[var(--ui-line)] p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="mr-auto text-sm">{feed.label}</strong>
+            {feed.tokenPrefix ? <Pill tone="green">Link active</Pill> : <Pill>No link yet</Pill>}
+            <button className={btn.small} onClick={() => void create(feed)}>
+              {feed.tokenPrefix ? 'New link' : 'Create feed link'}
+            </button>
+            {feed.tokenPrefix && (
+              <button
+                className={btn.small}
+                onClick={async () => {
+                  if (!window.confirm(`Turn off the ${feed.label} link? ${feed.label} will stop getting updates from the CRM.`)) return
+                  const result = await revokePortalFeedAction(feed.portal)
+                  if (!result.ok) return setError(result.error)
+                  if (fresh?.portal === feed.portal) setFresh(null)
+                  void load()
+                }}
+              >
+                Turn off
+              </button>
+            )}
+          </div>
+          <p className="text-xs !text-[var(--ui-muted)]">
+            {feed.tokenPrefix
+              ? `Link ${feed.tokenPrefix}… · ${feed.lastReadAt ? `last read by ${feed.label} ${formatDateTime(feed.lastReadAt)}` : `not read by ${feed.label} yet`}`
+              : 'Create a link and send it to your account manager.'}{' '}
+            · {feed.listed.length} listing{feed.listed.length === 1 ? '' : 's'} in the feed
+          </p>
+          {fresh?.portal === feed.portal && (
+            <div className="flex flex-col gap-2 rounded-lg border border-[var(--tone-green-line)] bg-[var(--tone-green-bg)] p-3">
+              <strong className="text-xs !text-[var(--tone-green-fg)]">
+                Copy this link now and send it to {feed.label}: it won’t be shown again.
+              </strong>
+              <div className="flex gap-2">
+                <code aria-label={`${feed.label} feed link`} className="flex-1 overflow-x-auto rounded bg-[var(--ui-surface)] px-2 py-1 text-xs">
+                  {fresh.url}
+                </code>
+                <button
+                  className={btn.small}
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(fresh.url)
+                    setCopied(true)
+                  }}
+                >
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          )}
+          {feed.listed.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer font-semibold">In the feed ({feed.listed.length})</summary>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {feed.listed.map((item) => (
+                  <li key={item.id}>
+                    {item.title} <span className="!text-[var(--ui-muted)]">· {item.reference}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {feed.waiting.length > 0 && (
+            <div className="rounded-lg bg-[var(--tone-amber-bg)] px-3 py-2 text-xs !text-[var(--tone-amber-fg)]">
+              <strong>Ticked but not sent ({feed.waiting.length})</strong>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {feed.waiting.map((item) => (
+                  <li key={item.id}>
+                    {item.title}: {item.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** Admin: whether WhatsApp sending from the CRM is connected (shown above the templates). */
+export function WhatsAppConnection() {
+  const [setup, setSetup] = useState<WhatsAppSetup | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    void whatsappSetupAction().then((result) => (result.ok ? setSetup(result.data) : setError(result.error)))
+  }, [])
+  if (error) return <ErrorText>{error}</ErrorText>
+  if (!setup) return null
+  const webhook = `${origin()}/api/whatsapp/webhook`
+  return (
+    <section aria-label="WhatsApp sending" className="ui-scope mb-4 flex flex-col gap-2 rounded-lg border border-[var(--ui-line)] p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="mr-auto text-sm">Send from the CRM (WhatsApp Business)</strong>
+        {setup.connected ? <Pill tone="green">Connected</Pill> : <Pill>Not connected</Pill>}
+      </div>
+      {setup.connected ? (
+        <p className="text-xs !text-[var(--ui-muted)]">
+          Agents can send from the CRM and replies are logged on the lead. Last 7 days: {setup.sentThisWeek} sent,{' '}
+          {setup.repliesThisWeek} replies{setup.unmatchedThisWeek ? `, ${setup.unmatchedThisWeek} from numbers that match no lead` : ''}.{' '}
+          {setup.openingTemplate
+            ? `Clients who haven’t written in 24 hours get the approved opening template “${setup.openingTemplate}”.`
+            : 'No opening template is set, so clients who haven’t written in 24 hours can only be reached with “Open WhatsApp”.'}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-1 text-xs !text-[var(--ui-muted)]">
+          <p>
+            Until it is connected, the WhatsApp button opens WhatsApp with the message ready and logs it. To send from the CRM and see
+            replies on the lead, your developer connects a WhatsApp Business number (Meta’s WhatsApp Business Platform):
+          </p>
+          <ol className="ml-4 list-decimal">
+            <li>
+              Set {setup.missing.length ? setup.missing.join(', ') : 'the WHATSAPP_* settings'} on the server (see .env.example).
+            </li>
+            <li>
+              In the Meta app’s webhook settings use the callback URL <code>{webhook}</code> with the same verify token, and
+              subscribe to “messages”.
+            </li>
+            <li>
+              Optional: approve an opening template with {'{{1}}'} = client’s first name and {'{{2}}'} = agent’s name, and set
+              WHATSAPP_OPENING_TEMPLATE.
+            </li>
+          </ol>
+        </div>
+      )}
+    </section>
   )
 }

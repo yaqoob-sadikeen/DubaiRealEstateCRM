@@ -224,7 +224,7 @@ describe.skipIf(!enabled)('Push notifications with a real database', () => {
     it('respects "New leads and viewings for me" being turned off', async () => {
       await subscribe('agentA1')
       const saved = await pushActions.saveNotificationPrefsAction({ assignments: false })
-      expect(saved).toEqual({ ok: true, data: { assignments: false, reminders: true, summary: true } })
+      expect(saved).toEqual({ ok: true, data: { assignments: false, reminders: true, summary: true, messages: true } })
       await newLead('managerA', people.agentA1.id)
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(sent).toHaveLength(0)

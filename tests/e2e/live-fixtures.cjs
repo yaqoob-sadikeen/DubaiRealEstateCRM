@@ -52,6 +52,7 @@ async function teardown() {
     await db.query('DELETE FROM leads WHERE team_id IN (?)', [teamIds])
   }
   if (userIds.length) {
+    await db.query('DELETE FROM portal_feeds WHERE created_by_id IN (?)', [userIds])
     await db.query('DELETE FROM crm_tasks WHERE assignee_id IN (?)', [userIds])
     await db.query('DELETE FROM users WHERE id IN (?)', [userIds])
   }

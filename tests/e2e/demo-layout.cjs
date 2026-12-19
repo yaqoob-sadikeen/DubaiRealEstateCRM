@@ -25,7 +25,7 @@ const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b
     await page.evaluate((t) => document.documentElement.setAttribute('data-desktop-theme', t), theme)
 
     // ---- Bell ----
-    await page.locator('.icon-btn.notification').click()
+    await page.locator('.bell-ring-btn.notification').click()
     const panel = page.locator('.desktop-notifications')
     await panel.waitFor()
     const rows = await panel.locator('.notification-list > button').evaluateAll((els) =>
@@ -43,7 +43,7 @@ const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b
     check(`${theme}: text is left-aligned`, rows.every((r) => r.align === 'left' || r.align === 'start'))
     if (theme === 'light') await panel.screenshot({ path: `${OUT}/layout-notifications.png` })
     await page.keyboard.press('Escape')
-    await page.locator('.icon-btn.notification').click()
+    await page.locator('.bell-ring-btn.notification').click()
 
     // ---- Pipeline & sources ----
     await page.locator('.sidebar nav button', { hasText: 'Settings' }).click()

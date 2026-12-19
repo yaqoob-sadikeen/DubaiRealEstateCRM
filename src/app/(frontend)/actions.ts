@@ -1180,6 +1180,13 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
     permitNumber: cleanText(input.permitNumber, 40) || null,
     description: cleanText(input.description, 3000) || null,
   }
+  // Portal listings use the brokerage's paid listing credits: managers and admins decide.
+  const portals = isAdminOrManager(user)
+    ? { publishPropertyFinder: input.publishPropertyFinder === true, publishBayut: input.publishBayut === true }
+    : null
+  if (portals && (portals.publishPropertyFinder || portals.publishBayut) && !values.permitNumber) {
+    return fail('Add the DLD / Trakheesi permit number before listing the property on the portals.')
+  }
   try {
     let id: string
     if (input.id) {
@@ -1190,9 +1197,20 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
         .where(and(eq(properties.id, input.id), propertyEditScope(user)))
         .limit(1)
       if (!existing) return fail('Only managers, admins or whoever added this property can change it.')
-      await db.update(properties).set(values).where(eq(properties.id, existing.id))
+      if (!portals && (existing.publishPropertyFinder || existing.publishBayut) && !values.permitNumber) {
+        return fail('This property is listed on the portals, so it needs its permit number.')
+      }
+      const update = { ...values, ...(portals ?? {}) }
+      await db.update(properties).set(update).where(eq(properties.id, existing.id))
       id = existing.id
-      const changes = diff(existing, values, ['title', 'priceAED', 'status', 'area', 'bedrooms'])
+      const changes = diff(existing, update, [
+        'title',
+        'priceAED',
+        'status',
+        'area',
+        'bedrooms',
+        ...(portals ? (['publishPropertyFinder', 'publishBayut'] as const) : []),
+      ])
       if (Object.keys(changes).length) {
         await audit({
           actor: user,
@@ -1205,7 +1223,7 @@ export async function savePropertyAction(input: PropertyInput): Promise<ActionRe
       }
     } else {
       id = crypto.randomUUID()
-      await db.insert(properties).values({ id, ...values, createdById: user.id })
+      await db.insert(properties).values({ id, ...values, ...(portals ?? {}), createdById: user.id })
       await audit({
         actor: user,
         action: 'property.create',

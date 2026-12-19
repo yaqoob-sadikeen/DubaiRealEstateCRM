@@ -67,6 +67,21 @@ Figma Make; do not reintroduce either.
   by `scripts/copy-ocr-assets.mjs` (postinstall/predev/prebuild, git-ignored) and
   need `'wasm-unsafe-eval'` in the CSP. Never load OCR code or models from a CDN.
   ID numbers and dates never go into the audit log.
+- Portal listings: `src/lib/portal-feed.ts` (pure: XML in the Property Finder layout, which
+  Bayut also reads; listing references `SR-...`; only Available properties with a permit
+  number that are ticked for that portal) and `src/lib/portal-listings.ts`. Each portal
+  has one secret link (`portal_feeds`, SHA-256 hashes only, `portal-actions.ts`, admins)
+  served by `/api/portal-feed/[token]`; photos of listed properties only are served
+  under that link for the portal to copy. Only managers/admins tick portals.
+- WhatsApp sending: `src/lib/whatsapp.ts` (Cloud API, server-only), `whatsapp-format.ts`
+  (pure: numbers, 24-hour window, webhook parsing), `whatsapp-inbox.ts` and
+  `whatsapp-actions.ts`. Replies arrive at `/api/whatsapp/webhook` (signature checked
+  with `WHATSAPP_APP_SECRET`), are matched to a lead by phone and logged on the timeline
+  (`whatsapp_messages` + an activity); the owner gets a push without the message text.
+  Without the settings the composer only opens WhatsApp (`wa.me`) as before.
+- Sharing a property: `src/lib/property-share.ts`; the Share button uses the phone's
+  share menu with the photos as files (fetched with the session, never made public) and
+  copies the text on computers; an optional lead gets a timeline note.
 - Profile pictures: `profile-actions.ts` (anyone may change their own, admins
   anyone's), files in private storage at `avatars/<users.avatar_id>`, served to
   signed-in staff by `/api/avatars/[id]`; `ProfilePhoto.tsx` crops to a 512 px
@@ -129,7 +144,9 @@ columns/tables, narrowing types, adding NOT NULL/UNIQUE to existing data).
   `TEST_DATABASE_URL` (integration tests; database name must end in `_test`),
   `BACKUP_DIR`, `BACKUP_KEEP`, `MYSQLDUMP_PATH`, `MYSQL_PATH`,
   `NEXT_PUBLIC_VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` (push; private key is secret),
-  `VAPID_SUBJECT`, `PUSH_REMINDERS=off`.
+  `VAPID_SUBJECT`, `PUSH_REMINDERS=off`, `APP_URL`, `WHATSAPP_TOKEN` +
+  `WHATSAPP_APP_SECRET` + `WHATSAPP_VERIFY_TOKEN` (secrets) + `WHATSAPP_PHONE_NUMBER_ID`,
+  `WHATSAPP_OPENING_TEMPLATE`, `WHATSAPP_TEMPLATE_LANGUAGE`, `WHATSAPP_API_VERSION`.
 - Use Tailwind utilities for new UI; `styles.css` holds the existing design
   tokens and component styles.
 - Never hard-code colours. Dark mode works only through tokens defined once with

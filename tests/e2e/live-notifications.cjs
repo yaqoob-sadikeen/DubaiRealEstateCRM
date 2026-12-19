@@ -95,12 +95,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   }
   await openSettings()
   const panel = agent.locator('.settings-panel')
-  check('Settings has a Notifications tab with the three choices, all on', await (async () => {
+  check('Settings has a Notifications tab with the four choices, all on', await (async () => {
     const boxes = panel.getByRole('checkbox')
-    if ((await boxes.count()) !== 3) return false
-    for (let i = 0; i < 3; i++) if (!(await boxes.nth(i).isChecked())) return false
+    if ((await boxes.count()) !== 4) return false
+    for (let i = 0; i < 4; i++) if (!(await boxes.nth(i).isChecked())) return false
     const text = await panel.innerText()
-    return text.includes('New leads and viewings for me') && text.includes('Reminders') && text.includes('Morning summary')
+    return ['New leads and viewings for me', 'Reminders', 'Morning summary', 'WhatsApp replies'].every((label) => text.includes(label))
   })())
   check('this device starts with notifications off', (await panel.innerText()).includes('This device doesn’t get notifications yet.'))
 

@@ -81,6 +81,10 @@ export type PropertyItem = {
   paymentPlan: string
   permitNumber: string
   description: string
+  /** Sent to Property Finder through the portal feed (while available, with a permit). */
+  publishPropertyFinder: boolean
+  /** Sent to Bayut & dubizzle through the portal feed. */
+  publishBayut: boolean
   createdById: string | null
   createdBy: string
   photos: PropertyPhoto[]

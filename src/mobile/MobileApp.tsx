@@ -64,6 +64,7 @@ import type {
 } from '@/lib/crm-types'
 import { DuplicateNotice, useDuplicateCheck } from '../components/realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from '../components/realestate/LeadPanels'
+import { BellButton } from '../components/BellButton'
 import { WhatsAppComposer } from '../components/realestate/WhatsAppComposer'
 import { PersonAvatar, ProfilePhotoEditor } from '../components/realestate/ProfilePhoto'
 import { ACTIVITY_LABELS, DOCUMENT_TYPE_LABELS } from '@/lib/crm-types'
@@ -2956,10 +2957,13 @@ export default function MobileApp({
           </button>
         )}
         {page === 'home' && (
-          <button aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`} onClick={() => setFeature('notifications')}>
-            <Icon name="bell" />
-            {unreadAlerts > 0 && <span className="sr-only">{unreadAlerts} unread</span>}
-          </button>
+          <BellButton
+            className="notification"
+            aria-label={`Notifications${unreadAlerts ? `, ${unreadAlerts} unread` : ''}`}
+            onClick={() => setFeature('notifications')}
+          >
+            {unreadAlerts > 0 && <i />}
+          </BellButton>
         )}
       </header>
       <main className={`m-main ${page === 'home' ? 'm-main-home' : ''}`}>

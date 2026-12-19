@@ -21,8 +21,8 @@ const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000)
 
 describe('preferences', () => {
   it('turns everything on unless the person turned it off', () => {
-    expect(resolvePrefs(null)).toEqual({ assignments: true, reminders: true, summary: true })
-    expect(resolvePrefs({ summary: false })).toEqual({ assignments: true, reminders: true, summary: false })
+    expect(resolvePrefs(null)).toEqual({ assignments: true, reminders: true, summary: true, messages: true })
+    expect(resolvePrefs({ summary: false })).toEqual({ assignments: true, reminders: true, summary: false, messages: true })
     expect(resolvePrefs({ reminders: 'no' as unknown as boolean }).reminders).toBe(true)
   })
 })

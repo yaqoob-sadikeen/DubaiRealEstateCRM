@@ -106,7 +106,7 @@ import {
 import { CSV_TEMPLATE, parseLeadsCsv } from '@/lib/csv-import'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { useLeadDetail } from '@/lib/use-lead-detail'
-import { LeadCaptureSettings, TemplatesEditor } from './realestate/AdminSettings'
+import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from './realestate/AdminSettings'
 import { DuplicateNotice, useDuplicateCheck } from './realestate/DuplicateNotice'
 import { MatchingProperties, ViewingsPanel } from './realestate/LeadPanels'
 import { ConvertToDeal, DealForm, DealsView, LeadDeals, type DealsShared } from './realestate/DealsView'
@@ -115,6 +115,7 @@ import { KycPanel } from './realestate/KycPanel'
 import { NotificationSettings } from './realestate/NotificationSettings'
 import { PersonAvatar, ProfilePhotoEditor } from './realestate/ProfilePhoto'
 import { Dialog } from './realestate/ui'
+import { BellButton } from './BellButton'
 import { PropertiesView } from './realestate/PropertiesView'
 import { ReportsView } from './realestate/ReportsView'
 import { kycComplete } from '@/lib/compliance'
@@ -690,15 +691,14 @@ function Topbar({
       </button>
       <div className="topbar-actions">
         <ThemeSwitch />
-        <button
-          className="icon-btn notification"
+        <BellButton
+          className="notification"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
           aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ''}`}
         >
-          <Icon name="bell" />
           {unread.length > 0 && <i />}
-        </button>
+        </BellButton>
         {open && (
           <section className="desktop-notifications">
             <header>
@@ -3496,7 +3496,7 @@ function SettingsPage({
     'Notifications',
     'Pipeline & sources',
     'Security',
-    ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Audit log'] : []),
+    ...(role === 'Admin' ? ['WhatsApp templates', 'Lead capture', 'Portal listings', 'Audit log'] : []),
   ]
   return (
     <>
@@ -3526,6 +3526,8 @@ function SettingsPage({
                         ? 'Ready-made messages your team sends from any lead.'
                         : settingsTab === 'Lead capture'
                           ? 'Bring portal and website leads in automatically.'
+                          : settingsTab === 'Portal listings'
+                            ? 'Send your listings to Property Finder and Bayut automatically.'
                     : 'How the CRM looks and works for you.'}
               </p>
             </div>
@@ -3590,8 +3592,12 @@ function SettingsPage({
           {settingsTab === 'Notifications' && <NotificationSettings demo={demo} />}
           {settingsTab === 'Audit log' && role === 'Admin' && <AuditLog />}
           {settingsTab === 'WhatsApp templates' && role === 'Admin' && (
-            <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
+            <>
+              <WhatsAppConnection />
+              <TemplatesEditor templates={templates} onSaved={onTemplatesSaved} />
+            </>
           )}
+          {settingsTab === 'Portal listings' && role === 'Admin' && <PortalListingsSettings />}
           {settingsTab === 'Lead capture' && role === 'Admin' && (
             <LeadCaptureSettings teams={teams} onTeamsChanged={onTeamsChanged} />
           )}

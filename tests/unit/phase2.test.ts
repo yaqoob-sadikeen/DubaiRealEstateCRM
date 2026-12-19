@@ -52,6 +52,8 @@ const property = (over: Partial<PropertyItem> = {}): PropertyItem => ({
   paymentPlan: '',
   permitNumber: '',
   description: '',
+  publishPropertyFinder: false,
+  publishBayut: false,
   createdById: null,
   createdBy: '',
   photos: [],
