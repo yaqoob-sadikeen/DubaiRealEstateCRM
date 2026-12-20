@@ -181,20 +181,20 @@ export function KycPanel({
           />
         </div>
         {scan.state === 'idle' && !id.idNumber && (
-          <small className="text-[11px] !text-[var(--ui-muted)]">
+          <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
             Photograph the back of the Emirates ID or the passport photo page. It is read on this device; nothing is sent
             anywhere until you save.
           </small>
         )}
         {scan.state === 'reading' && (
-          <small className="text-[11px] !text-[var(--ui-muted)]" role="status">
+          <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]" role="status">
             Reading the ID on this device… The first scan downloads the reader (about 7 MB).
           </small>
         )}
         {scan.state === 'done' && scanned && (
           <p
             role="status"
-            className={`rounded-md px-2 py-1.5 text-[11px] ${scanned.valid ? 'bg-[var(--tone-green-bg)] !text-[var(--tone-green-fg)]' : 'bg-[var(--tone-amber-bg)] !text-[var(--tone-amber-fg)]'}`}
+            className={`rounded-md px-2 py-1.5 text-[length:calc(11px*var(--text-scale))] ${scanned.valid ? 'bg-[var(--tone-green-bg)] !text-[var(--tone-green-fg)]' : 'bg-[var(--tone-amber-bg)] !text-[var(--tone-amber-fg)]'}`}
           >
             {scanned.valid
               ? 'Read from the ID and every check digit matched. Compare with the original (and the client’s name), then save.'
@@ -202,7 +202,7 @@ export function KycPanel({
           </p>
         )}
         {(scan.state === 'none' || scan.state === 'failed') && (
-          <p role="status" className="rounded-md bg-[var(--tone-amber-bg)] px-2 py-1.5 text-[11px] !text-[var(--tone-amber-fg)]">
+          <p role="status" className="rounded-md bg-[var(--tone-amber-bg)] px-2 py-1.5 text-[length:calc(11px*var(--text-scale))] !text-[var(--tone-amber-fg)]">
             {scan.state === 'none'
               ? 'No machine-readable lines (<<<) found. Take the photo flat, in good light, with the whole card or page in view, or type the details.'
               : 'The ID could not be read on this device. Type the details instead.'}
@@ -319,7 +319,7 @@ export function KycPanel({
           {saving ? 'Saving…' : 'Save KYC'}
         </button>
         {record.updatedAt && (
-          <small className="text-[11px] !text-[var(--ui-muted)]">
+          <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
             Last updated by {record.updatedBy || 'staff'}, {formatDateTime(record.updatedAt)}
           </small>
         )}

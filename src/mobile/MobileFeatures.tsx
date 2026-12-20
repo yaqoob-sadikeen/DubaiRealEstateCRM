@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react'
 import { AuditLog } from '../components/AuditLog'
 import { ArchivedLeads } from '../components/realestate/ArchivedLeads'
 import { EmailSettings } from '../components/realestate/EmailSettings'
+import { FollowUpSettings } from '../components/realestate/FollowUpSettings'
+import { SystemHealth } from '../components/realestate/SystemHealth'
 import { LeadCaptureSettings, PortalListingsSettings, TemplatesEditor, WhatsAppConnection } from '../components/realestate/AdminSettings'
 import { DealsView, type DealsShared } from '../components/realestate/DealsView'
 import { PersonAvatar } from '../components/realestate/ProfilePhoto'
@@ -40,6 +42,8 @@ export type FeatureKey =
   | 'portals'
   | 'stages'
   | 'archived'
+  | 'followups'
+  | 'health'
 
 const featureTitles: Record<FeatureKey, string> = {
   work: "Today's work",
@@ -55,6 +59,8 @@ const featureTitles: Record<FeatureKey, string> = {
   portals: 'Portal listings',
   stages: 'Automatic stages',
   archived: 'Archived leads',
+  followups: 'Automatic follow-ups',
+  health: 'System health',
 }
 
 export function MobileMore({
@@ -104,8 +110,10 @@ export function MobileMore({
             items: [
               ['templates', 'WhatsApp templates', 'message'],
               ['email', 'Email', 'message'],
+              ['followups', 'Automatic follow-ups', 'calendar'],
               ['leadcapture', 'Lead capture', 'upload'],
               ['portals', 'Portal listings', 'building'],
+              ['health', 'System health', 'chart'],
               ['audit', 'Audit log', 'lock'],
             ] as Array<[FeatureKey, string, string]>,
           },
@@ -165,6 +173,7 @@ export type FeatureContext = {
   setTeams: (teams: TeamItem[]) => void
   userId: string | number
   userName: string
+  userEmail: string
   notify: (message: string) => void
   deals: DealsShared
   stageRules: StageRuleSettings
@@ -257,6 +266,7 @@ export function FeaturePage({
             role={role}
             userId={context.userId}
             userName={context.userName}
+            userEmail={context.userEmail}
             templates={context.templates}
             onOpenLead={openLead}
             notify={context.notify}
@@ -281,6 +291,16 @@ export function FeaturePage({
         {feature === 'email' && role === 'Admin' && (
           <section className="m-card p-4">
             <EmailSettings />
+          </section>
+        )}
+        {feature === 'followups' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <FollowUpSettings />
+          </section>
+        )}
+        {feature === 'health' && role === 'Admin' && (
+          <section className="m-card p-4">
+            <SystemHealth />
           </section>
         )}
         {feature === 'portals' && role === 'Admin' && (

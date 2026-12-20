@@ -12,7 +12,7 @@ export function LeadScoreBadge({ score, className = '' }: { score: LeadScore | n
   const why = score.reasons.join(' · ')
   return (
     <span
-      className={`lead-score inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${TONE[score.label]} ${className}`}
+      className={`lead-score inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[length:calc(11px*var(--text-scale))] font-bold whitespace-nowrap ${TONE[score.label]} ${className}`}
       title={why}
       aria-label={`${score.label} lead, score ${score.score}: ${why}`}
       data-label={score.label}

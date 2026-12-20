@@ -16,27 +16,17 @@ import { emailConfigured, emailFrom, missingEmailSettings, sendEmail } from '@/l
 import {
   cleanEmailTemplates,
   cleanSubject,
-  DEFAULT_EMAIL_TEMPLATES,
   MAX_EMAIL_BODY_LENGTH,
   validEmail,
   type EmailTemplate,
 } from '@/lib/email-templates'
+import { EMAIL_TEMPLATES_KEY, loadEmailTemplates } from '@/lib/email-template-store'
 import { logError } from '@/lib/log'
 import { rateLimit } from '@/lib/rate-limit'
 import { applyStageEvent } from '@/lib/stage-automation'
 import type { LeadAutomation } from '@/lib/stage-rules'
 
-const TEMPLATES_KEY = 'email_templates'
-
-async function loadEmailTemplates(): Promise<EmailTemplate[]> {
-  const [row] = await db
-    .select({ value: workspaceSettings.value })
-    .from(workspaceSettings)
-    .where(eq(workspaceSettings.key, TEMPLATES_KEY))
-    .limit(1)
-  const saved = row ? cleanEmailTemplates(row.value) : null
-  return saved?.ok && saved.templates.length ? saved.templates : DEFAULT_EMAIL_TEMPLATES
-}
+const TEMPLATES_KEY = EMAIL_TEMPLATES_KEY
 
 /** Keeps line breaks and tabs, drops other control characters. */
 const cleanBody = (value: unknown) =>

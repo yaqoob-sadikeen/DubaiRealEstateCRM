@@ -22,7 +22,7 @@ import {
   varchar,
   type AnyMySqlColumn,
 } from 'drizzle-orm/mysql-core'
-import type { NotificationPrefs } from '../lib/notifications'
+import type { NotificationPrefs, QuietHours } from '../lib/notifications'
 
 // ---------------------------------------------------------------------------
 // Allowed values (shared by the schema and the server-side validation)
@@ -120,6 +120,8 @@ export const users = mysqlTable(
     languages: json().$type<string[]>().notNull().default([]),
     /** Which push notifications the person wants; empty means all of them. */
     notificationPrefs: json().$type<Partial<NotificationPrefs>>(),
+    /** No notifications in these hours or on these days, except new leads and security alerts. */
+    quietHours: json().$type<QuietHours>(),
     /**
      * Profile picture: the file lives in private storage at `avatars/<avatarId>`
      * and is served by /api/avatars/<avatarId>. A new upload gets a new id, so
@@ -725,9 +727,34 @@ export const userSessions = mysqlTable(
     ip: varchar({ length: 45 }),
     lastSeenAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
     expiresAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    /** Signed in from a browser this person had not used before (they were alerted). */
+    newDevice: boolean().notNull().default(false),
+    /** The browser (known_devices), so "This wasn't me" can forget it too. */
+    knownDeviceId: ref().references((): AnyMySqlColumn => knownDevices.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
   (t) => [index('user_sessions_user_idx').on(t.userId), index('user_sessions_expires_idx').on(t.expiresAt)],
+)
+
+/**
+ * Browsers a person has signed in on before, recognised by a long-lived random
+ * cookie (only its SHA-256 is kept). A sign-in from a browser not on this list
+ * alerts the person (src/lib/sign-in-alerts.ts).
+ */
+export const knownDevices = mysqlTable(
+  'known_devices',
+  {
+    id: id(),
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    deviceHash: varchar({ length: 64 }).notNull(),
+    /** e.g. "Chrome on Windows". */
+    device: varchar({ length: 120 }),
+    lastSeenAt: datetime({ mode: 'date', fsp: 3 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('known_devices_user_device_idx').on(t.userId, t.deviceHash)],
 )
 
 // ---------------------------------------------------------------------------
@@ -778,6 +805,64 @@ export const pushDeliveries = mysqlTable(
     index('push_deliveries_created_idx').on(t.createdAt),
   ],
 )
+
+// ---------------------------------------------------------------------------
+// Mentions, automatic follow-ups and system health
+// ---------------------------------------------------------------------------
+
+/** A colleague mentioned in a timeline note ("@Leila call him before 5"). */
+export const leadMentions = mysqlTable(
+  'lead_mentions',
+  {
+    id: id(),
+    activityId: ref()
+      .notNull()
+      .references(() => activities.id, { onDelete: 'cascade' }),
+    leadId: ref()
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    /** Who was mentioned. */
+    userId: ref()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    authorId: ref().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('lead_mentions_user_idx').on(t.userId, t.createdAt), index('lead_mentions_lead_idx').on(t.leadId)],
+)
+
+/**
+ * Steps of the automatic follow-up sequence already done for a lead (each step
+ * once), or `stopped` when someone turned the sequence off for that lead.
+ */
+export const followUpRuns = mysqlTable(
+  'follow_up_runs',
+  {
+    id: id(),
+    leadId: ref()
+      .notNull()
+      .references(() => leads.id, { onDelete: 'cascade' }),
+    /** The step's id (see src/lib/follow-up-sequence.ts) or "stopped". */
+    step: varchar({ length: 40 }).notNull(),
+    /** reminder, email, skipped or stopped. */
+    outcome: varchar({ length: 20 }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('follow_up_runs_lead_step_idx').on(t.leadId, t.step)],
+)
+
+/**
+ * When each outside service (email, WhatsApp, push, the reminder timer...) last
+ * worked or failed, for the admin's System health page. Never client data.
+ */
+export const serviceStatus = mysqlTable('service_status', {
+  service: varchar({ length: 40 }).primaryKey(),
+  lastOkAt: datetime({ mode: 'date', fsp: 3 }),
+  lastErrorAt: datetime({ mode: 'date', fsp: 3 }),
+  /** A short, plain description of the last problem (no client details). */
+  lastError: varchar({ length: 200 }),
+  updatedAt: updatedAt(),
+})
 
 // ---------------------------------------------------------------------------
 // Audit log: who did what, when (append-only; never stores note or file contents)

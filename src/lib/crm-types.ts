@@ -32,6 +32,19 @@ export type LeadDetailData = {
   canViewDocuments: boolean
   /** Know-your-customer checks for this client. */
   kyc: KycRecord
+  /** Automatic follow-up steps already done for this lead ("day-7"), and "stopped". */
+  followUps?: string[]
+}
+
+/** A note in which a colleague mentioned the signed-in person (for the bell). */
+export type MentionItem = {
+  id: string
+  leadId: string
+  leadName: string
+  by: string
+  /** The start of the note. */
+  excerpt: string
+  atISO: string
 }
 
 export const ACTIVITY_LABELS: Record<ActivityKind, string> = {

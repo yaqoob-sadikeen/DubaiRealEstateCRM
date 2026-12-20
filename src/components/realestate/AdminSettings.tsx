@@ -20,6 +20,7 @@ import { formatDateTime } from '@/lib/dubai-time'
 import { feedPath, type Portal } from '@/lib/portal-feed'
 import { PLACEHOLDERS } from '@/lib/templates'
 import { btn, ErrorText, Field, inputClass, Pill } from './ui'
+import { ListSkeleton } from '../Skeleton'
 
 /** Admin: edit the company's WhatsApp templates. */
 export function TemplatesEditor({
@@ -267,7 +268,7 @@ export function LeadCaptureSettings({
         </ul>
         <details className="text-xs">
           <summary className="cursor-pointer font-semibold">How to send a lead (for your developer or Zapier)</summary>
-          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-black/5 p-2 text-[11px]">{example}</pre>
+          <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-black/5 p-2 text-[length:calc(11px*var(--text-scale))]">{example}</pre>
           <p className="mt-1 !text-[var(--ui-muted)]">
             Accepted fields: name, phone (or mobile), email, message, budget (e.g. 2.5M), currency, area, bedrooms,
             nationality, listing_reference.
@@ -315,7 +316,7 @@ export function PortalListingsSettings() {
         for the portals to reach it.)
       </p>
       {error && <ErrorText>{error}</ErrorText>}
-      {feeds === null && !error && <p className="text-xs !text-[var(--ui-muted)]">Loading…</p>}
+      {feeds === null && !error && <ListSkeleton rows={2} label="Loading portal links" />}
       {feeds?.map((feed) => (
         <section key={feed.portal} aria-label={feed.label} className="flex flex-col gap-2 rounded-lg border border-[var(--ui-line)] p-3">
           <div className="flex flex-wrap items-center gap-2">

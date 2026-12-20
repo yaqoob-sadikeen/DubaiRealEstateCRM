@@ -93,5 +93,5 @@ export function Pill({ tone = 'neutral', children }: { tone?: 'neutral' | 'green
     red: 'bg-[var(--tone-red-bg)] !text-[var(--tone-red-fg)]',
     blue: 'bg-[var(--tone-blue-bg)] !text-[var(--tone-blue-fg)]',
   }
-  return <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${tones[tone]}`}>{children}</span>
+  return <span className={`inline-flex rounded-full px-2 py-0.5 text-[length:calc(11px*var(--text-scale))] font-semibold ${tones[tone]}`}>{children}</span>
 }

@@ -114,6 +114,14 @@ import { ContactButton } from '../components/ContactButton'
 import { CalendarLink } from '../components/realestate/CalendarLink'
 import { SignedInDevices, SignOutEverywhere } from '../components/realestate/SignedInDevices'
 import { TwoStepSettings } from '../components/realestate/TwoStepSettings'
+import { TextSizeSetting } from '../components/realestate/TextSizeSetting'
+import { FollowUpStatus } from '../components/realestate/FollowUpStatus'
+import { MoveOverdue } from '../components/realestate/MoveOverdue'
+import { NoteInput, NoteText } from '../components/NoteInput'
+import { ListSkeleton, TimelineSkeleton } from '../components/Skeleton'
+import { useMentionable } from '@/lib/use-mentionable'
+import type { FollowUpSequence } from '@/lib/follow-up-sequence'
+import { PullToRefresh } from './PullToRefresh'
 import { byScore, leadScore, scoreMap, type LeadScore } from '@/lib/lead-score'
 import { LeadScoreBadge } from '../components/realestate/LeadScoreBadge'
 import {
@@ -184,6 +192,12 @@ type MobileAppProps = {
   /** A lead or screen to open, from a tapped notification. */
   openTarget: OpenTarget | null
   onOpenTargetHandled: () => void
+  /** The automatic follow-up steps (the line on a lead's timeline). */
+  followUpSequence: FollowUpSequence | null
+  /** When the data on screen was last loaded ("Updated 2 min ago"). */
+  lastSynced: number
+  /** After "Move all overdue to tomorrow". */
+  onMoved: (moved: { tasks: Array<{ id: string; dueAt: string }>; leads: Lead[] }) => void
 }
 
 const titles: Record<MobilePage, string> = {
@@ -489,6 +503,7 @@ function MyDayPanel({
   onToggleTask,
   coldReminders,
   cold,
+  overdueAction,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -500,6 +515,8 @@ function MyDayPanel({
   onToggleTask: (task: TaskItem) => void
   coldReminders: boolean
   cold: ColdActions
+  /** "Move all overdue to tomorrow", under the Overdue heading. */
+  overdueAction?: React.ReactNode
 }) {
   const [scope, setScope] = useState<'mine' | 'everyone'>('mine')
   const [showAll, setShowAll] = useState<Record<string, boolean>>({})
@@ -519,6 +536,7 @@ function MyDayPanel({
           {title} <span>{entries.length}</span>
         </h3>
         {hint && <p className="m-day-hint">{hint}</p>}
+        {key === 'overdue' && overdueAction}
         <ul>
           {shown.map((entry) => (
             <DayRow
@@ -610,6 +628,7 @@ function MobileHome({
   coldReminders,
   cold,
   targetsPanel,
+  overdueAction,
 }: {
   leads: Lead[]
   tasks: TaskItem[]
@@ -621,6 +640,7 @@ function MobileHome({
   cold: ColdActions
   /** This month's targets and leaderboard. */
   targetsPanel: React.ReactNode
+  overdueAction?: React.ReactNode
   onToggleTask: (task: TaskItem) => void
   agents: TeamMember[]
   pins: string[]
@@ -652,6 +672,7 @@ function MobileHome({
         onToggleTask={onToggleTask}
         coldReminders={coldReminders}
         cold={cold}
+        overdueAction={overdueAction}
       />
       <div className="m-home-targets">{targetsPanel}</div>
       <div className="m-stat-row">
@@ -1052,10 +1073,12 @@ function MobileLeadDetail({
   userName,
   dealProps,
   loggedCall,
+  followUpSequence,
 }: {
   lead: Lead
   leads: Lead[]
   dealProps: DealsShared
+  followUpSequence: FollowUpSequence | null
   /** A call just logged from the "How did the call go?" sheet. */
   loggedCall: { leadId: string | number; activity: LeadActivity; automation?: LeadAutomation } | null
   properties: PropertyItem[]
@@ -1079,6 +1102,12 @@ function MobileLeadDetail({
   notify: (message: string) => void
 }) {
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
+  /** Every colleague's name (and those who can open this lead), to highlight @mentions in notes. */
+  const mentionPeople = useMentionable(lead, agents, currentUserId)
+  const memberNames = useMemo(
+    () => [...agents.map((member) => member.name), ...mentionPeople.map((person) => person.name)],
+    [agents, mentionPeople],
+  )
   const [tab, setTab] = useState('Overview')
   const [composerOpen, setComposerOpen] = useState(false)
   const [emailOpen, setEmailOpen] = useState(false)
@@ -1212,7 +1241,7 @@ function MobileLeadDetail({
                 score && (
                   <section className="m-card mb-3 p-4" aria-label="Lead score">
                     <div className="flex items-center justify-between gap-2">
-                      <small className="text-[11px] font-semibold text-[var(--m-muted)]">LEAD SCORE</small>
+                      <small className="text-[length:calc(11px*var(--text-scale))] font-semibold text-[var(--m-muted)]">LEAD SCORE</small>
                       <LeadScoreBadge score={score} />
                     </div>
                     <p className="mt-1.5 text-xs text-[var(--m-muted)]">{score.reasons.join(' · ')}</p>
@@ -1222,7 +1251,7 @@ function MobileLeadDetail({
             })()}
             <section className="m-card mb-3 flex items-center justify-between gap-3 p-4">
               <div>
-                <small className="block text-[11px] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
+                <small className="block text-[length:calc(11px*var(--text-scale))] font-semibold text-[var(--m-muted)]">NEXT FOLLOW-UP</small>
                 <strong className={lead.overdue ? 'text-[var(--tone-red-fg)]' : ''}>
                   {lead.overdue ? 'Overdue · ' : ''}
                   {formatDateTime(lead.nextFollowUpISO)}
@@ -1289,7 +1318,7 @@ function MobileLeadDetail({
                 </button>
               </header>
               <div>
-                {loading && !detail && <p>Loading…</p>}
+                {loading && !detail && <ListSkeleton rows={2} label="Loading properties" />}
                 {detail?.properties.length === 0 && <p className="m-info-empty">No properties added yet.</p>}
                 {detail?.properties.map((item) => (
                   <p key={item.id}>
@@ -1356,7 +1385,7 @@ function MobileLeadDetail({
                     }}
                   />
                 ) : (
-                  <p className="m-info-empty">Loading…</p>
+                  <ListSkeleton rows={2} label="Loading checks" />
                 )}
               </div>
             </section>
@@ -1409,7 +1438,13 @@ function MobileLeadDetail({
                 <Icon name="calendar" /> Viewing
               </button>
             </div>
-            {loading && !detail && <p className="m-empty">Loading history…</p>}
+            <FollowUpStatus
+              lead={lead}
+              sequence={followUpSequence}
+              done={detail?.followUps}
+              onChanged={(followUps) => setDetail((current) => (current ? { ...current, followUps } : current))}
+            />
+            {loading && !detail && <TimelineSkeleton />}
             {detail?.activities.length === 0 && <p className="m-empty">No activity logged yet.</p>}
             {detail?.activities.map((entry) => (
               <article key={entry.id}>
@@ -1418,7 +1453,9 @@ function MobileLeadDetail({
                 </span>
                 <div>
                   <strong>{ACTIVITY_LABELS[entry.type]}</strong>
-                  <p className="whitespace-pre-wrap">{entry.notes}</p>
+                  <p className="whitespace-pre-wrap">
+                    <NoteText text={entry.notes} names={memberNames} />
+                  </p>
                   <small>
                     {formatDateTime(entry.occurredAt)} · {entry.author}
                   </small>
@@ -1522,7 +1559,7 @@ function MobileLeadDetail({
                   <Icon name="document" />
                   <div className="min-w-0 flex-1">
                     <strong className="block truncate text-sm">{doc.title}</strong>
-                    <small className="text-[11px] text-[var(--m-muted)]">
+                    <small className="text-[length:calc(11px*var(--text-scale))] text-[var(--m-muted)]">
                       {DOCUMENT_TYPE_LABELS[doc.documentType] ?? doc.documentType} · {fileSize(doc.fileSize)} ·{' '}
                       {formatDateTime(doc.createdAt)}
                     </small>
@@ -1587,6 +1624,8 @@ function MobileLeadDetail({
           leads={leads}
           fixedLead={lead}
           online={online}
+          members={agents}
+          userId={currentUserId}
           onClose={() => setSheet(null)}
           onSaved={(activity, _lead, nextISO, automation) => onActivitySaved(activity, nextISO, automation)}
         />
@@ -2092,11 +2131,14 @@ function MobileSettings({
   notify,
   demo,
   role,
+  highlightSession,
 }: {
   userEmail: string
   notify: (message: string) => void
   demo: boolean
   role: Role
+  /** A sign-in picked out from a "New sign-in" alert. */
+  highlightSession?: string | null
 }) {
   const [theme, setTheme] = useState<'Light' | 'Dark' | 'System'>(
     () => (localStorage.getItem('svish-theme') as 'Light' | 'Dark' | 'System') || 'System',
@@ -2117,6 +2159,9 @@ function MobileSettings({
               {option}
             </button>
           ))}
+        </div>
+        <div className="m-settings-card mt-2">
+          <TextSizeSetting />
         </div>
       </section>
       <section className="m-settings-block">
@@ -2164,7 +2209,7 @@ function MobileSettings({
           )}
         </div>
         <div className="m-settings-card mt-2">
-          <SignedInDevices demo={demo} />
+          <SignedInDevices demo={demo} highlight={highlightSession ?? null} />
         </div>
         {role === 'Admin' && (
           <div className="m-settings-card mt-2">
@@ -2272,11 +2317,16 @@ function LogActivitySheet({
   online,
   onClose,
   onSaved,
+  members = [],
+  userId = '',
 }: {
   initialType: ActivityKind
   leads: Lead[]
   fixedLead: Lead | null
   online: boolean
+  /** Colleagues, for @mentions in the note. */
+  members?: TeamMember[]
+  userId?: string | number
   onClose: () => void
   onSaved: (activity: LeadActivity, lead: Lead, nextISO: string | null, automation?: LeadAutomation) => void
 }) {
@@ -2288,6 +2338,7 @@ function LogActivitySheet({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const lead = fixedLead ?? leads.find((item) => String(item.id) === leadId)
+  const people = useMentionable(lead, members, userId)
   return (
     <BottomSheet title={`Log ${ACTIVITY_LABELS[type].toLowerCase()}`} onClose={onClose} full>
       <form
@@ -2328,13 +2379,7 @@ function LogActivitySheet({
         )}
         <label>
           Notes <span>Shown in the lead timeline</span>
-          <textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="What happened?"
-            rows={3}
-            autoFocus
-          />
+          <NoteInput aria-label="Notes" value={note} onChange={setNote} placeholder="What happened?" rows={3} autoFocus people={people} />
         </label>
         <fieldset>
           <legend>Next follow-up</legend>
@@ -2367,12 +2412,17 @@ function CallOutcomeSheet({
   lead,
   onClose,
   onSaved,
+  members = [],
+  userId = '',
 }: {
   call: PendingCall
   lead: Lead
+  members?: TeamMember[]
+  userId?: string | number
   onClose: () => void
   onSaved: (activity: LeadActivity, nextISO: string | null, automation?: LeadAutomation) => void
 }) {
+  const people = useMentionable(lead, members, userId)
   const [outcome, setOutcome] = useState<CallOutcome | null>(null)
   const [note, setNote] = useState('')
   const [followup, setFollowup] = useState<FollowUpChoice>('Tomorrow')
@@ -2429,11 +2479,13 @@ function CallOutcomeSheet({
         </div>
         <label>
           Call notes <span>Optional · shown in the timeline</span>
-          <textarea
+          <NoteInput
+            aria-label="Call notes"
             value={note}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={setNote}
             placeholder="What did you talk about? Budget, areas, next steps…"
             rows={4}
+            people={people}
           />
         </label>
         <fieldset>
@@ -2899,6 +2951,9 @@ export default function MobileApp({
   demo,
   openTarget,
   onOpenTargetHandled,
+  followUpSequence,
+  lastSynced,
+  onMoved,
 }: MobileAppProps) {
   const [page, setPage] = useState<MobilePage>('home')
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -2908,8 +2963,16 @@ export default function MobileApp({
   const [toast, setToast] = useState('')
   const [online, setOnline] = useState(true)
   const [feature, setFeature] = useState<FeatureKey | null>(null)
+  /** A sign-in to pick out in Settings → Security (from a "New sign-in" alert). */
+  const [securityHighlight, setSecurityHighlight] = useState<string | null>(null)
   const [sheetDue, setSheetDue] = useState<DueValue>({ date: '', time: '' })
   const [sheetLeadId, setSheetLeadId] = useState('')
+  /** Colleagues the quick note can mention (for the lead picked in the sheet). */
+  const notePeople = useMentionable(
+    sheet === 'note' ? leads.find((item) => String(item.id) === sheetLeadId) : undefined,
+    teamMembers,
+    userId,
+  )
   const [sheetText, setSheetText] = useState('')
   const [sheetSaving, setSheetSaving] = useState(false)
   const [filters, setFilters] = useState<LeadFilters>({
@@ -2967,6 +3030,7 @@ export default function MobileApp({
     params.delete('open')
     const rest = params.toString()
     window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
+    if (open === 'security') return // opened by the notification handler (new sign-in alerts)
     if (open === 'add-lead') setSheet('lead')
     else if (open === 'log-call') {
       setActionLead(null)
@@ -3044,6 +3108,10 @@ export default function MobileApp({
     if (openTarget.leadId) {
       if (leads.some((lead) => sameId(lead.id, openTarget.leadId!))) setSelectedId(openTarget.leadId)
       else notify('This lead is no longer available to you')
+    } else if (openTarget.security) {
+      setSecurityHighlight(openTarget.security.sessionId)
+      setPage('settings')
+      setSelectedId(null)
     } else if (openTarget.page) {
       setPage(openTarget.page)
       setSelectedId(null)
@@ -3062,6 +3130,8 @@ export default function MobileApp({
     <CallOutcomeSheet
       call={callPrompt}
       lead={callLead}
+      members={teamMembers}
+      userId={userId}
       onClose={closeCallPrompt}
       onSaved={(activity, nextISO, automation) => {
         const last =
@@ -3116,6 +3186,7 @@ export default function MobileApp({
             setTeams,
             userId,
             userName,
+            userEmail,
             notify,
             deals: dealProps,
             stageRules,
@@ -3168,6 +3239,7 @@ export default function MobileApp({
           userName={userName}
           dealProps={{ ...dealProps, onOpenLead: () => undefined }}
           loggedCall={loggedCall}
+          followUpSequence={followUpSequence}
         />
         {callSheet}
         {toast && (
@@ -3227,6 +3299,9 @@ export default function MobileApp({
         )}
       </header>
       <main className={`m-main ${page === 'home' ? 'm-main-home' : ''}`}>
+        {(page === 'home' || page === 'leads' || page === 'tasks' || page === 'pipeline') && (
+          <PullToRefresh onRefresh={onRefresh} lastSynced={lastSynced} demo={demo} enabled={!sheet && !callPrompt} />
+        )}
         {page === 'home' && (
           <MobileHome
             leads={leads}
@@ -3241,6 +3316,16 @@ export default function MobileApp({
             onToggleTask={(task) => void toggleTask(task)}
             goTo={navigate}
             coldReminders={stageRules.cold}
+            overdueAction={
+              <MoveOverdue
+                tasks={tasks}
+                leads={leads}
+                userId={userId}
+                onMoved={onMoved}
+                notify={notify}
+                className="m-day-move"
+              />
+            }
             targetsPanel={
               <TargetsPanel
                 members={teamMembers}
@@ -3329,7 +3414,9 @@ export default function MobileApp({
             notify={notify}
           />
         )}
-        {page === 'settings' && <MobileSettings userEmail={userEmail} notify={notify} demo={demo} role={role} />}
+        {page === 'settings' && (
+          <MobileSettings userEmail={userEmail} notify={notify} demo={demo} role={role} highlightSession={securityHighlight} />
+        )}
         {page === 'more' && (
           <MobileMore
             role={role}
@@ -3569,6 +3656,8 @@ export default function MobileApp({
           leads={leads}
           fixedLead={actionLead}
           online={online}
+          members={teamMembers}
+          userId={userId}
           onClose={() => setSheet(null)}
           onSaved={(activity, lead, nextISO, automation) => {
             onLocalLeadUpdate(
@@ -3657,11 +3746,14 @@ export default function MobileApp({
             </label>
             <label>
               {sheet === 'task' ? 'Task' : 'Note'}
-              <textarea
+              <NoteInput
+                aria-label={sheet === 'task' ? 'Task' : 'Note'}
                 value={sheetText}
-                onChange={(event) => setSheetText(event.target.value)}
+                onChange={setSheetText}
                 rows={sheet === 'note' ? 4 : 2}
                 autoFocus
+                voice={sheet === 'note'}
+                people={sheet === 'note' ? notePeople : []}
                 placeholder={sheet === 'task' ? 'What needs to be done?' : 'Write a quick note (visible to your team)…'}
               />
             </label>

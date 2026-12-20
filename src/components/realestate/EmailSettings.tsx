@@ -6,6 +6,7 @@ import { emailSetupAction, saveEmailTemplatesAction, sendTestEmailAction } from 
 import type { EmailTemplate } from '@/lib/email-templates'
 import { PLACEHOLDERS } from '@/lib/templates'
 import { btn, ErrorText, inputClass, Pill } from './ui'
+import { ListSkeleton } from '../Skeleton'
 
 type Draft = Pick<EmailTemplate, 'name' | 'subject' | 'body'>
 
@@ -42,7 +43,7 @@ export function EmailSettings() {
     })
 
   if (error) return <ErrorText>{error}</ErrorText>
-  if (!setup) return <p className="text-xs">Loading…</p>
+  if (!setup) return <ListSkeleton rows={3} label="Loading email settings" />
 
   return (
     <div className="ui-scope flex flex-col gap-4">

@@ -106,7 +106,7 @@ function Calendar({
         >
           <Icon name="chevron" size={15} className="rotate-180" />
         </button>
-        <strong className="text-[13px]" aria-live="polite">
+        <strong className="text-[length:calc(13px*var(--text-scale))]" aria-live="polite">
           {month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}
         </strong>
         <button
@@ -120,7 +120,7 @@ function Calendar({
       </div>
       <div className="grid grid-cols-7 gap-0.5 text-center">
         {WEEKDAYS.map((day) => (
-          <span key={day} className="py-1 text-[10px] font-semibold text-[var(--muted)]">
+          <span key={day} className="py-1 text-[length:calc(10px*var(--text-scale))] font-semibold text-[var(--muted)]">
             {day}
           </span>
         ))}
@@ -165,7 +165,7 @@ function Calendar({
           <button
             type="button"
             key={label}
-            className="flex-1 rounded-md border border-[var(--line)] px-1.5 py-1.5 text-[11px] font-medium hover:bg-[var(--picker-hover)]"
+            className="flex-1 rounded-md border border-[var(--line)] px-1.5 py-1.5 text-[length:calc(11px*var(--text-scale))] font-medium hover:bg-[var(--picker-hover)]"
             onClick={() => onPick(addDaysToKey(todayKey, Number(offset)))}
           >
             {label}
@@ -297,7 +297,7 @@ function TimeField({
         </button>
       </div>
       {error && (
-        <small role="alert" className="mt-1 block text-[10px] font-medium text-[var(--red)]">
+        <small role="alert" className="mt-1 block text-[length:calc(10px*var(--text-scale))] font-medium text-[var(--red)]">
           {error}
         </small>
       )}
@@ -323,7 +323,7 @@ function TimeField({
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2">
               <button
                 type="button"
-                className="rounded-md px-2.5 py-1.5 text-[11px] font-medium text-[var(--muted)] hover:bg-[var(--picker-hover)]"
+                className="rounded-md px-2.5 py-1.5 text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--muted)] hover:bg-[var(--picker-hover)]"
                 onClick={() => {
                   onChange('')
                   setText('')
@@ -337,7 +337,7 @@ function TimeField({
               </button>
               <button
                 type="button"
-                className="rounded-md bg-[var(--navy)] px-3.5 py-1.5 text-[11px] font-semibold text-white"
+                className="rounded-md bg-[var(--navy)] px-3.5 py-1.5 text-[length:calc(11px*var(--text-scale))] font-semibold text-white"
                 onClick={() => {
                   // The wheel shows 9:00 AM for an empty field: Done keeps it.
                   if (!value) setTime('09:00')
@@ -392,8 +392,8 @@ export function DueDateTimePicker({
           large
             ? 'h-[50px] min-w-0 flex-1 rounded-[10px] bg-[var(--m-card,var(--picker-bg))] px-3 text-base font-normal'
             : compact
-              ? 'h-[38px] min-w-[128px] rounded-[7px] bg-[var(--picker-bg)] px-2.5 text-[11px]'
-              : 'h-[41px] min-w-0 flex-1 rounded-[7px] bg-[var(--picker-bg)] px-2.5 text-[11px]',
+              ? 'h-[38px] min-w-[128px] rounded-[7px] bg-[var(--picker-bg)] px-2.5 text-[length:calc(11px*var(--text-scale))]'
+              : 'h-[41px] min-w-0 flex-1 rounded-[7px] bg-[var(--picker-bg)] px-2.5 text-[length:calc(11px*var(--text-scale))]',
           open
             ? 'border-[var(--gold)] ring-2 ring-[rgb(122_16_33_/_0.1)]'
             : large

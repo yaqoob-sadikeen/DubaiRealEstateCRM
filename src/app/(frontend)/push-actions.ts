@@ -14,6 +14,8 @@ import { logError } from '@/lib/log'
 import {
   DEFAULT_PREFS,
   deviceLabel,
+  resolveQuietHours,
+  type QuietHours,
   isPushServiceUrl,
   messages,
   resolvePrefs,
@@ -28,6 +30,8 @@ export type NotificationSettings = {
   available: boolean
   prefs: NotificationPrefs
   devices: PushDevice[]
+  /** No notifications in these hours (new leads and security alerts still come through). */
+  quietHours: QuietHours
 }
 
 const hashEndpoint = (endpoint: string) => createHash('sha256').update(endpoint).digest('hex')
@@ -55,7 +59,12 @@ export async function loadNotificationSettingsAction(): Promise<ActionResult<Not
   try {
     return {
       ok: true,
-      data: { available: pushConfigured(), prefs: resolvePrefs(user.notificationPrefs), devices: await devicesOf(user.id) },
+      data: {
+        available: pushConfigured(),
+        prefs: resolvePrefs(user.notificationPrefs),
+        devices: await devicesOf(user.id),
+        quietHours: resolveQuietHours(user.quietHours),
+      },
     }
   } catch (error) {
     logError('loadNotificationSettingsAction', error, { userId: user.id })
@@ -155,6 +164,26 @@ export async function saveNotificationPrefsAction(
   } catch (error) {
     logError('saveNotificationPrefsAction', error, { userId: user.id })
     return fail('Your notification choices could not be saved.')
+  }
+}
+
+/** Quiet hours: no notifications at night or on days off (your own setting, all your devices). */
+export async function saveQuietHoursAction(input: unknown): Promise<ActionResult<QuietHours>> {
+  const user = await getCurrentAppUser()
+  if (!user) return fail(SESSION_EXPIRED)
+  const limited = throttle(user)
+  if (limited) return limited
+  const quiet = resolveQuietHours(input)
+  if (quiet.on && quiet.from === quiet.to && quiet.daysOff.length === 0) {
+    return fail('Choose different start and end times, or a day off.')
+  }
+  if (quiet.daysOff.length === 7) return fail('Leave at least one day with notifications, or turn notifications off instead.')
+  try {
+    await db.update(users).set({ quietHours: quiet }).where(eq(users.id, user.id))
+    return { ok: true, data: quiet }
+  } catch (error) {
+    logError('saveQuietHoursAction', error, { userId: user.id })
+    return fail('Your quiet hours could not be saved.')
   }
 }
 

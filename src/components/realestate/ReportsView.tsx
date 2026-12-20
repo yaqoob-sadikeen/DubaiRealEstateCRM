@@ -102,12 +102,12 @@ export function ReportsView({
         ))}
       </div>
       {(loadingOlder || olderError) && (
-        <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]" role="status">
+        <p className="-mt-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]" role="status">
           {olderError || 'Loading older won and lost leads for this period…'}
         </p>
       )}
       {period !== 'all' && (
-        <p className="-mt-2 text-[11px] !text-[var(--ui-muted)]">
+        <p className="-mt-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
           {period === 'month' || period === '30d' ? 'Activity counts cover up to the last 90 days. ' : ''}
           Leads are counted in the period they arrived.
         </p>
@@ -147,7 +147,7 @@ export function ReportsView({
               <Meter label="Within 15 minutes" pct={report.response.within15Pct} />
               <Meter label="Within 1 hour" pct={report.response.within60Pct} />
               <Meter label="Within 24 hours" pct={report.response.within24hPct} />
-              <p className="text-[11px] !text-[var(--ui-muted)]">
+              <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
                 Of {report.response.contacted} contacted lead{report.response.contacted === 1 ? '' : 's'}. Portal leads
                 answered within minutes convert far better.
               </p>
@@ -299,9 +299,9 @@ function StageTimeSection({
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <article className="flex flex-col gap-1 rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-3.5">
-      <span className="text-[11px] font-semibold !text-[var(--ui-muted)]">{label}</span>
+      <span className="text-[length:calc(11px*var(--text-scale))] font-semibold !text-[var(--ui-muted)]">{label}</span>
       <strong className="text-xl font-semibold">{value}</strong>
-      {note && <small className="text-[11px] !text-[var(--ui-muted)]">{note}</small>}
+      {note && <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{note}</small>}
     </article>
   )
 }
@@ -310,7 +310,7 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
   return (
     <section className="rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-4">
       <h2 className="text-sm font-semibold !text-[var(--ui-accent-text)]">{title}</h2>
-      {subtitle && <p className="mb-3 mt-0.5 text-[11px] !text-[var(--ui-muted)]">{subtitle}</p>}
+      {subtitle && <p className="mb-3 mt-0.5 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{subtitle}</p>}
       {children}
     </section>
   )

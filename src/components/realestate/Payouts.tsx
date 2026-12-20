@@ -177,7 +177,7 @@ export function PayoutsPanel({ deals, role }: { deals: DealItem[]; role: Role })
   return (
     <section className="ui-scope payouts-panel rounded-xl border border-[var(--ui-line)] p-4" aria-label="Commission payouts">
       <h2 className="text-sm font-semibold !text-[var(--ui-accent-text)]">{role === 'Agent' ? 'Your commission payouts' : 'Commission payouts'}</h2>
-      <p className="mb-2 text-[11px] !text-[var(--ui-muted)]">
+      <p className="mb-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
         The agent’s share of commission the company has received, what has been paid, and what is owed now
         {totalOwed > 0 && role !== 'Agent' ? ` (${aed(Math.round(totalOwed * 100) / 100)} in all)` : ''}.
       </p>
@@ -249,7 +249,7 @@ function StatementDialog({ deals, agentId, agentName, onClose }: { deals: DealIt
       <div className="print-statement flex flex-col gap-4 text-sm">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[11px] font-semibold tracking-wide !text-[var(--ui-muted)]">SVISH REALTY · COMMISSION STATEMENT</p>
+            <p className="text-[length:calc(11px*var(--text-scale))] font-semibold tracking-wide !text-[var(--ui-muted)]">SVISH REALTY · COMMISSION STATEMENT</p>
             <h3 className="text-lg font-semibold">{agentName || 'Former staff'}</h3>
             <p className="text-xs !text-[var(--ui-muted)]">{monthLabel(month)}</p>
           </div>
@@ -336,7 +336,7 @@ function StatementDialog({ deals, agentId, agentName, onClose }: { deals: DealIt
             </table>
           )}
         </section>
-        <p className="text-[11px] !text-[var(--ui-muted)]">Amounts in AED. Prepared {dateOnly(new Date().toISOString())}.</p>
+        <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">Amounts in AED. Prepared {dateOnly(new Date().toISOString())}.</p>
       </div>
     </Dialog>
   )

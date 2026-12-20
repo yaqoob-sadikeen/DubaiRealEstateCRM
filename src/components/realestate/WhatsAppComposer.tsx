@@ -172,7 +172,7 @@ export function WhatsAppComposer({
                     }`}
                   >
                     <p className="whitespace-pre-wrap break-words">{item.body}</p>
-                    <small className="mt-0.5 block text-[10px] opacity-80">
+                    <small className="mt-0.5 block text-[length:calc(10px*var(--text-scale))] opacity-80">
                       {formatDateTime(item.at)}
                       {item.direction === 'out' && ` · ${item.author ? `${item.author} · ` : ''}${STATUS_LABELS[item.status]}`}
                       {item.error && ` · ${item.error}`}

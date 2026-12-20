@@ -23,7 +23,15 @@ import * as sessionServer from '@/app/(frontend)/session-actions'
 import * as stageServer from '@/app/(frontend)/stage-actions'
 import * as targetServer from '@/app/(frontend)/target-actions'
 import * as whatsappServer from '@/app/(frontend)/whatsapp-actions'
-import type { Lead, TeamMember } from '@/data/mockData'
+import * as followUpServer from '@/app/(frontend)/follow-up-actions'
+import * as healthServer from '@/app/(frontend)/health-actions'
+import * as scheduleServer from '@/app/(frontend)/schedule-actions'
+import * as mentionServer from '@/app/(frontend)/mention-actions'
+import type { Lead, TaskItem, TeamMember } from '@/data/mockData'
+import { cleanSequence, DEFAULT_SEQUENCE, STOPPED, type FollowUpSequence } from '@/lib/follow-up-sequence'
+import { formatDateTime } from '@/lib/dubai-time'
+import { movedMessage, tomorrowSameTime } from '@/lib/reschedule'
+import type { HealthReport } from '@/lib/system-health'
 import { accountingFile, parsePeriod } from '@/lib/accounting-export'
 import { emptyKyc, KYC_KEYS, validateIdDetails } from '@/lib/compliance'
 import { cleanEmailTemplates, DEFAULT_EMAIL_TEMPLATES, type EmailTemplate } from '@/lib/email-templates'
@@ -91,11 +99,77 @@ const demoDetail = (leadId: string | number): LeadDetailData => {
 
 const NEEDS_ACCOUNT = 'This needs a real account; demo data stays in this browser.'
 
+// "Move all overdue to tomorrow": the screens pass what they show; real accounts
+// send only the ids (the server checks each one), demo logins move them here.
+export async function moveOverdueToTomorrow(items: { tasks: TaskItem[]; leads: Lead[] }) {
+  if (!demoMode) {
+    return scheduleServer.moveOverdueToTomorrowAction({
+      taskIds: items.tasks.map((task) => String(task.id)),
+      leadIds: items.leads.map((lead) => String(lead.id)),
+    })
+  }
+  const now = new Date()
+  const tasks = items.tasks.filter((task) => task.dueAt).map((task) => ({ id: String(task.id), dueAt: tomorrowSameTime(task.dueAt!, now) }))
+  const leads = items.leads
+    .filter((lead) => lead.nextFollowUpISO)
+    .map((lead) => {
+      const at = tomorrowSameTime(lead.nextFollowUpISO!, now)
+      return { ...lead, nextFollowUpISO: at, nextFollowUp: formatDateTime(at), overdue: false }
+    })
+  return { ok: true as const, data: { tasks, leads, message: movedMessage(tasks.length, leads.length) } }
+}
+
+// Who can be @mentioned on a lead: demo logins already have the whole sample team on screen.
+export const mentionableAction: typeof mentionServer.mentionableAction = async (leadId) =>
+  demoMode ? { ok: true, data: [] } : mentionServer.mentionableAction(leadId)
+
+// Automatic follow-ups: demo logins keep their changes in this tab.
+let demoSequence: FollowUpSequence = { ...DEFAULT_SEQUENCE, since: new Date(0).toISOString() }
+const demoStopped = new Set<string>()
+export const followUpSetupAction: typeof followUpServer.followUpSetupAction = async () =>
+  demoMode
+    ? { ok: true, data: { sequence: demoSequence, templates: demoEmailTemplates, emailConnected: false } }
+    : followUpServer.followUpSetupAction()
+export const saveFollowUpSequenceAction: typeof followUpServer.saveFollowUpSequenceAction = async (input) => {
+  if (!demoMode) return followUpServer.saveFollowUpSequenceAction(input)
+  const cleaned = cleanSequence(input)
+  if (!cleaned.ok) return { ok: false, error: cleaned.error }
+  demoSequence = { ...cleaned.sequence, since: demoSequence.since }
+  return { ok: true, data: demoSequence }
+}
+export const stopFollowUpsAction: typeof followUpServer.stopFollowUpsAction = async (leadId, stop) => {
+  if (!demoMode) return followUpServer.stopFollowUpsAction(leadId, stop)
+  if (stop) demoStopped.add(String(leadId))
+  else demoStopped.delete(String(leadId))
+  return { ok: true, data: demoStopped.has(String(leadId)) ? [STOPPED] : [] }
+}
+/** The demo's sequence, for the lead page. */
+export const demoFollowUpSequence = () => demoSequence
+export const demoFollowUpsDone = (leadId: string | number) => (demoStopped.has(String(leadId)) ? [STOPPED] : [])
+
+// System health: demo logins have no server to check.
+export const systemHealthAction: typeof healthServer.systemHealthAction = async () => {
+  if (!demoMode) return healthServer.systemHealthAction()
+  const report: HealthReport = {
+    checkedISO: new Date().toISOString(),
+    checks: [
+      {
+        id: 'demo',
+        name: 'Demo login',
+        state: 'off',
+        summary: 'The demo runs in this browser only, so there is no server to check.',
+        fix: 'Sign in with your own admin account to see the real system health.',
+      },
+    ],
+  }
+  return { ok: true, data: report }
+}
+
 // Signed-in devices: demo logins have no server session.
 export const listSessionsAction: typeof sessionServer.listSessionsAction = async () =>
   demoMode ? { ok: true, data: [] } : sessionServer.listSessionsAction()
-export const endSessionAction: typeof sessionServer.endSessionAction = async (sessionId) =>
-  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.endSessionAction(sessionId)
+export const endSessionAction: typeof sessionServer.endSessionAction = async (sessionId, notMe) =>
+  demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.endSessionAction(sessionId, notMe)
 export const endOtherSessionsAction: typeof sessionServer.endOtherSessionsAction = async () =>
   demoMode ? { ok: false, error: NEEDS_ACCOUNT } : sessionServer.endOtherSessionsAction()
 export const signOutEverywhereAction: typeof sessionServer.signOutEverywhereAction = async (memberId) =>
@@ -147,7 +221,9 @@ export const refreshCRMDataAction: typeof server.refreshCRMDataAction = async ()
 
 // The screen keeps its own copy: it adds new items itself after a save.
 export const loadLeadDetailAction: typeof server.loadLeadDetailAction = async (leadId) =>
-  demoMode ? { ok: true, data: structuredClone(demoDetail(leadId)) } : server.loadLeadDetailAction(leadId)
+  demoMode
+    ? { ok: true, data: { ...structuredClone(demoDetail(leadId)), followUps: demoFollowUpsDone(leadId) } }
+    : server.loadLeadDetailAction(leadId)
 
 export const saveLeadAction: typeof server.saveLeadAction = async (lead) =>
   demoMode
