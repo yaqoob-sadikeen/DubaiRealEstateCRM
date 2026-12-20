@@ -9847,6 +9847,13 @@
   body {
     /* The app's own pull-to-refresh replaces the browser's (which reloads everything). */
     overscroll-behavior-y: contain;
+    /* No sideways rubber-band: a sideways swipe (or one that runs off the end of a
+       wide table) must not drag the whole page and its header off the screen. */
+    overscroll-behavior-x: none;
+  }
+  /* Nothing on a phone page may be wider than the screen; wide tables scroll in their own box. */
+  .mobile-app {
+    overflow-x: clip;
   }
   .m-ptr {
     display: flex;
@@ -9933,4 +9940,481 @@
   .m-simple-form .note-input__status {
     font-weight: 500;
   }
+}
+
+/* In-app "Are you sure?" dialog (src/components/confirm.tsx), desktop and phone, light and dark. */
+.ui-scope .confirm-go {
+  background: var(--ui-accent);
+  color: var(--on-accent);
+}
+.ui-scope .confirm-danger {
+  background: var(--tone-red-fg);
+  color: var(--ui-surface);
+}
+.confirm-layer button:focus-visible {
+  outline: 2px solid var(--ui-accent-text);
+  outline-offset: 2px;
+}
+
+/* ---- Desktop dashboard: My day and Hot leads (src/components/desktop/MyDay.tsx) ---- */
+.dash-side {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  min-width: 0;
+}
+.dash-day {
+  min-width: 0;
+}
+.dash-day__scope {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.dash-day__scope button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+}
+.dash-day__scope button.active {
+  background: var(--navy);
+  color: var(--on-accent);
+}
+.dash-day__groups {
+  padding: 4px 0 10px;
+}
+.dash-day__group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 18px 6px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dash-day__group h3.is-overdue {
+  color: var(--red-text);
+}
+.dash-day__group h3 span {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  text-align: center;
+}
+.dash-day__hint {
+  margin: 0;
+  padding: 0 18px 6px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.outline-btn.dash-day__move {
+  min-height: 30px;
+  margin: 0 18px 8px;
+  padding: 4px 12px;
+  font-size: calc(12px * var(--text-scale));
+}
+.dash-day__group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dash-day__row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.dash-day__row:last-child {
+  border-bottom: 0;
+}
+.dash-day__row:hover {
+  background: var(--surface-2);
+}
+.dash-day__icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--gold-soft);
+  color: var(--accent-text);
+}
+.dash-day__row.is-overdue .dash-day__icon {
+  color: var(--red-text);
+}
+.dash-day__main {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+}
+.dash-day__main:disabled {
+  cursor: default;
+}
+.dash-day__main strong,
+.dash-day__main small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-day__main strong {
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}
+.dash-day__main small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.dash-day__row time {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  white-space: nowrap;
+}
+.dash-day__actions {
+  display: flex;
+  gap: 6px;
+}
+.dash-day__actions a,
+.dash-day__actions button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent-text);
+}
+.dash-day__actions a.whatsapp {
+  color: var(--green-text);
+  background: var(--green-soft);
+}
+.dash-day__more {
+  margin: 6px 18px 0;
+}
+.hot-leads__list {
+  margin: 0;
+  padding: 4px 0 8px;
+  list-style: none;
+}
+.hot-leads__row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 9px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.hot-leads__list li:last-child .hot-leads__row {
+  border-bottom: 0;
+}
+.hot-leads__row:hover {
+  background: var(--surface-2);
+}
+.hot-leads__who {
+  min-width: 0;
+}
+.hot-leads__who strong,
+.hot-leads__who small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hot-leads__who strong {
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+}
+.hot-leads__who small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.hot-leads__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.hot-leads__next {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+}
+
+/* ---- Desktop Calendar page (src/components/desktop/CalendarPage.tsx) ---- */
+.cal-week-nav {
+  display: inline-flex;
+  gap: 6px;
+}
+.cal-week-nav .outline-btn {
+  padding: 0 12px;
+}
+.cal-week-nav .outline-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.cal-flip {
+  transform: rotate(180deg);
+}
+.cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.cal-toolbar h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: calc(16px * var(--text-scale));
+}
+.cal-toolbar p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale));
+}
+.cal-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.cal-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.cal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-2);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+.cal-chip input {
+  accent-color: var(--navy);
+}
+.cal-week-scroll {
+  overflow-x: auto;
+}
+.cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(150px, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cal-day {
+  min-height: 360px;
+  border-right: 1px solid var(--line-soft);
+}
+.cal-day:last-child {
+  border-right: 0;
+}
+.cal-day.is-today {
+  background: var(--surface-2);
+}
+.cal-day header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.cal-day header span {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.cal-day header strong {
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+}
+.cal-day header em {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--navy);
+  color: var(--on-accent);
+  font-size: calc(11px * var(--text-scale));
+  font-style: normal;
+  font-weight: 700;
+}
+.cal-day ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+.cal-empty {
+  margin: 0;
+  padding: 14px 10px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.cal-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  text-align: left;
+}
+.cal-item:not(:disabled):hover {
+  border-color: var(--accent-text);
+}
+.cal-item:disabled {
+  cursor: default;
+}
+.cal-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  white-space: nowrap;
+  font-size: calc(11.5px * var(--text-scale));
+}
+.cal-item__top time {
+  font-weight: 700;
+  color: var(--ink);
+}
+.cal-item__kind {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: calc(10.5px * var(--text-scale));
+  font-weight: 700;
+}
+.cal-item--viewing .cal-item__kind,
+.cal-item--viewing .cal-item__top svg {
+  background: var(--tone-blue-bg);
+  color: var(--tone-blue-fg);
+}
+.cal-item--task .cal-item__kind,
+.cal-item--task .cal-item__top svg {
+  background: var(--tone-green-bg);
+  color: var(--tone-green-fg);
+}
+.cal-item--followup .cal-item__kind,
+.cal-item--followup .cal-item__top svg {
+  background: var(--tone-amber-bg);
+  color: var(--tone-amber-fg);
+}
+.cal-item__top svg {
+  border-radius: 4px;
+  padding: 1px;
+}
+.cal-item strong {
+  font-size: calc(12.5px * var(--text-scale));
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.cal-item small {
+  color: var(--muted);
+  font-size: calc(11.5px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+.cal-item__owner {
+  font-weight: 600;
+}
+.cal-item.is-done strong {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+/* Reports → Print or save as PDF: only the report, on white paper whatever the theme
+   (paper is always white, so the light values of the shared tokens are used here),
+   with the bars kept. */
+.print-only {
+  display: none;
+}
+@media print {
+  body:has(.print-report) * {
+    visibility: hidden;
+  }
+  body:has(.print-report) .print-report,
+  body:has(.print-report) .print-report * {
+    visibility: visible;
+  }
+  .print-report {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 8mm;
+    color-scheme: light;
+    --ui-surface: #ffffff;
+    --ui-soft: #f6f4f4;
+    --ui-text: #171719;
+    --ui-muted: #5f5759;
+    --ui-line: #e3dcde;
+    --ui-accent-text: #711323;
+    --ui-chart: #711323;
+    --ui-chart-track: #f1e6e8;
+    --tone-green-bg: #e3f5ec;
+    --tone-green-fg: #0f5c43;
+    --tone-red-bg: #fde8eb;
+    --tone-red-fg: #9f2439;
+    --tone-amber-bg: #fdf4dc;
+    --tone-amber-fg: #6b4e0c;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print-report .no-print,
+  body:has(.print-report) .sidebar,
+  body:has(.print-report) .topbar,
+  body:has(.print-report) .desktop-toast,
+  body:has(.print-report) .m-bottom-nav {
+    display: none !important;
+  }
+  .print-report .print-only {
+    display: block;
+  }
+  .print-report section,
+  .print-report article {
+    break-inside: avoid;
+  }
+}
+/* Targets sit under My day on the dashboard, full width. */
+.dash-targets {
+  grid-column: 1 / -1;
+  min-width: 0;
 }

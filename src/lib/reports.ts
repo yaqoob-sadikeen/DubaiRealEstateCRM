@@ -5,7 +5,7 @@ import type { Lead, Stage } from '@/data/mockData'
 import type { DealItem, ViewingItem } from '@/lib/crm-types'
 import { addDaysToKey, dubaiDayKey, dubaiDayStart } from '@/lib/dubai-time'
 
-export type ReportPeriod = 'month' | '30d' | 'quarter' | 'year' | 'all'
+export type ReportPeriod = 'month' | '30d' | 'quarter' | 'year' | 'all' | 'custom'
 
 export const PERIOD_LABELS: Record<ReportPeriod, string> = {
   month: 'This month',
@@ -13,9 +13,10 @@ export const PERIOD_LABELS: Record<ReportPeriod, string> = {
   quarter: 'This quarter',
   year: 'This year',
   all: 'All time',
+  custom: 'Custom dates',
 }
 
-/** Start of the period in Dubai time, or null for all time. */
+/** Start of the period in Dubai time, or null for all time (and for custom dates: use periodRange). */
 export function periodStart(period: ReportPeriod, now: Date = new Date()): Date | null {
   const today = dubaiDayKey(now)
   const [year, month] = today.split('-').map(Number)
@@ -27,10 +28,104 @@ export function periodStart(period: ReportPeriod, now: Date = new Date()): Date 
   return null
 }
 
-const since = (iso: string | null | undefined, from: Date | null) => !from || (Boolean(iso) && new Date(iso!) >= from)
+/** A report's dates: from (inclusive) to (exclusive); null = no start (all time) / up to now. */
+export type ReportRange = { from: Date | null; to: Date | null }
+/** Custom dates as Dubai day keys, both days included. */
+export type CustomDates = { fromKey: string; toKey: string }
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** The dates a period covers. Custom dates run from the start of the first day to the end of the last. */
+export function periodRange(period: ReportPeriod, now: Date = new Date(), custom?: CustomDates | null): ReportRange {
+  if (period === 'custom') {
+    if (!custom) return { from: null, to: null }
+    return { from: dubaiDayStart(custom.fromKey), to: dubaiDayStart(addDaysToKey(custom.toKey, 1)) }
+  }
+  return { from: periodStart(period, now), to: null }
+}
+
+/** A problem with custom dates, or '' when they are fine. */
+export function customDatesError(custom: CustomDates, now: Date = new Date()) {
+  const key = /^\d{4}-\d{2}-\d{2}$/
+  if (!key.test(custom.fromKey) || !key.test(custom.toKey)) return 'Choose both dates.'
+  if (custom.fromKey > custom.toKey) return 'The first date must be on or before the last.'
+  if (custom.fromKey > dubaiDayKey(now)) return 'Choose dates up to today.'
+  return ''
+}
+
+/**
+ * The period to compare with: the same days of the previous month, quarter or year
+ * ("1–20 Dec" against "1–20 Nov"), or for the last 30 days and custom dates the
+ * same length of time just before. Null for all time.
+ */
+export function previousRange(period: ReportPeriod, range: ReportRange, now: Date = new Date()): ReportRange | null {
+  if (!range.from) return null
+  const end = range.to ?? now
+  const length = end.getTime() - range.from.getTime()
+  if (length <= 0) return null
+  const months = period === 'month' ? 1 : period === 'quarter' ? 3 : period === 'year' ? 12 : 0
+  let from: Date
+  if (months) {
+    const [y, m] = dubaiDayKey(range.from).split('-').map(Number)
+    const start = new Date(Date.UTC(y, m - 1 - months, 1))
+    from = dubaiDayStart(`${start.getUTCFullYear()}-${pad2(start.getUTCMonth() + 1)}-01`)
+  } else {
+    from = new Date(range.from.getTime() - length)
+  }
+  return { from, to: new Date(Math.min(from.getTime() + length, range.from.getTime())) }
+}
+
+/** "1 – 20 Dec 2026", "11 Nov – 10 Dec 2026" or "28 Dec 2025 – 3 Jan 2026" (the last day shown is the day before `to`). */
+export function rangeLabel(range: ReportRange, now: Date = new Date()) {
+  if (!range.from) return 'All time'
+  const first = dubaiDayKey(range.from)
+  const last = dubaiDayKey(new Date((range.to ?? now).getTime() - 1))
+  const fmt = (key: string, parts: Intl.DateTimeFormatOptions) => {
+    const [y, m, d] = key.split('-').map(Number)
+    return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...parts }).format(new Date(Date.UTC(y, m - 1, d)))
+  }
+  if (first === last) return fmt(first, { day: 'numeric', month: 'short', year: 'numeric' })
+  const sameYear = first.slice(0, 4) === last.slice(0, 4)
+  const sameMonth = sameYear && first.slice(0, 7) === last.slice(0, 7)
+  const start = fmt(first, sameMonth ? { day: 'numeric' } : sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+  return `${start} – ${fmt(last, { day: 'numeric', month: 'short', year: 'numeric' })}`
+}
+
+/** Within the range (anything dated counts for all time; undated items only for all time). */
+export const inRange = (iso: string | null | undefined, range: ReportRange) => {
+  if (!range.from && !range.to) return true
+  if (!iso) return false
+  const at = new Date(iso)
+  return (!range.from || at >= range.from) && (!range.to || at < range.to)
+}
+
+const since = (iso: string | null | undefined, from: Date | null, to: Date | null = null) => inRange(iso, { from, to })
 
 /** Leads created in the period (leads without a date count only for "all time"). */
-export const leadsInPeriod = (leads: Lead[], from: Date | null) => leads.filter((lead) => since(lead.createdAtISO, from))
+export const leadsInPeriod = (leads: Lead[], from: Date | null, to: Date | null = null) =>
+  leads.filter((lead) => since(lead.createdAtISO, from, to))
+
+export type Change = {
+  /** "▲ 18%", "▼ 3", "No change", "▲ from 0" */
+  text: string
+  /** The same in words, for screen readers: "up 18%". */
+  words: string
+  direction: 'up' | 'down' | 'same'
+  /** Whether the change is good news (lower is better for response times); null when unchanged. */
+  good: boolean | null
+}
+
+/** How a figure moved against the previous period, or null when there is nothing to compare. */
+export function compareFigures(current: number | null, previous: number | null, lowerIsBetter = false): Change | null {
+  if (current === null || previous === null) return null
+  if (current === previous) return { text: 'No change', words: 'no change', direction: 'same', good: null }
+  const direction = current > previous ? 'up' : 'down'
+  const arrow = direction === 'up' ? '▲' : '▼'
+  const good = (direction === 'up') !== lowerIsBetter
+  if (previous === 0) return { text: `${arrow} from 0`, words: `${direction} from 0`, direction, good }
+  const pct = Math.round((Math.abs(current - previous) / Math.abs(previous)) * 100)
+  return { text: `${arrow} ${pct}%`, words: `${direction} ${pct}%`, direction, good }
+}
 
 const FLOW: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation', 'Won']
 const reached = (lead: Lead, stage: Stage) => lead.stage !== 'Lost' && FLOW.indexOf(lead.stage) >= FLOW.indexOf(stage)
@@ -136,6 +231,7 @@ export function agentPerformance(
   viewings: ViewingItem[],
   deals: DealItem[],
   from: Date | null,
+  to: Date | null = null,
 ): AgentRow[] {
   const rows = new Map<string, AgentRow & { times: number[] }>()
   const row = (agentId: string, agentName: string) => {
@@ -155,12 +251,12 @@ export function agentPerformance(
     if (minutes !== null) current.times.push(minutes)
   }
   for (const viewing of viewings) {
-    if (viewing.status === 'completed' && viewing.agentId && since(viewing.scheduledAt, from)) {
+    if (viewing.status === 'completed' && viewing.agentId && since(viewing.scheduledAt, from, to)) {
       row(viewing.agentId, viewing.agentName).viewingsDone++
     }
   }
   for (const deal of deals) {
-    if (deal.stage === 'completed' && since(deal.closedAt, from)) row(deal.agentId, deal.agentName).commissionAED += deal.commissionAED
+    if (deal.stage === 'completed' && since(deal.closedAt, from, to)) row(deal.agentId, deal.agentName).commissionAED += deal.commissionAED
   }
   return [...rows.values()]
     .map(({ times, ...current }) => ({

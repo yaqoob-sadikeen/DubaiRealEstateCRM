@@ -3,7 +3,7 @@
 // fixtures (live-fixtures.cjs setup).
 //   node --env-file=.env.local <this file>
 const { randomUUID } = require('node:crypto')
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep, totpAt } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep, totpAt } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -134,7 +134,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     check('calendar: with their viewing', ics.includes('Test Viewing Marina Gate') && ics.includes('Test Lead A1'))
     check('calendar: nothing private (no notes, budgets or phone numbers)', !/\+971|budget|AED/i.test(ics))
     await agent.screenshot({ path: `${OUTPUT_DIR}/live-calendar-link.png` })
-    agent.once('dialog', (d) => d.accept())
+    await autoConfirm(agent)
     await cal.getByRole('button', { name: 'Turn off' }).click()
     await cal.getByRole('button', { name: 'Make my calendar link' }).waitFor()
     check('calendar: turned off, the link stops working', (await fetch(linkText)).status === 404)
@@ -191,7 +191,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     await admin.locator('.sidebar nav button', { hasText: 'Settings' }).click()
     await admin.getByRole('radio', { name: 'Security' }).click()
     const sec = admin.getByRole('region', { name: 'Two-step sign-in' })
-    admin.once('dialog', (d) => d.accept())
+    await autoConfirm(admin)
     await sec.getByRole('button', { name: 'Make new recovery codes' }).click()
     await sec.getByRole('list', { name: 'Recovery codes' }).waitFor({ timeout: 10000 })
     check('settings: new recovery codes can be made', (await sec.getByRole('list', { name: 'Recovery codes' }).locator('li').count()) === 10)

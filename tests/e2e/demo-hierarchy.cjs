@@ -1,6 +1,6 @@
 // The brokerage hierarchy (admin → managers → their agents) on the Team page,
 // admins never owning leads, and winning a lead only through "Convert to deal".
-const { BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
 const results = []
 const check = (name, ok, detail = '') => {
   results.push({ name, ok })
@@ -30,7 +30,7 @@ const convert = async (page, leadName) => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const page = await ctx.newPage()
     watch(page)
-    page.on('dialog', (d) => d.accept())
+    await autoConfirm(page)
     await page.goto(BASE, { waitUntil: 'networkidle', timeout: 180000 })
     await page.getByRole('button', { name: new RegExp(`^${role}`) }).click()
     await page.waitForSelector('.sidebar')

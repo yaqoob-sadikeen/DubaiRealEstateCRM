@@ -64,12 +64,13 @@ export type CommissionSummary = {
   outstandingCommission: number
 }
 
-const inPeriod = (iso: string | null, from: Date | null) => !from || (iso !== null && new Date(iso) >= from)
+const inPeriod = (iso: string | null, from: Date | null, to: Date | null = null) =>
+  (!from || (iso !== null && new Date(iso) >= from)) && (!to || (iso !== null && new Date(iso) < to))
 
-/** Totals for the deals shown (completed ones counted when closed on or after `from`). */
-export function commissionSummary(deals: DealItem[], from: Date | null = null): CommissionSummary {
+/** Totals for the deals shown (completed ones counted when closed on or after `from`, and before `to` if given). */
+export function commissionSummary(deals: DealItem[], from: Date | null = null, to: Date | null = null): CommissionSummary {
   const open = deals.filter(isOpenDeal)
-  const completed = deals.filter((deal) => deal.stage === 'completed' && inPeriod(deal.closedAt, from))
+  const completed = deals.filter((deal) => deal.stage === 'completed' && inPeriod(deal.closedAt, from, to))
   const earned = completed.reduce((sum, deal) => sum + deal.commissionAED, 0)
   const received = completed.reduce((sum, deal) => sum + deal.commissionReceivedAED, 0)
   return {

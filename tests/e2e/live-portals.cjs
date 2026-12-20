@@ -3,7 +3,7 @@
 // are read the way a portal would, and the phone's share menu gets the photo
 // as a file with a note on the lead's timeline. Needs fixtures (live-fixtures.cjs setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -50,7 +50,7 @@ const PNG = Buffer.from(
     // ===================== Manager lists a property with a photo =====================
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
     watch(page)
-    page.on('dialog', (dialog) => dialog.accept())
+    await autoConfirm(page)
     await signIn(page, 'managera', '.sidebar')
     await page.locator('.sidebar nav button', { hasText: 'Properties' }).click()
     await page.getByRole('button', { name: '+ Add property' }).click()
@@ -77,7 +77,7 @@ const PNG = Buffer.from(
     // ===================== Admin creates the feed links =====================
     const admin = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
     watch(admin)
-    admin.on('dialog', (dialog) => dialog.accept())
+    await autoConfirm(admin)
     await signIn(admin, 'admin', '.sidebar')
     await admin.locator('.sidebar nav button', { hasText: 'Settings' }).click()
     await admin.getByRole('radio', { name: 'Portal listings' }).click()

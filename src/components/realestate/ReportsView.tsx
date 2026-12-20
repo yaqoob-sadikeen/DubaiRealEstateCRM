@@ -4,22 +4,31 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Lead, Role } from '@/data/mockData'
 import type { DailyCount, DealItem, ViewingItem } from '@/lib/crm-types'
 import { commissionSummary } from '@/lib/deals'
-import { dubaiDayKey } from '@/lib/dubai-time'
+import { addDaysToKey, dubaiDayKey, dubaiDayStart } from '@/lib/dubai-time'
 import { formatMoney } from '@/lib/money'
 import {
   agentPerformance,
+  compareFigures,
+  customDatesError,
   formatMinutes,
   funnel,
   leadsInPeriod,
   lostReasons,
   PERIOD_LABELS,
-  periodStart,
+  periodRange,
+  previousRange,
+  rangeLabel,
   responseStats,
   sourcePerformance,
+  type Change,
+  type CustomDates,
   type ReportPeriod,
+  type ReportRange,
 } from '@/lib/reports'
+import { reportFileName, reportSheets } from '@/lib/report-export'
+import { xlsxFile } from '@/lib/xlsx'
 import { OPEN_PIPELINE, STALL_DAYS, stageTimeReport, type StageChange } from '@/lib/stage-time'
-import { reportLeadsAction } from '@/lib/crm-actions'
+import { recordReportExportAction, reportLeadsAction } from '@/lib/crm-actions'
 import { periodNeedsOlderLeads } from '@/lib/lead-window'
 
 /** Real reports from the leads, viewings and deals this person may see. */
@@ -43,49 +52,126 @@ export function ReportsView({
   olderClosed?: number
 }) {
   const [period, setPeriod] = useState<ReportPeriod>('month')
-  // Older closed leads for "This year" / "All time", fetched once per period.
-  const [older, setOlder] = useState<Partial<Record<ReportPeriod, Lead[]>>>({})
+  const [custom, setCustom] = useState<CustomDates>(() => {
+    const today = dubaiDayKey()
+    return { fromKey: `${today.slice(0, 7)}-01`, toKey: today }
+  })
+  const [exportNote, setExportNote] = useState('')
+  const customError = period === 'custom' ? customDatesError(custom) : ''
+  const range = useMemo<ReportRange>(
+    () => (customError ? { from: null, to: null } : periodRange(period, new Date(), custom)),
+    [period, custom, customError],
+  )
+  const previous = useMemo(() => (customError ? null : previousRange(period, range)), [period, range, customError])
+  // Older closed leads (not loaded up front) for long periods and their comparison, fetched once per start date.
+  const earliest = previous?.from ?? range.from
+  const olderKey = earliest ? earliest.toISOString() : 'all'
+  const [older, setOlder] = useState<Record<string, Lead[]>>({})
   const [olderError, setOlderError] = useState('')
-  const needsOlder = olderClosed > 0 && periodNeedsOlderLeads(periodStart(period))
-  const loadingOlder = needsOlder && !older[period]
+  const needsOlder = !customError && olderClosed > 0 && periodNeedsOlderLeads(earliest)
+  const loadingOlder = needsOlder && !older[olderKey]
   useEffect(() => {
-    if (!needsOlder || older[period]) return
+    if (!needsOlder || older[olderKey]) return
     let live = true
-    const from = periodStart(period)
-    void reportLeadsAction(from ? from.toISOString() : null).then((result) => {
+    void reportLeadsAction(olderKey === 'all' ? null : olderKey).then((result) => {
       if (!live) return
-      if (result.ok) setOlder((current) => ({ ...current, [period]: result.data }))
+      if (result.ok) setOlder((current) => ({ ...current, [olderKey]: result.data }))
       else setOlderError(result.error)
     })
     return () => {
       live = false
     }
-  }, [needsOlder, older, period])
-  const report = useMemo(() => {
-    const from = periodStart(period)
-    const extra = (needsOlder && older[period]) || []
+  }, [needsOlder, older, olderKey])
+  const allLeads = useMemo(() => {
+    const extra = (needsOlder && older[olderKey]) || []
     const known = new Set(leads.map((lead) => String(lead.id)))
-    const allLeads = extra.length ? [...leads, ...extra.filter((lead) => !known.has(String(lead.id)))] : leads
-    const periodLeads = leadsInPeriod(allLeads, from)
-    const fromKey = from ? dubaiDayKey(from) : ''
+    return extra.length ? [...leads, ...extra.filter((lead) => !known.has(String(lead.id)))] : leads
+  }, [leads, needsOlder, older, olderKey])
+  // Activity counts are kept for the last 90 days only.
+  const activityFrom = dubaiDayStart(addDaysToKey(dubaiDayKey(), -89))
+  const activitiesIn = (r: ReportRange) => {
+    const fromKey = r.from ? dubaiDayKey(r.from) : ''
+    const toKey = r.to ? dubaiDayKey(new Date(r.to.getTime() - 1)) : '9999'
+    return activityDaily.filter((day) => day.date >= fromKey && day.date <= toKey).reduce((sum, day) => sum + day.count, 0)
+  }
+  const report = useMemo(() => {
+    const { from, to } = range
+    const periodLeads = leadsInPeriod(allLeads, from, to)
     return {
       periodLeads,
       steps: funnel(periodLeads),
       sources: sourcePerformance(periodLeads, viewings, deals),
       response: responseStats(periodLeads),
-      agents: agentPerformance(periodLeads, viewings, deals, from),
+      agents: agentPerformance(periodLeads, viewings, deals, from, to),
       lost: lostReasons(periodLeads),
-      money: commissionSummary(deals, from),
-      activities: activityDaily.filter((day) => day.date >= fromKey).reduce((sum, day) => sum + day.count, 0),
+      money: commissionSummary(deals, from, to),
+      activities: activitiesIn(range),
       stageTime: stageTimeReport(periodLeads, stageHistory),
     }
-  }, [period, leads, viewings, deals, activityDaily, stageHistory, needsOlder, older])
+  }, [range, allLeads, viewings, deals, activityDaily, stageHistory])
+  const before = useMemo(() => {
+    if (!previous || loadingOlder) return null
+    const periodLeads = leadsInPeriod(allLeads, previous.from, previous.to)
+    return {
+      leads: periodLeads.length,
+      won: periodLeads.filter((lead) => lead.stage === 'Won').length,
+      medianMinutes: responseStats(periodLeads).medianMinutes,
+      activities: previous.from && previous.from >= activityFrom ? activitiesIn(previous) : null,
+      earned: commissionSummary(deals, previous.from, previous.to).earnedCommission,
+    }
+  }, [previous, loadingOlder, allLeads, deals, activityDaily])
   const won = report.periodLeads.filter((lead) => lead.stage === 'Won').length
   const total = report.periodLeads.length
   const maxLost = Math.max(1, ...report.lost.map((row) => row.count))
+  const label = rangeLabel(range)
+  const compareLabel = previous ? rangeLabel(previous) : ''
+  const changes = before
+    ? {
+        leads: compareFigures(total, before.leads),
+        won: compareFigures(won, before.won),
+        response: compareFigures(report.response.medianMinutes, before.medianMinutes, true),
+        activities: compareFigures(report.activities, before.activities),
+        earned: compareFigures(report.money.earnedCommission, before.earned),
+      }
+    : null
+
+  const downloadExcel = () => {
+    const sheets = reportSheets({
+      label,
+      compareLabel,
+      total,
+      won,
+      response: report.response,
+      activities: report.activities,
+      money: report.money,
+      before,
+      steps: report.steps,
+      sources: report.sources,
+      agents: report.agents,
+      stageRows: report.stageTime.rows,
+      lost: report.lost,
+    })
+    const bytes = xlsxFile(sheets)
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = reportFileName(range)
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    setExportNote(`Downloaded ${link.download}.`)
+    void recordReportExportAction(label, 'excel')
+  }
+  const print = () => {
+    void recordReportExportAction(label, 'print')
+    window.print()
+  }
 
   return (
-    <div className="ui-scope flex flex-col gap-4">
+    <div className="ui-scope print-report flex flex-col gap-4">
+      <h2 className="print-only text-lg font-semibold">Report · {label}</h2>
+      <div className="no-print flex flex-wrap items-center gap-1.5">
       <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Report period">
         {(Object.keys(PERIOD_LABELS) as ReportPeriod[]).map((item) => (
           <button
@@ -101,24 +187,69 @@ export function ReportsView({
           </button>
         ))}
       </div>
+        <div className="ml-auto flex flex-wrap gap-1.5">
+          <button className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ui-line)] px-3 py-1.5 text-xs font-semibold" onClick={downloadExcel} disabled={Boolean(customError) || loadingOlder}>
+            Download Excel
+          </button>
+          <button className="hidden items-center gap-1.5 rounded-lg border border-[var(--ui-line)] px-3 py-1.5 text-xs font-semibold md:inline-flex" onClick={print} disabled={Boolean(customError) || loadingOlder}>
+            Print or save as PDF
+          </button>
+        </div>
+      </div>
+      {period === 'custom' && (
+        <fieldset className="no-print -mt-1 flex flex-wrap items-end gap-3">
+          <legend className="sr-only">Custom dates</legend>
+          <label className="flex flex-col gap-1 text-xs font-semibold">
+            From
+            <input
+              type="date"
+              className="rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-2.5 py-1.5 text-sm font-normal"
+              value={custom.fromKey}
+              max={dubaiDayKey()}
+              onChange={(event) => setCustom((current) => ({ ...current, fromKey: event.target.value }))}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold">
+            To
+            <input
+              type="date"
+              className="rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-2.5 py-1.5 text-sm font-normal"
+              value={custom.toKey}
+              max={dubaiDayKey()}
+              onChange={(event) => setCustom((current) => ({ ...current, toKey: event.target.value }))}
+            />
+          </label>
+          {customError && (
+            <p role="alert" className="pb-1.5 text-xs font-medium !text-[var(--tone-red-fg)]">
+              {customError}
+            </p>
+          )}
+        </fieldset>
+      )}
+      {exportNote && (
+        <p className="no-print -mt-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]" role="status">
+          {exportNote} Downloads are noted in the audit log.
+        </p>
+      )}
       {(loadingOlder || olderError) && (
         <p className="-mt-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]" role="status">
           {olderError || 'Loading older won and lost leads for this period…'}
         </p>
       )}
-      {period !== 'all' && (
+      {period !== 'all' && !customError && (
         <p className="-mt-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
-          {period === 'month' || period === '30d' ? 'Activity counts cover up to the last 90 days. ' : ''}
-          Leads are counted in the period they arrived.
+          {label}
+          {compareLabel ? `, compared with ${compareLabel}` : ''}. Leads are counted in the period they arrived; activity counts
+          cover the last 90 days.
         </p>
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <Tile label="New leads" value={String(total)} />
-        <Tile label="Won" value={String(won)} note={total ? `${Math.round((won / total) * 100)}% of new leads` : undefined} />
-        <Tile label="Median first response" value={formatMinutes(report.response.medianMinutes)} note={`${report.response.notContacted} not contacted yet`} />
-        <Tile label="Activities logged" value={report.activities.toLocaleString('en-US')} />
-        <Tile label="Commission earned" value={formatMoney(report.money.earnedCommission)} note={`${report.money.completedDeals} completed deal${report.money.completedDeals === 1 ? '' : 's'}`} />
+        <Tile label="New leads" value={String(total)} change={changes?.leads} compareLabel={compareLabel} />
+        <Tile label="Won" value={String(won)} note={total ? `${Math.round((won / total) * 100)}% of new leads` : undefined} change={changes?.won} compareLabel={compareLabel} />
+        <Tile label="Median first response" value={formatMinutes(report.response.medianMinutes)} note={`${report.response.notContacted} not contacted yet`} change={changes?.response} compareLabel={compareLabel} />
+        <Tile label="Activities logged" value={report.activities.toLocaleString('en-US')} change={changes?.activities} compareLabel={compareLabel} />
+        <Tile label="Commission earned" value={formatMoney(report.money.earnedCommission)} note={`${report.money.completedDeals} completed deal${report.money.completedDeals === 1 ? '' : 's'}`} change={changes?.earned} compareLabel={compareLabel} />
         <Tile label="Commission in pipeline" value={formatMoney(report.money.pipelineCommission)} note={`${report.money.openDeals} open deal${report.money.openDeals === 1 ? '' : 's'}`} />
       </div>
 
@@ -296,12 +427,35 @@ function StageTimeSection({
   )
 }
 
-function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
+function Tile({
+  label,
+  value,
+  note,
+  change,
+  compareLabel,
+}: {
+  label: string
+  value: string
+  note?: string
+  /** Against the previous period ("▲ 18%"), when there is one. */
+  change?: Change | null
+  compareLabel?: string
+}) {
+  const tone = !change || change.good === null ? '!text-[var(--ui-muted)]' : change.good ? '!text-[var(--tone-green-fg)]' : '!text-[var(--tone-red-fg)]'
   return (
     <article className="flex flex-col gap-1 rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-3.5">
       <span className="text-[length:calc(11px*var(--text-scale))] font-semibold !text-[var(--ui-muted)]">{label}</span>
       <strong className="text-xl font-semibold">{value}</strong>
       {note && <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{note}</small>}
+      {change && (
+        <small
+          className={`report-change text-[length:calc(11px*var(--text-scale))] font-semibold ${tone}`}
+          aria-label={`${change.words} compared with ${compareLabel}`}
+          title={`Compared with ${compareLabel}`}
+        >
+          {change.text} <span className="font-normal !text-[var(--ui-muted)]">vs before</span>
+        </small>
+      )}
     </article>
   )
 }

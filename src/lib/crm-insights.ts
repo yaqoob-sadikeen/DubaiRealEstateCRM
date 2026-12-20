@@ -351,6 +351,8 @@ export type CalendarItem = {
   dayKey: string
   done?: boolean
   leadId?: string | number | null
+  /** Whose it is: the lead's owner, the task's assignee or the viewing's agent. */
+  ownerId?: string | number | null
 }
 
 /** Follow-ups and tasks as dated calendar entries. */
@@ -366,6 +368,7 @@ export function calendarItems(leads: Lead[], tasks: TaskItem[], viewings: Viewin
       at: lead.nextFollowUpISO,
       dayKey: dubaiDayKey(new Date(lead.nextFollowUpISO)),
       leadId: lead.id,
+      ownerId: lead.agentId ?? null,
     })
   }
   for (const task of tasks) {
@@ -379,6 +382,7 @@ export function calendarItems(leads: Lead[], tasks: TaskItem[], viewings: Viewin
       dayKey: dubaiDayKey(new Date(task.dueAt)),
       done: task.done,
       leadId: task.leadId,
+      ownerId: task.assigneeId ?? null,
     })
   }
   for (const viewing of viewings) {
@@ -392,6 +396,7 @@ export function calendarItems(leads: Lead[], tasks: TaskItem[], viewings: Viewin
       dayKey: dubaiDayKey(new Date(viewing.scheduledAt)),
       done: viewing.status !== 'scheduled',
       leadId: viewing.leadId,
+      ownerId: viewing.agentId || null,
     })
   }
   return items.sort((a, b) => a.at.localeCompare(b.at))

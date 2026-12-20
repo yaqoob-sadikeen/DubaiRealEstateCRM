@@ -110,7 +110,26 @@ async function passTwoStep(page, email, ready = '.sidebar, .m-bottom-nav') {
   }
 }
 
+/**
+ * Accepts the app's "Are you sure?" dialog (src/components/confirm.tsx) whenever it
+ * opens on this page, as page.on('dialog', (d) => d.accept()) did for the browser's
+ * confirm box. Works on the current page and after reloads.
+ */
+async function autoConfirm(page) {
+  const install = () => {
+    if (window.__autoConfirm) return
+    window.__autoConfirm = true
+    new MutationObserver(() => {
+      const ok = document.querySelector('[data-confirm-dialog] [data-confirm-ok]')
+      if (ok) ok.click()
+    }).observe(document, { childList: true, subtree: true })
+  }
+  await page.addInitScript(install)
+  await page.evaluate(install).catch(() => {})
+}
+
 module.exports = {
+  autoConfirm,
   BASE,
   OUTPUT_DIR,
   launchBrowser,

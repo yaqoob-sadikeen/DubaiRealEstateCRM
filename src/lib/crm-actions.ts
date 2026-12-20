@@ -15,6 +15,7 @@ import * as complianceServer from '@/app/(frontend)/compliance-actions'
 import * as dealServer from '@/app/(frontend)/deal-actions'
 import * as emailServer from '@/app/(frontend)/email-actions'
 import * as exportServer from '@/app/(frontend)/export-actions'
+import * as reportServer from '@/app/(frontend)/report-actions'
 import * as portalServer from '@/app/(frontend)/portal-actions'
 import * as profileServer from '@/app/(frontend)/profile-actions'
 import * as propertyServer from '@/app/(frontend)/property-actions'
@@ -662,6 +663,12 @@ export const seedDemoDeals = (deals: DealItem[]) => {
 }
 
 // The accountant's export, built in the browser from the demo deals.
+/** Reports downloads are noted in the audit log; demo logins have none. */
+export const recordReportExportAction: typeof reportServer.recordReportExportAction = async (periodLabel, format) => {
+  if (!demoMode) return reportServer.recordReportExportAction(periodLabel, format)
+  return { ok: true, data: undefined }
+}
+
 export const accountingExportAction: typeof exportServer.accountingExportAction = async (periodValue) => {
   if (!demoMode) return exportServer.accountingExportAction(periodValue)
   const period = parsePeriod(periodValue)

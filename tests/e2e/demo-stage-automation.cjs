@@ -217,6 +217,7 @@ const openSettings = (page) => page.locator('.sidebar').getByRole('button', { na
   await phone.getByRole('button', { name: 'More' }).click()
   await phone.locator('.m-more-group button', { hasText: 'Automatic stages' }).click()
   const phoneRules = phone.getByRole('region', { name: 'Automatic stage changes' })
+  await phoneRules.getByRole('switch').first().waitFor()
   check('phone: Automatic stages page lists the rules', (await phoneRules.getByRole('switch').count()) === 5)
   await phone.getByRole('button', { name: 'Back' }).click()
   await phone.locator('.m-bottom-nav button', { hasText: 'Tasks' }).click()

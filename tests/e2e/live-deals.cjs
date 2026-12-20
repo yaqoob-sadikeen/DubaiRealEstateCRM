@@ -2,7 +2,7 @@
 // flag, reports, property photos, "add to calendar" and offline mode, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -179,7 +179,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const manager = await mctx.newPage()
   watch(manager)
-  manager.on('dialog', (dialog) => dialog.accept())
+  await autoConfirm(manager)
   await signIn(manager, 'managera')
   await manager.waitForSelector('.sidebar', { timeout: 30000 })
   await manager.locator('.sidebar nav button', { hasText: 'Deals' }).click()

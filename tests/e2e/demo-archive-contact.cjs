@@ -1,6 +1,6 @@
 // Archived leads (see them, Restore) and the Call / WhatsApp buttons on a lead's
 // page, on desktop and phone, in the browser-only demo.
-const { BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
 const OUT = OUTPUT_DIR
 const results = []
 const check = (name, ok, detail = '') => {
@@ -106,7 +106,7 @@ const inside = (outer, inner) =>
     await page.getByRole('dialog').filter({ hasText: /WhatsApp/ }).first().getByRole('button', { name: 'Close', exact: true }).click()
   }
 
-  page.once('dialog', (d) => d.accept())
+  await autoConfirm(page)
   await page.locator('.danger-zone').getByRole('button', { name: 'Archive lead' }).click()
   await page.locator('.leads-table').waitFor()
   check('archive: the lead leaves the list', (await page.locator('.leads-table tbody tr', { hasText: name }).count()) === 0)
@@ -196,7 +196,7 @@ const inside = (outer, inner) =>
   await m.evaluate(() => (document.documentElement.dataset.mobileTheme = 'light'))
 
   // Archive on the phone, then restore from More → Archived leads.
-  m.once('dialog', (d) => d.accept())
+  await autoConfirm(m)
   await m.getByRole('button', { name: 'Archive lead' }).click()
   await m.locator('.m-toast', { hasText: `${mName} archived` }).waitFor({ timeout: 10000 })
   await m.locator('.m-bottom-nav button', { hasText: 'More' }).click()

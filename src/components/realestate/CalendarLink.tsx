@@ -6,6 +6,7 @@ import { calendarLinkStatusAction, createCalendarLinkAction, revokeCalendarLinkA
 import { formatRelative } from '@/lib/dubai-time'
 import { btn, ErrorText } from './ui'
 import { ListSkeleton } from '../Skeleton'
+import { confirmAction } from '@/components/confirm'
 
 /**
  * Settings → Calendar (desktop and phone): a private link that Google, Apple or
@@ -25,7 +26,7 @@ export function CalendarLink({ demo = false }: { demo?: boolean }) {
   }, [demo])
 
   const make = async () => {
-    if (status?.active && !window.confirm('Make a new link? The old one stops working, so calendars using it stop updating.')) return
+    if (status?.active && !(await confirmAction({ title: 'Make a new calendar link?', message: 'The old one stops working, so calendars using it stop updating.', confirmLabel: 'Make new link', danger: true }))) return
     setBusy(true)
     setError('')
     const result = await createCalendarLinkAction()
@@ -35,7 +36,7 @@ export function CalendarLink({ demo = false }: { demo?: boolean }) {
     setStatus({ active: true, createdAt: new Date().toISOString(), lastReadAt: null })
   }
   const turnOff = async () => {
-    if (!window.confirm('Turn off your calendar link? Viewings stop appearing in calendars that use it.')) return
+    if (!(await confirmAction({ title: 'Turn off your calendar link?', message: 'Viewings stop appearing in calendars that use it.', confirmLabel: 'Turn off', danger: true }))) return
     setBusy(true)
     const result = await revokeCalendarLinkAction()
     setBusy(false)

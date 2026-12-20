@@ -29,6 +29,7 @@ import { brochureFileName } from '@/lib/brochure'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
 import { CalculatorIcon, MortgageCalculator } from './MortgageCalculator'
 import { WhatsAppComposer } from './WhatsAppComposer'
+import { confirmAction } from '@/components/confirm'
 
 const STATUS_TONE: Record<PropertyStatus, 'green' | 'amber' | 'red' | 'neutral'> = {
   available: 'green',
@@ -828,7 +829,7 @@ export function PropertyForm({
             <button
               className={`${btn.danger} mr-auto`}
               onClick={async () => {
-                if (!window.confirm(`Delete ${property.title}?`)) return
+                if (!(await confirmAction({ title: `Delete ${property.title}?`, message: 'This can’t be undone.', confirmLabel: 'Delete property', danger: true }))) return
                 const result = await deletePropertyAction(property.id)
                 if (!result.ok) return setError(result.error)
                 onDeleted(property.id)
@@ -1043,7 +1044,7 @@ function PhotoGallery({
             <button
               className={btn.small}
               onClick={async () => {
-                if (!window.confirm('Remove this photo?')) return
+                if (!(await confirmAction({ title: 'Remove this photo?', confirmLabel: 'Remove photo', danger: true }))) return
                 const result = await deletePropertyPhotoAction(current.id)
                 if (!result.ok) return setError(result.error)
                 onChanged(result.data)

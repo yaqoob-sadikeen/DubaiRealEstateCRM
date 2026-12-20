@@ -7,6 +7,7 @@ import type { DealItem } from '@/lib/crm-types'
 import { agentCommission, agentOwed, agentPaid, agentPayable, payoutLimit, payoutsByAgent, payoutStatement } from '@/lib/deals'
 import { dubaiDayKey, isoFromDubai } from '@/lib/dubai-time'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
+import { confirmAction } from '@/components/confirm'
 
 const aed = (value: number) => `AED ${value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
 const dateOnly = (iso: string) =>
@@ -111,7 +112,7 @@ export function DealPayouts({
                   className={btn.small}
                   aria-label={`Remove the payout of ${aed(payout.amountAED)}`}
                   onClick={async () => {
-                    if (!window.confirm(`Remove the payout of ${aed(payout.amountAED)}? Only do this if it was recorded by mistake.`)) return
+                    if (!(await confirmAction({ title: `Remove the payout of ${aed(payout.amountAED)}?`, message: 'Only do this if it was recorded by mistake.', confirmLabel: 'Remove payout', danger: true }))) return
                     const result = await deletePayoutAction(deal.id, payout.id)
                     if (!result.ok) return setError(result.error)
                     onChanged(result.data)
