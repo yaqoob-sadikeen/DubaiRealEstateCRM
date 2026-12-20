@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { btn, ErrorText } from './ui'
+import { confirmAction } from '@/components/confirm'
 
 /**
  * Settings → Security for admins (desktop and phone): two-step sign-in is
@@ -14,7 +15,7 @@ export function TwoStepSettings({ demo = false }: { demo?: boolean }) {
   const [error, setError] = useState('')
 
   const renew = async () => {
-    if (!window.confirm('Make new recovery codes? Your old ones stop working.')) return
+    if (!(await confirmAction({ title: 'Make new recovery codes?', message: 'Your old ones stop working.', confirmLabel: 'Make new codes', danger: true }))) return
     setBusy(true)
     setError('')
     const response = await fetch('/api/app-auth/mfa', {

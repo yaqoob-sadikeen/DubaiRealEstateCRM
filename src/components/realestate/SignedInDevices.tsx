@@ -6,6 +6,7 @@ import { endOtherSessionsAction, endSessionAction, listSessionsAction, signOutEv
 import { formatRelative } from '@/lib/dubai-time'
 import { btn, ErrorText, Pill } from './ui'
 import { ListSkeleton } from '../Skeleton'
+import { confirmAction } from '@/components/confirm'
 
 /** "just now", "3 hours ago", … to sit mid-sentence. */
 const ago = (iso: string) => formatRelative(iso).replace(/^Just now$/, 'just now')
@@ -44,7 +45,7 @@ export function SignedInDevices({ demo = false, highlight = null }: { demo?: boo
   }, [demo])
 
   const endOne = async (device: SignedInDevice) => {
-    if (!window.confirm(`Sign out ${device.device}? It will need to sign in again.`)) return
+    if (!(await confirmAction({ title: `Sign out ${device.device}?`, message: 'It will need to sign in again.', confirmLabel: 'Sign out', danger: true }))) return
     setBusy(device.id)
     setError('')
     setNotice('')
@@ -55,7 +56,7 @@ export function SignedInDevices({ demo = false, highlight = null }: { demo?: boo
     setNotice(`${device.device} signed out.`)
   }
   const endOthers = async () => {
-    if (!window.confirm('Sign out every other device? They will need to sign in again.')) return
+    if (!(await confirmAction({ title: 'Sign out every other device?', message: 'They will need to sign in again.', confirmLabel: 'Sign out others', danger: true }))) return
     setBusy('others')
     setError('')
     setNotice('')
@@ -166,7 +167,7 @@ export function SignOutEverywhere({
         className={className}
         disabled={busy}
         onClick={async () => {
-          if (!window.confirm(`Sign ${name} out on every device? Their notifications stop too, until they sign in again.`)) return
+          if (!(await confirmAction({ title: `Sign ${name} out on every device?`, message: 'Their notifications stop too, until they sign in again.', confirmLabel: 'Sign out', danger: true }))) return
           setBusy(true)
           const result = await signOutEverywhereAction(String(memberId))
           setBusy(false)

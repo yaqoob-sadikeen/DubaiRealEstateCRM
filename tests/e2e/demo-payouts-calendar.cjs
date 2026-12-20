@@ -2,7 +2,7 @@
 // closing on an outside click, the calendar link settings and the two-step
 // settings, on desktop and phone, in the browser-only demo. (Older closed leads,
 // real calendar links and two-step codes need a server: live-extras.cjs.)
-const { BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser } = require('./lib.cjs')
 const OUT = OUTPUT_DIR
 const results = []
 const check = (name, ok, detail = '') => {
@@ -61,7 +61,7 @@ const dubaiMonth = (iso) =>
   const bulk = page.locator('.bulkbar')
   check('bulk bar: Archive button', await bulk.getByRole('button', { name: 'Archive' }).isVisible())
   await bulk.screenshot({ path: `${OUT}/bulk-archive-bar.png` })
-  page.once('dialog', (d) => d.accept())
+  await autoConfirm(page)
   await bulk.getByRole('button', { name: 'Archive' }).click()
   await page.locator('.bulkbar').waitFor({ state: 'detached', timeout: 10000 })
   const gone = await Promise.all(names.map((name) => page.locator('.leads-table tbody tr', { hasText: name }).count()))
@@ -118,7 +118,7 @@ const dubaiMonth = (iso) =>
   check('record payout: listed on the deal', (await payouts.innerText()).includes('TRF-9001'))
   check('record payout: nothing owed now', !(await payouts.innerText()).includes('owed AED'))
   await dealDialog.screenshot({ path: `${OUT}/deal-payouts.png` })
-  page.once('dialog', (d) => d.accept())
+  await autoConfirm(page)
   await dealDialog.getByRole('button', { name: 'Delete', exact: true }).click()
   check('deal with payouts cannot be deleted', (await dealDialog.getByRole('alert').innerText()).includes('Cancel the deal'))
   await dealDialog.getByRole('button', { name: 'Close', exact: true }).last().click()

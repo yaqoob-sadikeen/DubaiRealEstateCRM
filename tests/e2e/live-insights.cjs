@@ -3,7 +3,7 @@
 // as duplicates of each other. Needs fixtures (live-fixtures.cjs setup).
 //   node --env-file=.env.local <this file>
 const { randomUUID } = require('node:crypto')
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -56,6 +56,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     watch(page)
     await signIn(page, 'managera', '.sidebar')
     await page.locator('.sidebar nav button', { hasText: 'Leads' }).click()
+    await page.locator('.leads-table tbody tr .lead-score').first().waitFor()
     check('leads list shows a score for each open lead', (await page.locator('.leads-table tbody tr .lead-score').count()) >= 3)
     await page.locator('.leads-table tbody tr', { hasText: 'Test Lead A1' }).first().click()
     const dupes = page.getByRole('region', { name: 'Possible duplicates' })
@@ -120,7 +121,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     // ===================== Manager: archived leads and Restore =====================
     await page.locator('.sidebar nav button', { hasText: 'Leads' }).click()
     await page.locator('.leads-table tbody tr', { hasText: 'Test Lead A1' }).first().click()
-    page.once('dialog', (d) => d.accept())
+    await autoConfirm(page)
     await page.locator('.danger-zone').getByRole('button', { name: 'Archive lead' }).click()
     const gone = await poll('SELECT archived_at FROM leads WHERE id = ?', [keep.id], (r) => r && r.archived_at)
     check('archive: saved', Boolean(gone && gone.archived_at))

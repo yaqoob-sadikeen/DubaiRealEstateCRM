@@ -186,9 +186,27 @@ Figma Make; do not reintroduce either.
   KYC, reports, WhatsApp composer, duplicate warning and admin settings, shared
   by desktop and mobile. Charts use one hue (`--ui-chart`) with values labelled. Wrap new
   shared UI in `ui-scope` and use the `--ui-*` colour tokens so it follows the theme.
-- `src/components/CRMApp.tsx` (desktop) and `src/mobile/` (mobile) – the UI.
-  `src/lib/crm-actions.ts` wraps the Server Actions so demo logins stay in the
-  browser.
+- `src/components/CRMApp.tsx` holds the app's state and picks the desktop or phone UI. Desktop
+  screens live one per file in `src/components/desktop/` (`shared.tsx` for small shared pieces,
+  `Shell.tsx` sidebar/top bar, `Dashboard`, `LeadsPage`, `LeadDetail`, `CalendarPage`, ...); the
+  phone app is `src/mobile/MobileApp.tsx` with its screens beside it (`parts.tsx`, `MobileHome`,
+  `MobileLeads`, `MobileLeadDetail`, `MobileSheets`, `MobileFeaturePage` for the More pages, ...).
+  Screens load with `next/dynamic` when first opened (a computer never downloads the phone app and
+  vice versa), and `preloadScreens` in CRMApp fetches the rest once signed in so offline mode has
+  them: add a new screen to both. `src/lib/crm-actions.ts` wraps the Server Actions so demo logins
+  stay in the browser.
+- "Are you sure?" questions use `confirmAction()` (`src/components/confirm.tsx`, an in-app dialog
+  that follows the theme on desktop and phone); never `window.confirm`/`alert`. Browser tests accept
+  it with `autoConfirm(page)` from tests/e2e/lib.cjs.
+- Desktop dashboard: My day and Hot leads (`src/components/desktop/MyDay.tsx`, the same `buildMyDay`
+  and lead scores as the phone). Desktop Calendar page: a Monday–Sunday week of viewings, tasks and
+  follow-ups (`src/lib/week-view.ts`, pure, from `calendarItems`; Mine/Everyone for managers and the
+  admin).
+- Reports: fixed periods or custom dates (`periodRange`), each headline figure compared with the
+  period before (`previousRange`, `compareFigures` in `src/lib/reports.ts`), Download Excel
+  (`src/lib/report-export.ts`, built in the browser from the figures on screen: totals only, never
+  client details) and Print or save as PDF (desktop). Each download is audited (`export.report`,
+  `report-actions.ts`).
 
 ## Roles
 

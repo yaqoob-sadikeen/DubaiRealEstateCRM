@@ -36,6 +36,7 @@ import { AccountsExport } from './AccountsExport'
 import { DealPayouts, PayoutsPanel } from './Payouts'
 import { CalculatorIcon, MortgageCalculator } from './MortgageCalculator'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
+import { confirmAction } from '@/components/confirm'
 
 const STAGE_TONE: Record<DealStage, 'blue' | 'amber' | 'green' | 'neutral'> = {
   reserved: 'blue',
@@ -280,7 +281,7 @@ export function DealDetail({
               <button
                 className={`${btn.danger} mr-auto`}
                 onClick={async () => {
-                  if (!window.confirm(`Delete the deal ${deal.title}? Its payment schedule goes too.`)) return
+                  if (!(await confirmAction({ title: `Delete the deal ${deal.title}?`, message: 'Its payment schedule goes too.', confirmLabel: 'Delete deal', danger: true }))) return
                   const result = await deleteDealAction(deal.id)
                   if (!result.ok) return setError(result.error)
                   setDeals((items) => items.filter((item) => item.id !== deal.id))

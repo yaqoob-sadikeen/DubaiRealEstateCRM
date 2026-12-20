@@ -2,7 +2,7 @@
 // templates, duplicate warnings, lead routing and the inbound-lead API, on desktop
 // and mobile, checked against MySQL. Needs fixtures from live-fixtures.cjs (setup).
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const path = require('path')
 
@@ -49,7 +49,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     // ============================ DESKTOP (admin) ============================
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
     watch(page)
-    page.on('dialog', (dialog) => dialog.accept())
+    await autoConfirm(page)
     // Record WhatsApp links instead of opening wa.me.
     await page.addInitScript(() => {
       window.__opened = []

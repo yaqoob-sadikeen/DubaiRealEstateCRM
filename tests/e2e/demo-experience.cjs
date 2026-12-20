@@ -172,6 +172,7 @@ const px = (value) => Number.parseFloat(value)
   await login(agent, 'Agent')
   await agent.waitForSelector('.sidebar')
   await agent.locator('.sidebar nav').getByRole('button', { name: 'Tasks' }).click()
+  await agent.locator('.task-group').first().waitFor()
   const move = agent.getByRole('button', { name: /^Move .* to tomorrow$/ })
   if (await move.count()) {
     const overdueBefore = Number(await agent.locator('.task-group').first().locator('.task-group-head span').first().innerText())
@@ -201,9 +202,13 @@ const px = (value) => Number.parseFloat(value)
       window.scrollTo(0, 0)
       fire('touchstart', [at(120)])
       fire('touchmove', [at(320)])
-      await new Promise((resolve) => setTimeout(resolve, 80))
+      // The bar grows with a short animation: wait for it (up to a second).
       const ptr = document.querySelector('.m-ptr')
-      const height = ptr ? ptr.getBoundingClientRect().height : 0
+      let height = 0
+      for (let i = 0; i < 20 && height < 64; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        height = ptr ? ptr.getBoundingClientRect().height : 0
+      }
       const label = ptr ? ptr.textContent : ''
       fire('touchend', [])
       return { height, label }
@@ -259,6 +264,25 @@ const px = (value) => Number.parseFloat(value)
   await adminPhone.getByRole('button', { name: /System health/ }).click()
   await adminPhone.getByText('Demo login').waitFor()
   check('phone admin: System health opens', true)
+  // Deals has wide commission tables: they scroll in their own box, the page never slides sideways.
+  await adminPhone.getByRole('button', { name: 'Back' }).click()
+  await adminPhone.locator('.m-more-page').getByRole('button', { name: 'Deals' }).click()
+  await adminPhone.getByRole('button', { name: 'Export for accountant' }).waitFor()
+  const sideways = await adminPhone.evaluate(() => {
+    window.scrollBy(120, 0)
+    const html = getComputedStyle(document.documentElement)
+    return {
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      scrollX: window.scrollX,
+      bounce: html.overscrollBehaviorX,
+      clip: getComputedStyle(document.querySelector('.mobile-app')).overflowX,
+    }
+  })
+  check(
+    'phone admin: Deals page cannot be dragged sideways',
+    sideways.overflow <= 1 && sideways.scrollX === 0 && sideways.bounce === 'none' && sideways.clip === 'clip',
+    JSON.stringify(sideways),
+  )
   await adminPhoneCtx.close()
 
   await browser.close()

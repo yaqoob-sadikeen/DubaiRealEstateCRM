@@ -89,9 +89,11 @@ function lowContrast() {
     await page.goto(BASE, { waitUntil: 'networkidle' })
     await page.getByRole('button', { name: /^Admin/ }).click()
     await page.waitForSelector('.sidebar')
-    const screens = ['Dashboard', 'Leads', 'Pipeline', 'Deals', 'Properties', 'Tasks', 'Reports', 'Team', 'Settings']
+    const screens = ['Dashboard', 'Leads', 'Pipeline', 'Deals', 'Properties', 'Tasks', 'Calendar', 'Reports', 'Team', 'Settings']
     for (const label of screens) {
       await page.locator('.sidebar nav button', { hasText: label }).first().click()
+      // Screens load their code on first visit: wait for the page, not its placeholder.
+      await page.waitForFunction(() => !document.querySelector('[aria-label="Loading page"]'), null, { timeout: 15000 }).catch(() => {})
       await page.waitForTimeout(400)
       const bad = await page.evaluate(lowContrast)
       check(`${scheme}: ${label} text is readable`, bad.length === 0, bad.slice(0, 5).join(' | '))

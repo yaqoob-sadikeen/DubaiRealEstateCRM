@@ -57,6 +57,7 @@ const swipe = async (card, dx) => {
   )
 
   await page.locator('.sidebar nav button', { hasText: 'Leads' }).click()
+  await page.locator('.saved-tabs button').first().waitFor()
   const tabs = await page.locator('.saved-tabs button').allInnerTexts()
   check('leads page has no "Unassigned" tab', tabs.length > 0 && !tabs.some((t) => /Unassigned/i.test(t)), tabs.join(' | '))
 

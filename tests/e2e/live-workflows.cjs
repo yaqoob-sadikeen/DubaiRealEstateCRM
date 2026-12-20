@@ -1,7 +1,7 @@
 // Phase 0 end-to-end test: every fix, on desktop and mobile, checked against MySQL.
 // Needs fixtures from mysql-fixtures.cjs (setup). Run from the project folder:
 //   node --env-file=.env.local <this file>
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 const fs = require('fs')
 const path = require('path')
@@ -81,7 +81,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const visibleLeadCount = (await all('SELECT id FROM leads WHERE archived_at IS NULL')).length
   check('dashboard "new this week" matches the database', newThisWeek === visibleLeadCount, `${newThisWeek} vs ${visibleLeadCount}`)
   check('dashboard has no hard-coded sample numbers', !/AED 18\.4M|\+12%|May 20/.test(await page.locator('.content').innerText()), statText)
-  check('follow-ups list shows the overdue lead', (await page.locator('.followup-list').innerText()).includes(overdueLead))
+  const myDay = page.getByRole('region', { name: 'My day' })
+  const everyone = myDay.getByRole('radio', { name: 'Everyone' })
+  if (await everyone.count()) await everyone.click()
+  check('My day lists the overdue lead under Overdue', (await myDay.locator('[data-group="overdue"]').innerText()).includes(overdueLead))
   check('sidebar has no fake "More" page or help box', !(await page.locator('.sidebar').innerText()).match(/\bMore\b|Need help/))
 
   // Notifications are real and open the lead.
@@ -201,7 +204,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   check('reopen clears the lost reason', reopened && reopened.lost_reason === null, JSON.stringify(reopened))
 
   // Archive.
-  page.once('dialog', (d) => d.accept())
+  await autoConfirm(page)
   await page.locator('.danger-zone').getByRole('button', { name: 'Archive lead' }).click()
   const archived = await poll("SELECT archived_at FROM leads WHERE name = 'Phase0 Lead'", [], (r) => r && r.archived_at)
   check('archive is saved', Boolean(archived && archived.archived_at))
@@ -432,8 +435,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   await demo.getByRole('button', { name: /^Admin/ }).click()
   await demo.waitForSelector('.sidebar')
   check('demo mode banner is shown', (await demo.locator('.app-main').innerText()).includes('Demo mode'))
-  check('demo dashboard has follow-ups (dates relative to today)', (await demo.locator('.followup-list .followup-row').count()) > 0)
-  await demo.locator('.followup-list .followup-row').first().locator('button').first().click()
+  const demoDay = demo.getByRole('region', { name: 'My day' })
+  await demoDay.getByRole('radio', { name: 'Everyone' }).click()
+  const demoRows = demoDay.locator('.dash-day__row[data-kind="followup"] .dash-day__main')
+  check('demo dashboard has follow-ups (dates relative to today)', (await demoRows.count()) > 0)
+  await demoRows.first().click()
   await demo.waitForSelector('.detail-header')
   await demo.locator('textarea[placeholder^="What happened"]').fill('Demo activity once')
   await demo.getByRole('button', { name: 'Add activity' }).click()

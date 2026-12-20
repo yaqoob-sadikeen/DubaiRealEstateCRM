@@ -5,7 +5,7 @@
 //   node --env-file=.env.local <this file>
 const fs = require('fs')
 const { randomUUID } = require('node:crypto')
-const { BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
+const { autoConfirm, BASE, OUTPUT_DIR, launchBrowser, assertLocalDatabase, connectDb, passTwoStep } = require('./lib.cjs')
 assertLocalDatabase()
 
 const DOMAIN = 'svish-test.example.com'
@@ -104,7 +104,7 @@ const works = async (cookie) => {
     const listed = await devices.locator('li').allInnerTexts()
     check('security: lists this device first, then the phone', listed.length === 2 && listed[0].includes('This device') && listed[1].includes('Safari on iPhone'), listed.join(' | '))
     await page.screenshot({ path: `${OUTPUT_DIR}/live-signed-in-devices.png` })
-    page.once('dialog', (d) => d.accept())
+    await autoConfirm(page)
     await devices.getByRole('button', { name: 'Sign out all other devices' }).click()
     await devices.getByRole('status').waitFor()
     check('security: other devices signed out', (await devices.getByRole('status').innerText()).includes('Signed out 1 other device'))
@@ -159,7 +159,7 @@ const works = async (cookie) => {
     check('admin: Settings → Email shows the connection (not connected here)', (await sending.innerText()).includes('Not connected'))
     await admin.locator('.sidebar nav button', { hasText: 'Team' }).click()
     await admin.locator('.team-card[data-member="Test managerA"]').getByRole('button', { name: /View profile/ }).click()
-    admin.once('dialog', (d) => d.accept())
+    await autoConfirm(admin)
     await admin.getByRole('button', { name: 'Sign out everywhere' }).click()
     const done = admin.getByRole('status').filter({ hasText: 'signed out everywhere' })
     await done.waitFor({ timeout: 10000 })

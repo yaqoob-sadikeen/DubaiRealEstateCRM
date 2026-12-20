@@ -21,6 +21,7 @@ import { feedPath, type Portal } from '@/lib/portal-feed'
 import { PLACEHOLDERS } from '@/lib/templates'
 import { btn, ErrorText, Field, inputClass, Pill } from './ui'
 import { ListSkeleton } from '../Skeleton'
+import { confirmAction } from '@/components/confirm'
 
 /** Admin: edit the company's WhatsApp templates. */
 export function TemplatesEditor({
@@ -252,7 +253,7 @@ export function LeadCaptureSettings({
                 <button
                   className={btn.small}
                   onClick={async () => {
-                    if (!window.confirm(`Revoke “${key.name}”? Leads sent with it will be refused.`)) return
+                    if (!(await confirmAction({ title: `Revoke “${key.name}”?`, message: 'Leads sent with it will be refused.', confirmLabel: 'Revoke', danger: true }))) return
                     const result = await revokeIntegrationKeyAction(key.id)
                     if (!result.ok) return setError(result.error)
                     void load()
@@ -297,7 +298,7 @@ export function PortalListingsSettings() {
   }, [load])
 
   const create = async (feed: PortalFeedStatus) => {
-    if (feed.tokenPrefix && !window.confirm(`Make a new ${feed.label} link? The current link stops working, so give the new one to ${feed.label} straight away.`)) return
+    if (feed.tokenPrefix && !(await confirmAction({ title: `Make a new ${feed.label} link?`, message: `The current link stops working, so give the new one to ${feed.label} straight away.`, confirmLabel: 'Make new link', danger: true }))) return
     setError('')
     const result = await createPortalFeedAction(feed.portal)
     if (!result.ok) return setError(result.error)
@@ -329,7 +330,7 @@ export function PortalListingsSettings() {
               <button
                 className={btn.small}
                 onClick={async () => {
-                  if (!window.confirm(`Turn off the ${feed.label} link? ${feed.label} will stop getting updates from the CRM.`)) return
+                  if (!(await confirmAction({ title: `Turn off the ${feed.label} link?`, message: `${feed.label} will stop getting updates from the CRM.`, confirmLabel: 'Turn off', danger: true }))) return
                   const result = await revokePortalFeedAction(feed.portal)
                   if (!result.ok) return setError(result.error)
                   if (fresh?.portal === feed.portal) setFresh(null)
