@@ -67,7 +67,7 @@ export function TargetsPanel({
           <h2 id="targets-title" className="text-sm font-semibold !text-[var(--ui-accent-text)]">
             {role === 'Agent' ? 'Your targets' : 'Targets & leaderboard'}
           </h2>
-          <p className="text-[11px] !text-[var(--ui-muted)]">{monthTitle(month)} · deals and commission booked, viewings done</p>
+          <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{monthTitle(month)} · deals and commission booked, viewings done</p>
         </div>
         {editable.length > 0 && (
           <button className={btn.small} onClick={() => setEditing(true)}>
@@ -123,7 +123,7 @@ function TargetRow({ row, rank, you, compact }: { row: TargetProgress; rank: num
     <li className={`target-row rounded-lg border border-[var(--ui-line)] p-3 ${you ? 'bg-[var(--ui-soft)]' : ''}`} data-user={row.userId}>
       <div className="mb-2 flex items-center gap-2">
         {rank !== null && (
-          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--ui-soft)] text-[11px] font-bold" aria-label={`Rank ${rank}`}>
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--ui-soft)] text-[length:calc(11px*var(--text-scale))] font-bold" aria-label={`Rank ${rank}`}>
             {rank}
           </span>
         )}
@@ -140,7 +140,7 @@ function TargetRow({ row, rank, you, compact }: { row: TargetProgress; rank: num
           const goal = row.target?.[key] ?? 0
           return (
             <div key={key} className="flex flex-col gap-1">
-              <span className="flex justify-between gap-2 text-[11px] !text-[var(--ui-muted)]">
+              <span className="flex justify-between gap-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
                 <span>{label}</span>
                 <span className="font-semibold !text-[var(--ui-text)]">
                   {fmt(key, row.done[key])}
@@ -227,7 +227,7 @@ function TargetsEditor({
             ))}
           </select>
         </label>
-        <p className="text-[11px] !text-[var(--ui-muted)]">Leave 0 for no target. Commission is the company commission in AED.</p>
+        <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">Leave 0 for no target. Commission is the company commission in AED.</p>
         <div className="flex flex-col gap-2">
           {people.map((person) => (
             <fieldset key={person.id} className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--ui-line)] p-3 sm:grid-cols-[1fr_90px_90px_150px] sm:items-end">
@@ -236,7 +236,7 @@ function TargetsEditor({
                 {person.name} <span className="text-xs font-normal !text-[var(--ui-muted)]">{person.role}</span>
               </strong>
               {TARGET_MEASURES.map(({ key, label }) => (
-                <label key={key} className="flex flex-col gap-1 text-[11px] font-semibold">
+                <label key={key} className="flex flex-col gap-1 text-[length:calc(11px*var(--text-scale))] font-semibold">
                   {key === 'commission' ? 'Commission (AED)' : label}
                   <input
                     className={inputClass}

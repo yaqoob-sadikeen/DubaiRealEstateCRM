@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AuditItem } from '@/app/(frontend)/actions'
 import { loadAuditLogAction } from '@/lib/crm-actions'
 import { formatDateTime } from '@/lib/dubai-time'
+import { ListSkeleton } from './Skeleton'
 
 const CATEGORIES: Array<[string, string]> = [
   ['', 'Everything'],
@@ -98,15 +99,15 @@ export function AuditLog() {
               aria-expanded={item.changes ? open === item.id : undefined}
             >
               <span className="min-w-0 flex-1">
-                <strong className="block text-[13px] font-semibold">{item.summary}</strong>
-                <small className="text-[11px] opacity-70">
+                <strong className="block text-[length:calc(13px*var(--text-scale))] font-semibold">{item.summary}</strong>
+                <small className="text-[length:calc(11px*var(--text-scale))] opacity-70">
                   {item.actor} · {formatDateTime(item.at)}
                 </small>
               </span>
-              {item.changes && <span className="text-[11px] font-semibold opacity-70">{open === item.id ? 'Hide' : 'Details'}</span>}
+              {item.changes && <span className="text-[length:calc(11px*var(--text-scale))] font-semibold opacity-70">{open === item.id ? 'Hide' : 'Details'}</span>}
             </button>
             {open === item.id && item.changes && (
-              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-black/5 p-2 text-[12px]">
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-black/5 p-2 text-[length:calc(12px*var(--text-scale))]">
                 {Object.entries(item.changes).map(([field, [before, after]]) => (
                   <div key={field} className="contents">
                     <dt className="font-semibold">{label(field)}</dt>
@@ -120,7 +121,7 @@ export function AuditLog() {
           </li>
         ))}
       </ol>
-      {loading && <p className="text-center text-xs opacity-70">Loading…</p>}
+      {loading && <ListSkeleton rows={5} label="Loading the audit log" />}
       {next && !loading && (
         <button className="self-center rounded-lg border px-4 py-2 text-xs font-semibold" onClick={() => void load(next)}>
           Load more

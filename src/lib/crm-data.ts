@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max, min, ne, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, max, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/mysql-core'
 import { db } from '@/db'
 import {
@@ -11,6 +11,7 @@ import {
   crmTasks,
   deals,
   kycRecords,
+  leadMentions,
   leadProperties,
   leads,
   messageTemplates,
@@ -38,12 +39,17 @@ import type {
   KycCheckKey,
   KycRecord,
   LeadDetailData,
+  MentionItem,
   PropertyItem,
   TeamItem,
   TemplateItem,
   ViewingItem,
 } from '@/lib/crm-types'
 import { emptyKyc, kycComplete } from '@/lib/compliance'
+import { firstContactByLead, lastReplyByLead } from '@/lib/lead-contact-queries'
+import { loadSequence, runsByLead } from '@/lib/follow-up-runner'
+import { mentionExcerpt } from '@/lib/mentions'
+import type { FollowUpSequence } from '@/lib/follow-up-sequence'
 import { DEFAULT_TEMPLATES } from '@/lib/templates'
 import { closedWindowStart } from '@/lib/lead-window'
 import { dubaiDayKey, formatDateTime, formatRelative, isPast } from '@/lib/dubai-time'
@@ -93,6 +99,10 @@ export type CRMInitialData = {
   targets: TargetItem[]
   /** Won/lost leads older than the window (src/lib/lead-window.ts), not loaded up front. */
   olderClosedLeads: number
+  /** Notes in the last two weeks in which a colleague mentioned this person. */
+  mentions: MentionItem[]
+  /** The automatic follow-up steps (Settings → Follow-ups). */
+  followUpSequence: FollowUpSequence
 }
 
 export type AppSession = {
@@ -191,27 +201,6 @@ const lastActivityByLead = db
   .groupBy(activities.leadId)
   .as('last_activity')
 
-/** The first real contact (not a note) per lead, for response-time reports. */
-const firstContactByLead = db
-  .select({ leadId: activities.leadId, first: min(activities.occurredAt).as('first') })
-  .from(activities)
-  .where(ne(activities.type, 'note'))
-  .groupBy(activities.leadId)
-  .as('first_contact')
-
-/** When the client last took part, per lead (for the hot lead score). */
-const lastReplyByLead = db
-  .select({ leadId: activities.leadId, replied: max(activities.occurredAt).as('replied') })
-  .from(activities)
-  .where(
-    sql`(${activities.type} = 'meeting'
-      or (${activities.type} = 'viewing' and ${activities.summary} <> 'Viewing no-show')
-      or (${activities.type} = 'call' and coalesce(${activities.notes}, '') not regexp '^(no answer|call back later|wrong number)')
-      or (${activities.type} = 'whatsapp' and ${activities.summary} like 'WhatsApp from %'))`,
-  )
-  .groupBy(activities.leadId)
-  .as('last_reply')
-
 const asDate = (value: unknown) => (value ? new Date(value as string | Date) : null)
 
 /** Open leads, and leads won or lost recently: what the screens keep in the browser. */
@@ -278,7 +267,7 @@ function staffListScope(user: DbUser): SQL | undefined {
 export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
   const now = new Date()
-  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules, stageHistory, targets, olderCount] = await Promise.all([
+  const [memberRows, leadList, taskRows, dailyRows, propertyList, viewingList, templates, teamList, dealList, stageRules, stageHistory, targets, olderCount, mentions, followUpSequence] = await Promise.all([
     db.select().from(users).where(staffListScope(user)).orderBy(asc(users.name)).limit(500),
     scopedLeads(user, workingSetLeads(now)),
     db
@@ -308,6 +297,8 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     loadStageHistory(user),
     loadTargets(user),
     countScopedLeads(user, olderClosedLeads(now)),
+    loadMentions(user, now),
+    loadSequence(now),
   ])
 
   const openByAgent = new Map<string, number>()
@@ -353,7 +344,37 @@ export async function loadCRMData(user: DbUser): Promise<CRMInitialData> {
     stageHistory,
     targets,
     olderClosedLeads: olderCount,
+    mentions,
+    followUpSequence,
   }
+}
+
+/** Notes in the last 14 days that mention this person, on leads they can still open. */
+export async function loadMentions(user: DbUser, now: Date = new Date()): Promise<MentionItem[]> {
+  const rows = await db
+    .select({
+      id: leadMentions.id,
+      leadId: leadMentions.leadId,
+      leadName: leads.name,
+      by: authorUser.name,
+      notes: activities.notes,
+      at: leadMentions.createdAt,
+    })
+    .from(leadMentions)
+    .innerJoin(activities, eq(activities.id, leadMentions.activityId))
+    .innerJoin(leads, and(eq(leads.id, leadMentions.leadId), isNull(leads.archivedAt), leadScope(user)))
+    .leftJoin(authorUser, eq(authorUser.id, leadMentions.authorId))
+    .where(and(eq(leadMentions.userId, user.id), gte(leadMentions.createdAt, new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000))))
+    .orderBy(desc(leadMentions.createdAt))
+    .limit(50)
+  return rows.map((row) => ({
+    id: row.id,
+    leadId: row.leadId,
+    leadName: row.leadName,
+    by: row.by || 'A former colleague',
+    excerpt: mentionExcerpt(row.notes ?? ''),
+    atISO: row.at.toISOString(),
+  }))
 }
 
 const STAGE_NAMES = new Set(['new', 'contacted', 'qualified', 'viewing', 'negotiation', 'won', 'lost'])
@@ -419,7 +440,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
   if (!lead) return null
 
   const canViewDocuments = user.role === 'admin' || user.role === 'manager'
-  const [activityRows, documentRows, propertyRows, kyc] = await Promise.all([
+  const [activityRows, documentRows, propertyRows, kyc, runs] = await Promise.all([
     db
       .select({
         id: activities.id,
@@ -460,6 +481,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       .where(eq(leadProperties.leadId, lead.id))
       .orderBy(asc(leadProperties.createdAt)),
     loadKyc(lead.id),
+    runsByLead([lead.id]),
   ])
 
   return {
@@ -471,7 +493,11 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
       // No author = an automatic entry: a stage change, a WhatsApp reply or a portal enquiry.
       author:
         row.author ||
-        (row.summary === STAGE_NOTE_SUMMARY ? AUTOMATIC_AUTHOR : row.summary.startsWith('WhatsApp from') ? 'WhatsApp' : 'Lead capture'),
+        (row.summary === STAGE_NOTE_SUMMARY || row.summary.startsWith('Automatic')
+          ? AUTOMATIC_AUTHOR
+          : row.summary.startsWith('WhatsApp from')
+            ? 'WhatsApp'
+            : 'Lead capture'),
     })),
     documents: documentRows.map((row) => ({
       id: row.id,
@@ -490,6 +516,7 @@ export async function loadLeadDetail(user: DbUser, leadId: string): Promise<Lead
     })),
     canViewDocuments,
     kyc,
+    followUps: [...(runs.get(lead.id) ?? [])],
   }
 }
 

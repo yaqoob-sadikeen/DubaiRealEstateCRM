@@ -19,6 +19,8 @@ import {
   protectedDocuments,
   viewings,
   whatsappMessages,
+  leadMentions,
+  followUpRuns,
 } from '@/db/schema'
 import type { Lead, Stage } from '@/data/mockData'
 import { fail, findLeadInScope, NOT_AVAILABLE, SESSION_EXPIRED, throttle, type ActionResult } from '@/lib/action-helpers'
@@ -72,6 +74,9 @@ export async function mergeLeadsAction(keepId: string, duplicateId: string): Pro
       await tx.update(bookingPayments).set(moveWithTeam).where(eq(bookingPayments.leadId, duplicate.id))
       await tx.update(leadProperties).set(move).where(eq(leadProperties.leadId, duplicate.id))
       await tx.update(whatsappMessages).set(moveWithTeam).where(eq(whatsappMessages.leadId, duplicate.id))
+      await tx.update(leadMentions).set(move).where(eq(leadMentions.leadId, duplicate.id))
+      // Automatic follow-ups: the kept lead keeps its own progress; the duplicate's is dropped.
+      await tx.delete(followUpRuns).where(eq(followUpRuns.leadId, duplicate.id))
       // One KYC record per lead: the duplicate's moves only when the kept lead has none
       // (otherwise it stays with the archived duplicate, still on record).
       const [keptKyc] = await tx.select({ id: kycRecords.id }).from(kycRecords).where(eq(kycRecords.leadId, keep.id)).limit(1)

@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { createPendingStaff, findStaffForIdentity, sessionCookieOptions } from '@/lib/app-auth'
 import { audit, requestIp } from '@/lib/audit'
@@ -11,7 +12,10 @@ import {
 import { logError, logWarn } from '@/lib/log'
 import { MFA_COOKIE, mfaRequired } from '@/lib/mfa'
 import { LIMITS, rateLimit, resetRateLimit } from '@/lib/rate-limit'
+import { deviceLabel } from '@/lib/notifications'
+import { publicOrigin } from '@/lib/public-origin'
 import { recordSession } from '@/lib/sessions'
+import { alertNewSignIn, DEVICE_COOKIE, deviceCookieOptions, recogniseDevice } from '@/lib/sign-in-alerts'
 
 const fail = (error: string, status: number, extra: Record<string, unknown> = {}) =>
   NextResponse.json({ ok: false, error, ...extra }, { status })
@@ -132,11 +136,27 @@ export async function POST(request: Request) {
     return fail('Sign-in could not be completed. Please try again.', 401)
   }
   // The cookie only works while this device's row exists (src/lib/sessions.ts).
+  const userAgent = request.headers.get('user-agent') ?? ''
+  const clientIp = ip === 'unknown' ? null : ip
+  let device: { token: string; isNew: boolean; deviceId: string }
+  let sessionId: string
   try {
-    await recordSession(user.id, sessionCookie, request.headers.get('user-agent') ?? '', ip === 'unknown' ? null : ip)
+    device = await recogniseDevice(user.id, (await cookies()).get(DEVICE_COOKIE)?.value, userAgent)
+    sessionId = await recordSession(user.id, sessionCookie, userAgent, clientIp, device)
   } catch (error) {
     logError('signIn.recordSession', error, { userId: user.id })
     return fail('Sign-in is temporarily unavailable (database not reachable).', 503)
+  }
+  if (device.isNew) {
+    // Tell them on their other devices and by email, with a way to sign this one out.
+    alertNewSignIn(user, { id: sessionId, device: deviceLabel(userAgent), at: new Date(), ip: clientIp }, publicOrigin(request))
+    await audit({
+      actor: user,
+      action: 'auth.new_device',
+      entityType: 'user',
+      entityId: user.id,
+      summary: `${user.name} signed in on a new device (${deviceLabel(userAgent)}); they were alerted`,
+    })
   }
 
   resetRateLimit(accountKey)
@@ -153,11 +173,13 @@ export async function POST(request: Request) {
   if (needsCode) {
     const response = NextResponse.json({ ok: true, mfa: user.mfaEnabledAt ? 'verify' : 'setup', name: user.name })
     response.cookies.set(FIREBASE_SESSION_COOKIE, sessionCookie, sessionCookieOptions)
+    response.cookies.set(DEVICE_COOKIE, device.token, deviceCookieOptions)
     response.cookies.delete(MFA_COOKIE)
     return response
   }
   const data = await loadCRMData(user)
   const response = NextResponse.json({ ok: true, data: { session: serializeSession(user), ...data } })
   response.cookies.set(FIREBASE_SESSION_COOKIE, sessionCookie, sessionCookieOptions)
+  response.cookies.set(DEVICE_COOKIE, device.token, deviceCookieOptions)
   return response
 }

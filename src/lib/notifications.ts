@@ -8,12 +8,18 @@
 
 import { dayLabel, dubaiDayKey, dubaiParts, formatClock } from './dubai-time'
 
-export type NotificationKind = 'assignments' | 'reminders' | 'summary' | 'messages'
+export type NotificationKind = 'assignments' | 'reminders' | 'summary' | 'messages' | 'mentions'
 
 /** Which notifications a person wants. Every kind is on unless turned off. */
 export type NotificationPrefs = Record<NotificationKind, boolean>
 
-export const DEFAULT_PREFS: NotificationPrefs = { assignments: true, reminders: true, summary: true, messages: true }
+export const DEFAULT_PREFS: NotificationPrefs = {
+  assignments: true,
+  reminders: true,
+  summary: true,
+  messages: true,
+  mentions: true,
+}
 
 export const NOTIFICATION_OPTIONS: Array<{ key: NotificationKind; label: string; hint: string }> = [
   {
@@ -36,6 +42,11 @@ export const NOTIFICATION_OPTIONS: Array<{ key: NotificationKind; label: string;
     label: 'WhatsApp replies',
     hint: 'When one of your clients replies to a WhatsApp message sent from the CRM (the message itself is not shown on the lock screen).',
   },
+  {
+    key: 'mentions',
+    label: 'Mentions',
+    hint: 'When a colleague mentions you in a note on a lead (“@your name”). The note itself is not shown on the lock screen.',
+  },
 ]
 
 export function resolvePrefs(stored?: Partial<NotificationPrefs> | null): NotificationPrefs {
@@ -44,6 +55,55 @@ export function resolvePrefs(stored?: Partial<NotificationPrefs> | null): Notifi
     if (typeof stored?.[key] === 'boolean') prefs[key] = stored[key]
   }
   return prefs
+}
+
+// --- Quiet hours ---------------------------------------------------------------
+
+/**
+ * No notifications between `from` and `to` (Dubai time; may run past midnight)
+ * or on the days off (0 = Sunday … 6 = Saturday). New leads and security alerts
+ * still come through.
+ */
+export type QuietHours = { on: boolean; from: string; to: string; daysOff: number[] }
+
+export const DEFAULT_QUIET_HOURS: QuietHours = { on: false, from: '22:00', to: '07:00', daysOff: [] }
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** A valid quiet-hours setting from anything stored or sent (falls back to the defaults). */
+export function resolveQuietHours(stored?: unknown): QuietHours {
+  const value = (stored && typeof stored === 'object' ? stored : {}) as Partial<Record<keyof QuietHours, unknown>>
+  const days = Array.isArray(value.daysOff) ? value.daysOff : []
+  return {
+    on: value.on === true,
+    from: typeof value.from === 'string' && CLOCK.test(value.from) ? value.from : DEFAULT_QUIET_HOURS.from,
+    to: typeof value.to === 'string' && CLOCK.test(value.to) ? value.to : DEFAULT_QUIET_HOURS.to,
+    daysOff: [...new Set(days.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6))].sort(),
+  }
+}
+
+/** Day of the week in Dubai (0 = Sunday). */
+export const dubaiWeekday = (now: Date = new Date()) => new Date(`${dubaiParts(now).date}T00:00:00Z`).getUTCDay()
+
+/** Whether this person's notifications are paused right now. */
+export function inQuietHours(stored: unknown, now: Date = new Date()) {
+  const quiet = resolveQuietHours(stored)
+  if (!quiet.on) return false
+  if (quiet.daysOff.includes(dubaiWeekday(now))) return true
+  if (quiet.from === quiet.to) return false
+  const { time } = dubaiParts(now)
+  return quiet.from < quiet.to ? time >= quiet.from && time < quiet.to : time >= quiet.from || time < quiet.to
+}
+
+/** "10:00 PM to 7:00 AM · and all day Friday" for Settings. */
+export function quietHoursLabel(stored: unknown) {
+  const quiet = resolveQuietHours(stored)
+  if (!quiet.on) return 'Off'
+  const hours = quiet.from === quiet.to ? '' : `${formatClock(quiet.from)} to ${formatClock(quiet.to)}`
+  const days = quiet.daysOff.map((day) => WEEKDAYS[day])
+  const off = days.length ? `all day ${days.length > 1 ? `${days.slice(0, -1).join(', ')} and ${days.at(-1)}` : days[0]}` : ''
+  return [hours, off].filter(Boolean).join(' · and ') || 'Off'
 }
 
 // --- Timing ------------------------------------------------------------------
@@ -98,6 +158,9 @@ export type PushPayload = {
 }
 
 export const leadUrl = (leadId: string | number) => `/?lead=${encodeURIComponent(String(leadId))}`
+/** Settings → Security, with one signed-in device picked out ("This wasn't me"). */
+export const securityUrl = (sessionId?: string) =>
+  `/?open=security${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}`
 export const TASKS_URL = '/?page=tasks'
 export const HOME_URL = '/'
 
@@ -156,6 +219,19 @@ export const messages = {
     body: `${lead.name} replied on WhatsApp`,
     url: leadUrl(lead.id),
     tag: `whatsapp-${lead.id}`,
+  }),
+  /** Never includes the note: it would show on the lock screen. */
+  mention: (lead: { id: string; name: string }, by: string): PushPayload => ({
+    title: `${by} mentioned you`,
+    body: `In a note on ${lead.name}`,
+    url: leadUrl(lead.id),
+    tag: `mention-${lead.id}`,
+  }),
+  newSignIn: (session: { id: string; device: string; at: Date }, now: Date = new Date()): PushPayload => ({
+    title: 'New sign-in to your account',
+    body: `${session.device} · ${whenLabel(session.at, now)}. Not you? Tap to sign it out.`,
+    url: securityUrl(session.id),
+    tag: `sign-in-${session.id}`,
   }),
   test: (): PushPayload => ({
     title: 'Notifications are working',
@@ -251,7 +327,7 @@ export function deviceLabel(userAgent: string) {
   return os ? `${browser} on ${os}` : browser
 }
 
-export type OpenTarget = { leadId?: string; page?: 'tasks' | 'leads' }
+export type OpenTarget = { leadId?: string; page?: 'tasks' | 'leads'; security?: { sessionId: string | null } }
 
 /** Reads where a tapped notification should lead ("/?lead=…" or "/?page=tasks"). */
 export function parseOpenTarget(url: string): OpenTarget | null {
@@ -265,5 +341,9 @@ export function parseOpenTarget(url: string): OpenTarget | null {
   if (lead && /^[\w-]{1,64}$/.test(lead)) return { leadId: lead }
   const page = params.get('page')
   if (page === 'tasks' || page === 'leads') return { page }
+  if (params.get('open') === 'security') {
+    const session = params.get('session')
+    return { security: { sessionId: session && /^[\w-]{1,64}$/.test(session) ? session : null } }
+  }
   return null
 }

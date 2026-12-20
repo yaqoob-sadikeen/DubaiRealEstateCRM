@@ -163,7 +163,7 @@ export async function POST(request: Request) {
     })
     const notice = { id, name: values.name, source: values.source }
     if (agent) {
-      pushLater(() => sendPush([agent.id], messages.leadAssigned(notice), { kind: 'assignments' }))
+      pushLater(() => sendPush([agent.id], messages.leadAssigned(notice), { kind: 'assignments', urgent: true }))
     }
     return reply(201, { ok: true, leadId: id, duplicate: false, assignedTo: agent?.name ?? null })
   } catch (error) {

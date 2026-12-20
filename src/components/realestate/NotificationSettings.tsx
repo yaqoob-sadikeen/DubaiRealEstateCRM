@@ -5,13 +5,15 @@ import {
   loadNotificationSettingsAction,
   removePushDeviceAction,
   saveNotificationPrefsAction,
+  saveQuietHoursAction,
   sendTestPushAction,
   type NotificationSettings as Settings,
 } from '@/app/(frontend)/push-actions'
 import { formatRelative } from '@/lib/dubai-time'
-import { NOTIFICATION_OPTIONS, type NotificationKind } from '@/lib/notifications'
+import { NOTIFICATION_OPTIONS, quietHoursLabel, WEEKDAYS, type NotificationKind, type QuietHours } from '@/lib/notifications'
 import { disablePush, enablePush, pushDeviceState, type PushDeviceState } from '@/lib/push-client'
 import { btn, ErrorText, Pill } from './ui'
+import { ListSkeleton } from '../Skeleton'
 
 const STATE_TEXT: Record<PushDeviceState, string> = {
   on: 'This device gets notifications.',
@@ -52,7 +54,7 @@ export function NotificationSettings({ demo = false }: { demo?: boolean }) {
     )
   }
   if (!settings || !device) {
-    return error ? <ErrorText>{error}</ErrorText> : <p className="ui-scope text-sm !text-[var(--ui-muted)]">Loading…</p>
+    return error ? <ErrorText>{error}</ErrorText> : <ListSkeleton rows={4} label="Loading notification settings" />
   }
   if (!settings.available) {
     return (
@@ -154,6 +156,14 @@ export function NotificationSettings({ demo = false }: { demo?: boolean }) {
         ))}
       </fieldset>
 
+      <QuietHoursEditor
+        value={settings.quietHours}
+        onSaved={(quietHours) => {
+          setSettings((current) => (current ? { ...current, quietHours } : current))
+          setStatus('Quiet hours saved.')
+        }}
+      />
+
       <section aria-labelledby="push-devices" className="flex flex-col gap-2">
         <h3 id="push-devices" className="text-sm font-semibold">
           Your devices
@@ -200,5 +210,92 @@ export function NotificationSettings({ demo = false }: { demo?: boolean }) {
       )}
       {error && <ErrorText>{error}</ErrorText>}
     </div>
+  )
+}
+
+/** Quiet hours: no notifications at night or on days off (new leads and security alerts still come). */
+function QuietHoursEditor({ value, onSaved }: { value: QuietHours; onSaved: (quiet: QuietHours) => void }) {
+  const [draft, setDraft] = useState<QuietHours>(value)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const changed = JSON.stringify(draft) !== JSON.stringify(value)
+  const save = async () => {
+    setSaving(true)
+    setError('')
+    const result = await saveQuietHoursAction(draft)
+    setSaving(false)
+    if (!result.ok) return setError(result.error)
+    setDraft(result.data)
+    onSaved(result.data)
+  }
+  const toggleDay = (day: number) =>
+    setDraft((current) => ({
+      ...current,
+      daysOff: current.daysOff.includes(day) ? current.daysOff.filter((item) => item !== day) : [...current.daysOff, day].sort(),
+    }))
+  return (
+    <section aria-labelledby="quiet-hours" className="flex flex-col gap-3">
+      <div>
+        <h3 id="quiet-hours" className="text-sm font-semibold">
+          Quiet hours
+        </h3>
+        <p className="text-xs !text-[var(--ui-muted)]">
+          No notifications at these times or on your days off, on any of your devices (Dubai time). Brand-new leads and
+          security alerts still come through. Now: {quietHoursLabel(value).toLowerCase()}.
+        </p>
+      </div>
+      <label className="flex items-center gap-3 text-sm font-semibold">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-[var(--ui-accent)]"
+          checked={draft.on}
+          onChange={(event) => setDraft({ ...draft, on: event.target.checked })}
+        />
+        Pause notifications at night and on days off
+      </label>
+      {draft.on && (
+        <div className="flex flex-col gap-3 pl-7">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              From
+              <input
+                type="time"
+                aria-label="Quiet from"
+                className="rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-2 py-1"
+                value={draft.from}
+                onChange={(event) => setDraft({ ...draft, from: event.target.value || draft.from })}
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              until
+              <input
+                type="time"
+                aria-label="Quiet until"
+                className="rounded-lg border border-[var(--ui-line)] bg-[var(--ui-surface)] px-2 py-1"
+                value={draft.to}
+                onChange={(event) => setDraft({ ...draft, to: event.target.value || draft.to })}
+              />
+            </label>
+          </div>
+          <fieldset>
+            <legend className="mb-1.5 text-xs font-semibold">Days off (no notifications all day)</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((day, index) => (
+                <label key={day} className={`quiet-day ${draft.daysOff.includes(index) ? 'is-on' : ''}`}>
+                  <input type="checkbox" checked={draft.daysOff.includes(index)} onChange={() => toggleDay(index)} />
+                  {day.slice(0, 3)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <button className={btn.primary} disabled={!changed || saving} onClick={() => void save()}>
+          {saving ? 'Saving…' : 'Save quiet hours'}
+        </button>
+        {error && <ErrorText>{error}</ErrorText>}
+      </div>
+    </section>
   )
 }

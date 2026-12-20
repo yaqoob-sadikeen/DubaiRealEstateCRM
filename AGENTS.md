@@ -135,6 +135,46 @@ Figma Make; do not reintroduce either.
   Signing out ends this device only; Settings → Security lists devices and signs others out; the admin's
   "Sign out everywhere" (Team page) and deactivating someone end all their sessions and delete their
   push subscriptions (`push_subscriptions.session_id` ties a device's notifications to its sign-in).
+- New sign-in alerts (`src/lib/sign-in-alerts.ts`, `known_devices`): each browser gets a long-lived httpOnly
+  `svish-device` cookie (SHA-256 only stored). A sign-in from a browser the person hasn't used (not their very
+  first) sets `user_sessions.new_device`, sends a push (kind `security`, never turned off or paused) and an
+  email linking to `/?open=security&session=<id>`, where "This wasn't me" (`endSessionAction(id, true)`) signs
+  it out and forgets the browser (`auth.not_me` in the audit log).
+- @mentions (`src/lib/mentions.ts` pure, `mention-notify.ts`, `mention-actions.ts`, `lead_mentions`): the server
+  finds "@Full Name" in a saved note itself (`saveActivityAction` → `recordMentions`); only people who can open
+  the lead count (admins, the lead team's manager, the owner). They get a push without the note (kind
+  `mentions`) and a bell alert for 14 days (`CRMInitialData.mentions`). Agents' staff lists hold only
+  themselves, so the note box asks `mentionableAction` who can be mentioned (`use-mentionable.ts`).
+  `NoteInput` is the shared note box (mentions + voice); `NoteText` highlights mentions in timelines.
+- Voice notes (`src/lib/speech.ts`): on-device speech recognition only (`processLocally`, Chrome/Edge 139+);
+  otherwise the button says to use the keyboard's microphone. Never use an online speech service. Needs
+  `microphone=(self)` in the Permissions-Policy (next.config.ts).
+- Quiet hours (`users.quiet_hours`, `inQuietHours` in notifications.ts, Settings → Notifications): `sendPush`
+  skips people in their quiet hours or days off (Dubai time) unless `urgent` (new leads) or kind
+  `security`/`test`; a keyed reminder skipped this way isn't marked sent.
+- Automatic follow-ups (`src/lib/follow-up-sequence.ts` pure, `follow-up-runner.ts`, `follow-up-actions.ts`,
+  `follow_up_runs`, `workspace_settings` key `follow_up_sequence`): after a lead's first contact (not a note),
+  each step (day N: remind the owner with a task, or email a template from the owner's name) runs once,
+  09:00–19:00 Dubai, from the every-minute timer, until the client replies (`lastReplyByLead` in
+  `lead-contact-queries.ts`), the lead is won/lost or someone stops it on the lead. On by default (day 2, 7,
+  30, reminders) for leads first contacted after it was turned on (`since`). The admin edits it in Settings →
+  Follow-ups. The timer now always starts (push reminders only when push is set up).
+- System health (Settings → System health, the admin only; `src/lib/system-health.ts` pure, `health-actions.ts`):
+  database and migrations, Firebase, the two-step key, email, WhatsApp, push, the reminder timer, follow-ups,
+  portal feeds, backups (newest `manifest.json` in `BACKUP_DIR`) and storage space. Services record their last
+  success and failure with `recordServiceOk`/`recordServiceError` (`service_status`; plain problem text only,
+  never client data or setting values).
+- Property brochure (`src/lib/pdf.ts`, a small PDF writer with no dependencies; `brochure.ts` pure layout;
+  `brochure-images.ts` crops photos on the device): a one-page A4 PDF (logo, photos, price, facts, permit number,
+  the agent's name and email; never notes or matching leads), shared from the phone or downloaded.
+- Calculator (`src/lib/mortgage.ts`, `MortgageCalculator.tsx`, on a property and on sale deals): UAE Central Bank
+  loan limits, monthly payment, Dubai fees (estimates, labelled so) and off-plan payment plans, copied as text.
+- Phone and desktop comfort: "Move all overdue to tomorrow" (`src/lib/reschedule.ts`, `schedule-actions.ts`: the
+  person's own items only), pull-to-refresh with "Updated … ago" (`src/mobile/PullToRefresh.tsx`; the browser's
+  own pull-to-reload is off on phones), placeholder outlines while loading (`src/components/Skeleton.tsx`,
+  `app/(frontend)/loading.tsx`; use them instead of "Loading…"), lead changes shown at once and put back if
+  saving fails (`persistLead`), and text size 90–150% per device (`src/lib/text-size.ts`): every font size
+  is `calc(Npx * var(--text-scale))` (Tailwind sizes too, via `@theme`), so write new sizes the same way.
 - Sharing a property: `src/lib/property-share.ts`; the Share button uses the phone's
   share menu with the photos as files (fetched with the session, never made public) and
   copies the text on computers; an optional lead gets a timeline note.

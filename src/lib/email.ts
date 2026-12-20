@@ -14,6 +14,7 @@ import 'server-only'
 
 import { createTransport } from 'nodemailer'
 import { emailHtml } from '@/lib/email-templates'
+import { recordServiceError, recordServiceOk } from '@/lib/service-status'
 
 export const EMAIL_SETTINGS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'] as const
 
@@ -102,8 +103,12 @@ export async function sendEmail(message: OutgoingEmail): Promise<EmailResult> {
       text: message.text,
       html: emailHtml(message.text),
     })
+    void recordServiceOk('email')
     return { ok: true, messageId: String(info.messageId ?? '') }
   } catch (error) {
-    return { ok: false, error: explain(error) }
+    const problem = explain(error)
+    // A wrong client address is not a problem with the email set-up.
+    if (!problem.includes('refused this address')) void recordServiceError('email', problem)
+    return { ok: false, error: problem }
   }
 }

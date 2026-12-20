@@ -34,6 +34,8 @@ import {
   type SummaryCounts,
 } from '@/lib/notifications'
 import { pushConfigured, sendPush } from '@/lib/push'
+import { runFollowUps } from '@/lib/follow-up-runner'
+import { recordServiceOk } from '@/lib/service-status'
 
 const CLOSED_STAGES = ['won', 'lost'] as const
 const KEEP_DELIVERIES_DAYS = 30
@@ -232,14 +234,22 @@ async function sendSummaries(people: DbUser[], now: Date) {
 }
 
 let lastPrune = 0
+// Kept on globalThis: the timer and the System health action may load separate copies of this module.
+const LAST_PASS = Symbol.for('svish.schedulerLastPass')
+const passes = globalThis as typeof globalThis & { [LAST_PASS]?: Date }
+
+/** When this server's timer last finished a pass (for System health). */
+export const lastSchedulerPass = () => passes[LAST_PASS] ?? null
 
 /** One pass: due reminders, the morning summary, and tidying old delivery records. */
 export async function runReminderPass(now: Date = new Date()) {
-  const people = await subscribers()
   let sent = 0
-  if (people.length) {
-    sent += await sendReminders(people, now)
-    sent += await sendSummaries(people, now)
+  if (pushConfigured()) {
+    const people = await subscribers()
+    if (people.length) {
+      sent += await sendReminders(people, now)
+      sent += await sendSummaries(people, now)
+    }
   }
   if (now.getTime() - lastPrune > 60 * 60 * 1000) {
     lastPrune = now.getTime()
@@ -252,7 +262,10 @@ export async function runReminderPass(now: Date = new Date()) {
 const STATE = Symbol.for('svish.pushScheduler')
 type SchedulerState = { timer?: ReturnType<typeof setInterval> }
 
-/** Starts the every-minute pass once per server process. */
+/**
+ * Starts the every-minute pass once per server process: push reminders (when
+ * push is set up) and the automatic follow-ups.
+ */
 export function startPushScheduler() {
   const global = globalThis as typeof globalThis & { [STATE]?: SchedulerState }
   if (global[STATE]) return
@@ -260,14 +273,17 @@ export function startPushScheduler() {
   if (process.env.PUSH_REMINDERS === 'off') return
   if (!pushConfigured()) {
     logWarn('pushScheduler', 'Push notifications are off: VAPID keys are not set (run npm run push:keys).')
-    return
   }
   let running = false
   const tick = async () => {
     if (running) return
     running = true
     try {
-      await runReminderPass()
+      const now = new Date()
+      await runReminderPass(now)
+      await runFollowUps(now)
+      passes[LAST_PASS] = new Date()
+      void recordServiceOk('scheduler', passes[LAST_PASS])
     } catch (error) {
       logError('pushScheduler', error)
     } finally {

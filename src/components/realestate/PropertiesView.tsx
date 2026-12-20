@@ -25,7 +25,9 @@ import { matchLeadsForProperty, propertySummary } from '@/lib/matching'
 import { formatMoney } from '@/lib/money'
 import { listingReference, PORTAL_LABELS } from '@/lib/portal-feed'
 import { MAX_SHARED_PHOTOS, propertyShareText, shareActivityText, sharedPhotoName } from '@/lib/property-share'
+import { brochureFileName } from '@/lib/brochure'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
+import { CalculatorIcon, MortgageCalculator } from './MortgageCalculator'
 import { WhatsAppComposer } from './WhatsAppComposer'
 
 const STATUS_TONE: Record<PropertyStatus, 'green' | 'amber' | 'red' | 'neutral'> = {
@@ -46,6 +48,7 @@ export function PropertiesView({
   role,
   userId,
   userName,
+  userEmail = '',
   templates,
   onOpenLead,
   notify,
@@ -56,6 +59,8 @@ export function PropertiesView({
   role: Role
   userId: string | number
   userName: string
+  /** Shown on brochures, so clients can reply. */
+  userEmail?: string
   templates: TemplateItem[]
   onOpenLead: (leadId: string | number) => void
   notify: (message: string) => void
@@ -188,6 +193,7 @@ export function PropertiesView({
           leads={leads}
           templates={templates}
           userName={userName}
+          userEmail={userEmail}
           editable={canEdit(viewing, role, userId)}
           onEdit={() => {
             setEditing(viewing)
@@ -235,7 +241,7 @@ function Fact({ label, value }: { label: string; value: string }) {
   if (!value) return null
   return (
     <div>
-      <dt className="text-[11px] !text-[var(--ui-muted)]">{label}</dt>
+      <dt className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{label}</dt>
       <dd className="text-sm font-semibold">{value}</dd>
     </div>
   )
@@ -246,6 +252,7 @@ function PropertyDetail({
   leads,
   templates,
   userName,
+  userEmail,
   editable,
   onEdit,
   onOpenLead,
@@ -257,6 +264,7 @@ function PropertyDetail({
   leads: Lead[]
   templates: TemplateItem[]
   userName: string
+  userEmail: string
   editable: boolean
   onEdit: () => void
   onOpenLead: (leadId: string | number) => void
@@ -267,6 +275,8 @@ function PropertyDetail({
   const matches = matchLeadsForProperty(property, leads)
   const [whatsappLead, setWhatsappLead] = useState<Lead | null>(null)
   const [sharing, setSharing] = useState(false)
+  const [brochure, setBrochure] = useState(false)
+  const [calculator, setCalculator] = useState(false)
   return (
     <>
       <Dialog
@@ -275,8 +285,14 @@ function PropertyDetail({
         wide
         footer={
           <>
-            <button className={`${btn.secondary} mr-auto`} onClick={() => setSharing(true)}>
+            <button className={btn.secondary} onClick={() => setSharing(true)}>
               <ShareIcon /> Share
+            </button>
+            <button className={btn.secondary} onClick={() => setBrochure(true)}>
+              <PdfIcon /> Brochure
+            </button>
+            <button className={`${btn.secondary} mr-auto`} onClick={() => setCalculator(true)}>
+              <CalculatorIcon /> Calculator
             </button>
             <button className={btn.secondary} onClick={onClose}>
               Close
@@ -358,7 +374,169 @@ function PropertyDetail({
       {sharing && (
         <ShareDialog property={property} leads={leads} userName={userName} onClose={() => setSharing(false)} notify={notify} />
       )}
+      {brochure && (
+        <BrochureDialog
+          property={property}
+          leads={leads}
+          agent={{ name: userName, email: userEmail }}
+          onClose={() => setBrochure(false)}
+          notify={notify}
+        />
+      )}
+      {calculator && (
+        <MortgageCalculator
+          title={property.title}
+          price={property.priceAED}
+          paymentPlan={property.paymentPlan}
+          offPlan={property.market === 'off-plan'}
+          onClose={() => setCalculator(false)}
+          notify={notify}
+        />
+      )}
     </>
+  )
+}
+
+function PdfIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" strokeLinejoin="round" />
+      <path d="M14 3v5h5M9 13h6M9 17h4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/**
+ * The property brochure (a one-page PDF with photos, price and details): shared
+ * from the phone's share menu, or downloaded on a computer. Made on the device.
+ */
+function BrochureDialog({
+  property,
+  leads,
+  agent,
+  onClose,
+  notify,
+}: {
+  property: PropertyItem
+  leads: Lead[]
+  agent: { name: string; email: string }
+  onClose: () => void
+  notify: (message: string) => void
+}) {
+  const [file, setFile] = useState<File | null>(null)
+  const [error, setError] = useState('')
+  const [leadId, setLeadId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [canShare] = useState(nativeShare)
+  const matching = useMemo(() => matchLeadsForProperty(property, leads).map((match) => match.item), [property, leads])
+  const others = useMemo(
+    () => leads.filter((lead) => !matching.some((match) => match.id === lead.id) && lead.stage !== 'Lost').sort((a, b) => a.name.localeCompare(b.name)),
+    [leads, matching],
+  )
+
+  // Made as soon as the dialog opens, so the Share tap can open the share menu straight away.
+  useEffect(() => {
+    let live = true
+    void import('@/lib/brochure-images')
+      .then(({ makeBrochure }) => makeBrochure(property, agent, brochureFileName(property)))
+      .then((made) => live && setFile(made))
+      .catch(() => live && setError('The brochure couldn’t be made. Please try again.'))
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opened dialog
+  }, [property.id])
+
+  const logSent = async () => {
+    if (!leadId) return
+    const lead = leads.find((item) => String(item.id) === leadId)
+    const result = await saveActivityAction(lead?.id ?? leadId, 'note', `Sent the brochure for ${property.title}`)
+    if (!result.ok) setError(`Sent, but the timeline note failed: ${result.error}`)
+  }
+  const download = async () => {
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    await logSent()
+    notify(leadId ? 'Brochure downloaded and noted on the lead’s timeline' : 'Brochure downloaded')
+    onClose()
+  }
+  const share = async () => {
+    if (!file) return
+    setBusy(true)
+    try {
+      await navigator.share({ title: property.title, files: [file] })
+    } catch (caught) {
+      setBusy(false)
+      if ((caught as DOMException)?.name === 'AbortError') return
+      return setError('This phone couldn’t share the file. Use “Download” instead.')
+    }
+    setBusy(false)
+    await logSent()
+    notify(leadId ? 'Brochure shared and noted on the lead’s timeline' : 'Brochure shared')
+    onClose()
+  }
+  const shareFiles = canShare && file && navigator.canShare?.({ files: [file] })
+
+  return (
+    <Dialog
+      title={`Brochure · ${property.title}`}
+      onClose={onClose}
+      footer={
+        <>
+          {error && <ErrorText>{error}</ErrorText>}
+          <button className={btn.secondary} onClick={onClose}>
+            Cancel
+          </button>
+          <button className={shareFiles ? btn.secondary : btn.primary} disabled={!file} onClick={() => void download()}>
+            {file ? 'Download PDF' : 'Making the brochure…'}
+          </button>
+          {shareFiles && (
+            <button className={btn.primary} disabled={busy} onClick={() => void share()}>
+              Share…
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-sm">
+          A one-page PDF with the photos, price, details{property.permitNumber ? ', permit number' : ''} and your name
+          {agent.email ? ` and email (${agent.email})` : ''}, ready for WhatsApp or email. Notes and matching leads are never
+          included.
+        </p>
+        <Field label="Sending to (optional)" hint="Notes it on the client’s timeline.">
+          <select className={inputClass} value={leadId} onChange={(event) => setLeadId(event.target.value)} aria-label="Sending to">
+            <option value="">Nobody in particular</option>
+            {matching.length > 0 && (
+              <optgroup label="Matching leads">
+                {matching.map((lead) => (
+                  <option key={lead.id} value={String(lead.id)}>
+                    {lead.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {others.length > 0 && (
+              <optgroup label="Other leads">
+                {others.map((lead) => (
+                  <option key={lead.id} value={String(lead.id)}>
+                    {lead.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </Field>
+        {file && <p className="text-xs !text-[var(--ui-muted)]">{file.name} · {Math.max(1, Math.round(file.size / 1024))} KB</p>}
+      </div>
+    </Dialog>
   )
 }
 

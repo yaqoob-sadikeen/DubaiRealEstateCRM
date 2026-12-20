@@ -11,7 +11,7 @@ import {
   weekStartKey,
 } from '@/lib/dubai-time'
 import { toAED } from '@/lib/money'
-import type { DealItem, ViewingItem } from '@/lib/crm-types'
+import type { DealItem, MentionItem, ViewingItem } from '@/lib/crm-types'
 import { amlReportMissing, overduePayments } from '@/lib/deals'
 
 const OPEN_STAGES: Stage[] = ['New', 'Contacted', 'Qualified', 'Viewing', 'Negotiation']
@@ -163,6 +163,7 @@ export type Alert = {
     | 'viewing-result'
     | 'payment-overdue'
     | 'aml-report'
+    | 'mention'
   title: string
   detail: string
   when: string
@@ -176,9 +177,20 @@ export function buildAlerts(
   now = new Date(),
   viewings: ViewingItem[] = [],
   deals: DealItem[] = [],
+  mentions: MentionItem[] = [],
 ): Alert[] {
   const today = dubaiDayKey(now)
   const alerts: Alert[] = []
+  for (const mention of mentions) {
+    alerts.push({
+      id: `mention:${mention.id}`,
+      kind: 'mention',
+      title: `${mention.by} mentioned you`,
+      detail: `${mention.leadName}: “${mention.excerpt}”`,
+      when: formatDateTime(mention.atISO),
+      leadId: mention.leadId,
+    })
+  }
   for (const lead of leads) {
     if (!isOpenLead(lead) || !lead.nextFollowUpISO) continue
     if (isPast(lead.nextFollowUpISO, now)) {
@@ -269,6 +281,7 @@ export function buildAlerts(
     }
   }
   const order: Alert['kind'][] = [
+    'mention',
     'overdue-followup',
     'overdue-task',
     'viewing-result',

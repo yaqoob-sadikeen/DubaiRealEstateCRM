@@ -1,23 +1,42 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SignedInDevice } from '@/app/(frontend)/session-actions'
 import { endOtherSessionsAction, endSessionAction, listSessionsAction, signOutEverywhereAction } from '@/lib/crm-actions'
 import { formatRelative } from '@/lib/dubai-time'
 import { btn, ErrorText, Pill } from './ui'
+import { ListSkeleton } from '../Skeleton'
 
 /** "just now", "3 hours ago", … to sit mid-sentence. */
 const ago = (iso: string) => formatRelative(iso).replace(/^Just now$/, 'just now')
 
 /**
  * Settings → Security (desktop and phone): where you're signed in, with a
- * button to sign out any other device or all of them at once.
+ * button to sign out any other device or all of them at once. `highlight`: a
+ * sign-in picked out from the "New sign-in" alert, with "This wasn't me".
  */
-export function SignedInDevices({ demo = false }: { demo?: boolean }) {
+export function SignedInDevices({ demo = false, highlight = null }: { demo?: boolean; highlight?: string | null }) {
   const [devices, setDevices] = useState<SignedInDevice[] | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [reported, setReported] = useState(false)
+  const picked = useRef<HTMLLIElement>(null)
+
+  useEffect(() => {
+    if (highlight && devices) picked.current?.scrollIntoView({ block: 'center' })
+  }, [highlight, devices])
+
+  const notMe = async (device: SignedInDevice) => {
+    setBusy(device.id)
+    setError('')
+    setNotice('')
+    const result = await endSessionAction(device.id, true)
+    setBusy('')
+    if (!result.ok) return setError(result.error)
+    setDevices(result.data)
+    setReported(true)
+  }
 
   useEffect(() => {
     if (demo) return
@@ -59,15 +78,30 @@ export function SignedInDevices({ demo = false }: { demo?: boolean }) {
       {demo ? (
         <p className="text-xs">Demo logins aren’t signed in on any device.</p>
       ) : !devices ? (
-        !error && <p className="text-xs">Loading…</p>
+        !error && <ListSkeleton rows={2} label="Loading your devices" />
       ) : (
         <>
+          {highlight && !devices.some((device) => device.id === highlight) && !reported && (
+            <p className="rounded-lg bg-[var(--tone-neutral-bg)] px-3 py-2 text-xs !text-[var(--tone-neutral-fg)]">
+              That sign-in has already ended. If it wasn’t you, change your password now (above).
+            </p>
+          )}
+          {reported && (
+            <p role="status" className="rounded-lg bg-[var(--tone-green-bg)] px-3 py-2 text-xs font-semibold !text-[var(--tone-green-fg)]">
+              Signed out. Now change your password (above) so it can’t sign in again.
+            </p>
+          )}
           <ul className="flex flex-col divide-y divide-[var(--ui-line)] rounded-lg border border-[var(--ui-line)]">
             {devices.map((device) => (
-              <li key={device.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <li
+                key={device.id}
+                ref={device.id === highlight ? picked : undefined}
+                className={`flex flex-wrap items-center gap-2 px-3 py-2 ${device.id === highlight ? 'signed-in-devices__picked' : ''}`}
+              >
                 <div className="mr-auto min-w-0">
                   <p className="text-sm font-semibold">
-                    {device.device} {device.current && <Pill tone="green">This device</Pill>}
+                    {device.device} {device.current && <Pill tone="green">This device</Pill>}{' '}
+                    {device.newDevice && !device.current && <Pill tone="amber">New device</Pill>}
                   </p>
                   <p className="text-xs !text-[var(--ui-muted)]">
                     Signed in {ago(device.signedInISO)}
@@ -75,7 +109,12 @@ export function SignedInDevices({ demo = false }: { demo?: boolean }) {
                     {device.ip && ` · ${device.ip}`}
                   </p>
                 </div>
-                {!device.current && (
+                {!device.current && device.id === highlight && (
+                  <button className={btn.danger} disabled={Boolean(busy)} onClick={() => void notMe(device)}>
+                    {busy === device.id ? 'Signing out…' : 'This wasn’t me: sign it out'}
+                  </button>
+                )}
+                {!device.current && device.id !== highlight && (
                   <button
                     className={btn.small}
                     disabled={Boolean(busy)}
@@ -84,6 +123,9 @@ export function SignedInDevices({ demo = false }: { demo?: boolean }) {
                   >
                     {busy === device.id ? 'Signing out…' : 'Sign out'}
                   </button>
+                )}
+                {device.current && device.id === highlight && (
+                  <span className="w-full text-xs !text-[var(--ui-muted)]">That sign-in is this device, so it was you.</span>
                 )}
               </li>
             ))}

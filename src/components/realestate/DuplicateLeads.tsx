@@ -71,7 +71,7 @@ export function DuplicateLeads({
           </li>
         ))}
       </ul>
-      {!canMerge && <p className="text-[11px] !text-[var(--tone-amber-fg)]">Ask your manager to merge them.</p>}
+      {!canMerge && <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--tone-amber-fg)]">Ask your manager to merge them.</p>}
       {merging && (
         <Dialog
           title="Merge duplicate lead"

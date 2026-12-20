@@ -34,6 +34,7 @@ import { isoFromDubai } from '@/lib/dubai-time'
 import { formatMoney } from '@/lib/money'
 import { AccountsExport } from './AccountsExport'
 import { DealPayouts, PayoutsPanel } from './Payouts'
+import { CalculatorIcon, MortgageCalculator } from './MortgageCalculator'
 import { btn, Dialog, ErrorText, Field, inputClass, Pill } from './ui'
 
 const STAGE_TONE: Record<DealStage, 'blue' | 'amber' | 'green' | 'neutral'> = {
@@ -140,7 +141,7 @@ export function DealsView(props: DealsShared) {
           <h2 className="text-sm font-semibold !text-[var(--ui-accent-text)]">
             {role === 'Agent' ? 'Your commission this year' : 'Commission by agent this year'}
           </h2>
-          <p className="mb-2 text-[11px] !text-[var(--ui-muted)]">Completed deals; the agent’s share is paid once the company receives its commission.</p>
+          <p className="mb-2 text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">Completed deals; the agent’s share is paid once the company receives its commission.</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[520px] text-xs">
               <thead>
@@ -198,9 +199,9 @@ export function DealsView(props: DealsShared) {
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <article className="flex flex-col gap-1 rounded-xl border border-[var(--ui-line)] bg-[var(--ui-surface)] p-3.5">
-      <span className="text-[11px] font-semibold !text-[var(--ui-muted)]">{label}</span>
+      <span className="text-[length:calc(11px*var(--text-scale))] font-semibold !text-[var(--ui-muted)]">{label}</span>
       <strong className="text-xl font-semibold">{value}</strong>
-      {note && <small className="text-[11px] !text-[var(--ui-muted)]">{note}</small>}
+      {note && <small className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{note}</small>}
     </article>
   )
 }
@@ -250,6 +251,7 @@ export function DealDetail({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paymentOpen, setPaymentOpen] = useState<DealPayment | 'new' | null>(null)
+  const [calculator, setCalculator] = useState(false)
   const manages = role !== 'Agent'
   const nextStage = isOpenDeal(deal) ? DEAL_FLOW[DEAL_FLOW.indexOf(deal.stage) + 1] : undefined
   const flagged = amlReportNeeded(deal)
@@ -290,6 +292,11 @@ export function DealDetail({
                 Delete
               </button>
             )}
+            {deal.dealType !== 'rental' && (
+              <button className={`${btn.secondary} ${manages ? '' : 'mr-auto'}`} onClick={() => setCalculator(true)}>
+                <CalculatorIcon /> Calculator
+              </button>
+            )}
             <button className={btn.secondary} onClick={onClose}>
               Close
             </button>
@@ -315,7 +322,7 @@ export function DealDetail({
                 <li
                   key={step}
                   aria-current={deal.stage === step ? 'step' : undefined}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                  className={`rounded-full px-3 py-1 text-[length:calc(11px*var(--text-scale))] font-semibold ${
                     done ? 'bg-[var(--ui-accent)] !text-white' : 'bg-[var(--ui-soft)] !text-[var(--ui-muted)]'
                   }`}
                 >
@@ -424,6 +431,15 @@ export function DealDetail({
           <DealPayouts deal={deal} role={role} onChanged={replace} notify={notify} />
         </div>
       </Dialog>
+      {calculator && (
+        <MortgageCalculator
+          title={deal.title}
+          price={deal.priceAED}
+          offPlan={deal.dealType === 'off-plan'}
+          onClose={() => setCalculator(false)}
+          notify={notify}
+        />
+      )}
       {paymentOpen && (
         <PaymentForm
           deal={deal}
@@ -442,7 +458,7 @@ export function DealDetail({
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-[11px] !text-[var(--ui-muted)]">{label}</dt>
+      <dt className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">{label}</dt>
       <dd className="text-sm font-semibold">{value}</dd>
     </div>
   )

@@ -17,6 +17,7 @@ import {
   saveLeadPropertyAction,
   saveTaskAction,
   seedDemoDeals,
+  demoFollowUpSequence,
   resetDemoStageRules,
   setDemoMode,
   syncDemoData,
@@ -159,6 +160,16 @@ import { disablePush, refreshPushSubscription } from '@/lib/push-client'
 import { WhatsAppComposer } from './realestate/WhatsAppComposer'
 import { EmailComposer } from './realestate/EmailComposer'
 import { EmailSettings } from './realestate/EmailSettings'
+import { FollowUpSettings } from './realestate/FollowUpSettings'
+import { MoveOverdue } from './realestate/MoveOverdue'
+import type { MentionItem } from '@/lib/crm-types'
+import { FollowUpStatus } from './realestate/FollowUpStatus'
+import { SystemHealth } from './realestate/SystemHealth'
+import { TextSizeSetting } from './realestate/TextSizeSetting'
+import { NoteInput, NoteText } from './NoteInput'
+import { ListSkeleton, TimelineSkeleton } from './Skeleton'
+import { useMentionable } from '@/lib/use-mentionable'
+import type { FollowUpSequence } from '@/lib/follow-up-sequence'
 
 type Page = 'dashboard' | 'leads' | 'pipeline' | 'deals' | 'properties' | 'tasks' | 'reports' | 'team' | 'settings'
 
@@ -698,14 +709,14 @@ function Login({
           )}
           {onGoogleLogin && mode !== 'reset' && (
             <>
-              <div className="mt-4 flex items-center gap-3 text-[10px] text-[#8d95a2]">
+              <div className="mt-4 flex items-center gap-3 text-[length:calc(10px*var(--text-scale))] text-[#8d95a2]">
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
                 or
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
               </div>
               <button
                 type="button"
-                className="mt-4 flex h-[46px] w-full items-center justify-center gap-3 rounded-[7px] border border-[#dadce0] bg-white text-[13px] font-medium text-[#3c4043] transition-colors hover:bg-[#f8f9fa] disabled:opacity-60"
+                className="mt-4 flex h-[46px] w-full items-center justify-center gap-3 rounded-[7px] border border-[#dadce0] bg-white text-[length:calc(13px*var(--text-scale))] font-medium text-[#3c4043] transition-colors hover:bg-[#f8f9fa] disabled:opacity-60"
                 disabled={busy}
                 onClick={async () => {
                   setGooglePending(true)
@@ -721,7 +732,7 @@ function Login({
           )}
           {onDemoLogin && mode === 'signin' && (
             <div className="mt-5">
-              <div className="flex items-center gap-3 text-[9px] font-semibold tracking-[0.12em] text-[#8d95a2]">
+              <div className="flex items-center gap-3 text-[length:calc(9px*var(--text-scale))] font-semibold tracking-[0.12em] text-[#8d95a2]">
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
                 QUICK DEMO ACCESS
                 <span className="h-px flex-1 bg-[#e3e6eb]" />
@@ -735,7 +746,7 @@ function Login({
                     onClick={() => onDemoLogin(option.role)}
                   >
                     <span className="text-xs">{option.label}</span>
-                    <span className="text-[9px] font-medium text-[#8d95a2]">{option.access}</span>
+                    <span className="text-[length:calc(9px*var(--text-scale))] font-medium text-[#8d95a2]">{option.access}</span>
                   </button>
                 ))}
               </div>
@@ -959,7 +970,7 @@ function Topbar({
               </p>
             )}
             {alerts.length > 0 && (
-              <p className="px-4 pt-2 text-[11px] text-[var(--muted)]">Swipe a notification left to delete it.</p>
+              <p className="px-4 pt-2 text-[length:calc(11px*var(--text-scale))] text-[var(--muted)]">Swipe a notification left to delete it.</p>
             )}
             <div className="notification-list max-h-[60vh] overflow-y-auto">
               {alerts.slice(0, 30).map((item) => (
@@ -1027,7 +1038,7 @@ function PageHeader({
 function EmptyState({ title, text, action }: { title: string; text?: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
-      <strong className="text-[13px]">{title}</strong>
+      <strong className="text-[length:calc(13px*var(--text-scale))]">{title}</strong>
       {text && <p className="max-w-xs text-xs text-[var(--muted)]">{text}</p>}
       {action}
     </div>
@@ -1516,7 +1527,7 @@ function LeadsPage({
           </p>
         )}
         {older && !olderResult ? (
-          <p className="older-leads-note">Loading older leads…</p>
+          <ListSkeleton rows={3} label="Loading older leads" />
         ) : totalShown === 0 ? (
           <EmptyState
             title={leads.length === 0 && !older ? 'No leads yet' : 'No leads match these filters'}
@@ -2180,7 +2191,7 @@ function LeadDrawer({
         </div>
         <div className="drawer-footer">
           {error && (
-            <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
+            <p role="alert" className="mr-auto text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--red-text)]">
               {error}
             </p>
           )}
@@ -2252,12 +2263,15 @@ function LeadDetail({
   dealProps,
   allLeads,
   onLeadsMerged,
+  followUpSequence,
 }: {
   lead: Lead
   role: Role
   agents: TeamMember[]
   tasks: TaskItem[]
   dealProps: DealsShared
+  /** The automatic follow-up steps (for the line on the timeline). */
+  followUpSequence: FollowUpSequence | null
   /** Every lead this person sees, to spot duplicates of this one. */
   allLeads: Lead[]
   onLeadsMerged: (lead: Lead, duplicateId: Lead['id']) => void
@@ -2278,6 +2292,12 @@ function LeadDetail({
   notify: (message: string) => void
 }) {
   const { detail, setDetail, error: detailError, loading, reload } = useLeadDetail(lead.id)
+  /** Colleagues who can be @mentioned on this lead, and every name to highlight in notes. */
+  const mentionPeople = useMentionable(lead, agents, currentUserId)
+  const memberNames = useMemo(
+    () => [...agents.map((member) => member.name), ...mentionPeople.map((person) => person.name)],
+    [agents, mentionPeople],
+  )
   const [tab, setTab] = useState('Timeline')
   const [composerOpen, setComposerOpen] = useState(false)
   const [emailOpen, setEmailOpen] = useState(false)
@@ -2358,6 +2378,7 @@ function LeadDetail({
           ...lead,
           lastContactedISO: last,
           lastContacted: formatRelative(last),
+          firstContactISO: lead.firstContactISO ?? (activityType !== 'note' ? saved.occurredAt : null),
           ...(nextISO ? { nextFollowUpISO: nextISO, nextFollowUp: formatDateTime(nextISO), overdue: false } : {}),
         },
         automation,
@@ -2422,7 +2443,7 @@ function LeadDetail({
           <ContactButton kind="whatsapp" label="WhatsApp" onClick={() => setComposerOpen(true)} />
           {lead.email.trim() && <ContactButton kind="email" label="Email" onClick={() => setEmailOpen(true)} />}
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold tracking-wide text-[var(--muted)]">
+            <span className="text-[length:calc(10px*var(--text-scale))] font-semibold tracking-wide text-[var(--muted)]">
               NEXT FOLLOW-UP {lead.overdue && <b className="text-[var(--red-text)]">· OVERDUE</b>}
             </span>
             <DueDateTimePicker value={followUp} onChange={(value) => void saveFollowUp(value)} compact />
@@ -2465,7 +2486,11 @@ function LeadDetail({
             <Info label="Golden Visa" value={lead.goldenVisa ? 'Interested' : 'Not specified'} />
           </InfoCard>
           <InfoCard title="Interested properties">
-            {loading && !detail && <p className="col-span-full text-xs text-[var(--muted)]">Loading…</p>}
+            {loading && !detail && (
+              <div className="col-span-full">
+                <ListSkeleton rows={2} label="Loading properties" />
+              </div>
+            )}
             {detail?.properties.length === 0 && (
               <p className="col-span-full text-xs text-[var(--muted)]">No properties added yet.</p>
             )}
@@ -2530,7 +2555,7 @@ function LeadDetail({
                   }}
                 />
               ) : (
-                <p className="text-xs">Loading…</p>
+                <ListSkeleton rows={2} label="Loading checks" />
               )}
             </div>
           </InfoCard>
@@ -2628,17 +2653,19 @@ function LeadDetail({
                     onChange={(event) => setActivityWhen(event.target.value)}
                   />
                 </div>
-                <textarea
+                <NoteInput
+                  aria-label="Notes"
                   placeholder="What happened? e.g. Discussed 2BR options in Dubai Marina…"
                   value={activity}
-                  onChange={(e) => setActivity(e.target.value)}
+                  onChange={setActivity}
+                  people={mentionPeople}
                 />
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] text-[var(--muted)]">Next follow-up (optional)</span>
+                  <span className="text-[length:calc(11px*var(--text-scale))] text-[var(--muted)]">Next follow-up (optional)</span>
                   <DueDateTimePicker value={activityFollowUp} onChange={setActivityFollowUp} compact />
                 </div>
                 {activityError && (
-                  <p role="alert" className="text-[11px] font-medium text-[var(--red-text)]">
+                  <p role="alert" className="text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--red-text)]">
                     {activityError}
                   </p>
                 )}
@@ -2646,8 +2673,14 @@ function LeadDetail({
                   {savingActivity ? 'Saving…' : 'Add activity'}
                 </button>
               </div>
+              <FollowUpStatus
+                lead={lead}
+                sequence={followUpSequence}
+                done={detail?.followUps}
+                onChanged={(followUps) => setDetail((current) => (current ? { ...current, followUps } : current))}
+              />
               <div className="timeline">
-                {loading && !detail && <p className="text-xs text-[var(--muted)]">Loading history…</p>}
+                {loading && !detail && <TimelineSkeleton />}
                 {detail?.activities.length === 0 && (
                   <EmptyState title="No activity yet" text="Log calls, WhatsApp messages and viewings here." />
                 )}
@@ -2661,7 +2694,9 @@ function LeadDetail({
                         <strong>{ACTIVITY_LABELS[a.type]}</strong>
                         <span>{formatDateTime(a.occurredAt)}</span>
                       </div>
-                      <p className="whitespace-pre-wrap">{a.notes}</p>
+                      <p className="whitespace-pre-wrap">
+                        <NoteText text={a.notes} names={memberNames} />
+                      </p>
                       <small>{a.author}</small>
                     </div>
                   </div>
@@ -2724,7 +2759,7 @@ function LeadDetail({
                 </button>
               </div>
               {taskError && (
-                <p role="alert" className="-mt-2.5 mb-3 text-[11px] font-medium text-[var(--red-text)]">
+                <p role="alert" className="-mt-2.5 mb-3 text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--red-text)]">
                   {taskError}
                 </p>
               )}
@@ -2816,7 +2851,7 @@ function LeadDetail({
                     <Icon name="document" size={18} />
                     <div className="min-w-0 flex-1">
                       <strong className="block truncate text-xs">{doc.title}</strong>
-                      <small className="text-[10px] text-[var(--muted)]">
+                      <small className="text-[length:calc(10px*var(--text-scale))] text-[var(--muted)]">
                         {DOCUMENT_TYPE_LABELS[doc.documentType] ?? doc.documentType} · {fileSize(doc.fileSize)} ·{' '}
                         {doc.uploadedBy} · {formatDateTime(doc.createdAt)}
                       </small>
@@ -2826,7 +2861,7 @@ function LeadDetail({
                         Open
                       </a>
                     ) : (
-                      <span className="text-[10px] text-[var(--muted)]">Manager access</span>
+                      <span className="text-[length:calc(10px*var(--text-scale))] text-[var(--muted)]">Manager access</span>
                     )}
                   </div>
                 ))}
@@ -3154,7 +3189,7 @@ function PipelinePage({
               </div>
               <div className="kanban-cards">
                 {list.length === 0 && (
-                  <p className="px-2 py-4 text-center text-[11px] text-[var(--muted)]">Drop leads here</p>
+                  <p className="px-2 py-4 text-center text-[length:calc(11px*var(--text-scale))] text-[var(--muted)]">Drop leads here</p>
                 )}
                 {list.map((lead) => (
                   <button
@@ -3206,12 +3241,16 @@ function TasksPage({
   leads,
   currentUserId,
   onOpenLead,
+  onMoved,
+  notify,
 }: {
   tasks: TaskItem[]
   setTasks: React.Dispatch<React.SetStateAction<TaskItem[]>>
   leads: Lead[]
   currentUserId: string | number
   onOpenLead: (leadId: string | number) => void
+  onMoved: (moved: { tasks: Array<{ id: string; dueAt: string }>; leads: Lead[] }) => void
+  notify: (message: string) => void
 }) {
   const [menuId, setMenuId] = useState<string | number | null>(null)
   const [editing, setEditing] = useState<TaskItem | null>(null)
@@ -3311,6 +3350,16 @@ function TasksPage({
                   <span>{tasks.filter((t) => t.group === group).length}</span>
                 </div>
                 {group === 'Today' && <small>{longDayLabel()}</small>}
+                {group === 'Overdue' && (
+                  <MoveOverdue
+                    tasks={tasks}
+                    leads={leads}
+                    userId={currentUserId}
+                    onMoved={onMoved}
+                    notify={notify}
+                    className="outline-btn move-overdue-btn"
+                  />
+                )}
               </div>
               {tasks
                 .filter((t) => t.group === group)
@@ -3480,7 +3529,7 @@ function TasksPage({
             </div>
             <div className="desktop-modal-footer">
               {taskError && (
-                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
+                <p role="alert" className="mr-auto text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--red-text)]">
                   {taskError}
                 </p>
               )}
@@ -3708,11 +3757,11 @@ function TeamPage({
                   </select>
                 </label>
               )}
-              {inviteRole === 'Manager' && <p className="text-[11px] text-[var(--muted)]">A new manager starts with a team of their own.</p>}
+              {inviteRole === 'Manager' && <p className="text-[length:calc(11px*var(--text-scale))] text-[var(--muted)]">A new manager starts with a team of their own.</p>}
             </div>
             <div className="desktop-modal-footer">
               {inviteError && (
-                <p role="alert" className="mr-auto text-[11px] font-medium text-[var(--red-text)]">
+                <p role="alert" className="mr-auto text-[length:calc(11px*var(--text-scale))] font-medium text-[var(--red-text)]">
                   {inviteError}
                 </p>
               )}
@@ -3867,6 +3916,7 @@ function SettingsPage({
   onTeamsChanged,
   stageRules,
   onStageRulesSaved,
+  open,
 }: {
   userEmail: string
   demo: boolean
@@ -3877,8 +3927,13 @@ function SettingsPage({
   onTeamsChanged: (teams: TeamItem[]) => void
   stageRules: StageRuleSettings
   onStageRulesSaved: (rules: StageRuleSettings) => void
+  /** Open a tab (e.g. Security from a "New sign-in" alert), with a device picked out. */
+  open?: { tab: string; sessionId?: string | null; at: number } | null
 }) {
-  const [settingsTab, setSettingsTab] = useState('General')
+  const [settingsTab, setSettingsTab] = useState(open?.tab ?? 'General')
+  useEffect(() => {
+    if (open) setSettingsTab(open.tab)
+  }, [open])
   const [passwordNotice, setPasswordNotice] = useState('')
   const [appearance, setAppearance] = useState<DesktopTheme>(readDesktopTheme)
   // Keep this selector in sync when the header switch changes the theme.
@@ -3893,7 +3948,9 @@ function SettingsPage({
     'Calendar',
     'Pipeline & sources',
     'Security',
-    ...(role === 'Admin' ? ['WhatsApp templates', 'Email', 'Lead capture', 'Portal listings', 'Audit log'] : []),
+    ...(role === 'Admin'
+      ? ['WhatsApp templates', 'Email', 'Follow-ups', 'Lead capture', 'Portal listings', 'System health', 'Audit log']
+      : []),
   ]
   return (
     <>
@@ -3921,6 +3978,10 @@ function SettingsPage({
                         ? 'Ready-made messages your team sends from any lead.'
                         : settingsTab === 'Email'
                         ? 'Email clients from the CRM, with your own templates.'
+                        : settingsTab === 'Follow-ups'
+                        ? 'Remind agents, or email clients, until a new lead replies.'
+                        : settingsTab === 'System health'
+                        ? 'Whether email, WhatsApp, notifications, portals and backups are working.'
                         : settingsTab === 'Lead capture'
                           ? 'Bring portal and website leads in automatically.'
                           : settingsTab === 'Portal listings'
@@ -3944,6 +4005,9 @@ function SettingsPage({
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="full">
+                <TextSizeSetting />
               </div>
               <div className="info-item">
                 <span>Time zone</span>
@@ -3997,6 +4061,8 @@ function SettingsPage({
             </>
           )}
           {settingsTab === 'Email' && role === 'Admin' && <EmailSettings />}
+          {settingsTab === 'Follow-ups' && role === 'Admin' && <FollowUpSettings />}
+          {settingsTab === 'System health' && role === 'Admin' && <SystemHealth />}
           {settingsTab === 'Portal listings' && role === 'Admin' && <PortalListingsSettings />}
           {settingsTab === 'Lead capture' && role === 'Admin' && (
             <LeadCaptureSettings teams={teams} onTeamsChanged={onTeamsChanged} />
@@ -4022,7 +4088,7 @@ function SettingsPage({
                 {passwordNotice && <p className="text-xs font-medium">{passwordNotice}</p>}
                 <button className="primary-btn">Email me a reset link</button>
               </form>
-              <SignedInDevices demo={demo} />
+              <SignedInDevices demo={demo} highlight={open?.tab === 'Security' ? (open.sessionId ?? null) : null} />
               {role === 'Admin' && <TwoStepSettings demo={demo} />}
             </div>
           )}
@@ -4062,6 +4128,13 @@ export default function App({
   const [targets, setTargets] = useState<TargetItem[]>(initialData?.targets ?? [])
   /** Won/lost leads older than the window, left on the server (Leads → Older closed). */
   const [olderClosed, setOlderClosed] = useState(initialData?.olderClosedLeads ?? 0)
+  /** Notes in which colleagues mentioned this person (for the bell). */
+  const [mentions, setMentions] = useState<MentionItem[]>(initialData?.mentions ?? [])
+  const [followUpSequence, setFollowUpSequence] = useState<FollowUpSequence | null>(initialData?.followUpSequence ?? null)
+  /** When the data on screen was last loaded from the server ("Updated 2 min ago"). */
+  const [lastSynced, setLastSynced] = useState(() => Date.now())
+  /** Settings opened on a tab from a link (e.g. Security from a new sign-in alert). */
+  const [settingsOpen, setSettingsOpen] = useState<{ tab: string; sessionId?: string | null; at: number } | null>(null)
   const [page, setPage] = useState<Page>('dashboard')
   const [leadsTab, setLeadsTab] = useState('All')
   const [collapsed, setCollapsed] = useState(false)
@@ -4129,6 +4202,9 @@ export default function App({
     setStageHistory(result.data.stageHistory)
     setTargets(result.data.targets)
     setOlderClosed(result.data.olderClosedLeads)
+    setMentions(result.data.mentions)
+    setFollowUpSequence(result.data.followUpSequence)
+    setLastSynced(Date.now())
     return true
   }, [session])
 
@@ -4194,7 +4270,11 @@ export default function App({
   useEffect(() => {
     if (!openTarget || isMobile) return
     if (openTarget.leadId) setSelectedId(openTarget.leadId)
-    else if (openTarget.page) {
+    else if (openTarget.security) {
+      setPage('settings')
+      setSelectedId(null)
+      setSettingsOpen({ tab: 'Security', sessionId: openTarget.security.sessionId, at: Date.now() })
+    } else if (openTarget.page) {
       setPage(openTarget.page)
       setSelectedId(null)
     }
@@ -4207,7 +4287,8 @@ export default function App({
     if (!session || window.matchMedia('(max-width: 767px)').matches) return
     const params = new URLSearchParams(window.location.search)
     const open = params.get('open')
-    if (!open) return
+    // Security links (new sign-in alerts) are opened by the notification handler above.
+    if (!open || open === 'security') return
     params.delete('open')
     const rest = params.toString()
     window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`)
@@ -4313,12 +4394,12 @@ export default function App({
   const myAvatar = session ? avatarOf(teamMembers, session.id) : null
   const alerts = useMemo(
     () =>
-      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals).filter(
+      buildAlerts(visibleLeads, visibleTasks, new Date(), visibleViewings, visibleDeals, mentions).filter(
         (alert) => !deletedIds.has(alert.id),
       ),
     // `clock` re-evaluates reminders every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, role, clock, deletedIds],
+    [visibleLeads, visibleTasks, visibleViewings, visibleDeals, mentions, role, clock, deletedIds],
   )
   /** Deletes a notification (swiped away) for this person on this device. */
   const deleteAlert = (id: string) => {
@@ -4338,10 +4419,16 @@ export default function App({
     })
   }
 
-  /** Saves a lead and shows the saved version; resolves true when it worked. */
+  /**
+   * Saves a lead and shows the saved version; resolves true when it worked. A
+   * change to a lead already on screen shows at once and is put back if saving fails.
+   */
   const persistLead = async (next: Lead, successMessage: string) => {
+    const before = leads.find((item) => sameId(item.id, next.id))
+    if (before) setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? next : item)))
     const result = await saveLeadAction({ ...next, teamId: next.teamId ?? session?.teamId ?? null })
     if (!result.ok) {
+      if (before) setLeads((items) => items.map((item) => (sameId(item.id, next.id) ? before : item)))
       showNotice(result.error)
       return false
     }
@@ -4354,6 +4441,18 @@ export default function App({
     if (sameId(selectedId, next.id)) setSelectedId(saved.id)
     showNotice(successMessage)
     return true
+  }
+  /** After "Move all overdue to tomorrow": the moved tasks and follow-ups, as saved. */
+  const applyMoved = (moved: { tasks: Array<{ id: string; dueAt: string }>; leads: Lead[] }) => {
+    setTasks((items) =>
+      regroupTasks(
+        items.map((task) => {
+          const change = moved.tasks.find((item) => sameId(item.id, task.id))
+          return change ? { ...task, dueAt: change.dueAt, due: formatDateTime(change.dueAt) } : task
+        }),
+      ),
+    )
+    setLeads((items) => items.map((lead) => moved.leads.find((item) => sameId(item.id, lead.id)) ?? lead))
   }
   /** Updates a lead on screen after the server already changed it (e.g. an activity moved its follow-up). */
   const updateLeadLocally = (next: Lead) =>
@@ -4527,6 +4626,9 @@ export default function App({
     setStageHistory(data.stageHistory)
     setTargets(data.targets)
     setOlderClosed(data.olderClosedLeads)
+    setMentions(data.mentions)
+    setFollowUpSequence(data.followUpSequence)
+    setLastSynced(Date.now())
     setPage('dashboard')
     setSelectedId(null)
   }
@@ -4558,6 +4660,9 @@ export default function App({
     setStageHistory(demoStageHistory(sampleLeads))
     setTargets(demoTargets(team, monthKey()))
     setOlderClosed(0)
+    setMentions([])
+    setFollowUpSequence(demoFollowUpSequence())
+    setLastSynced(Date.now())
     setTeams(
       tree.teams.map(({ manager }) => ({ id: String(manager.teamId), name: `${manager.name}’s team`, assignmentMode: 'off' })),
     )
@@ -4738,6 +4843,9 @@ export default function App({
         targets={targets}
         onTargetsSaved={setTargets}
         onLeadsMerged={onLeadsMerged}
+        followUpSequence={followUpSequence}
+        lastSynced={lastSynced}
+        onMoved={applyMoved}
         onLeadRestored={restoreLead}
         olderClosed={olderClosed}
         onEnsureLead={ensureLead}
@@ -4821,6 +4929,7 @@ export default function App({
               dealProps={dealProps}
               allLeads={visibleLeads}
               onLeadsMerged={onLeadsMerged}
+              followUpSequence={followUpSequence}
             />
           ) : (
             <>
@@ -4899,6 +5008,7 @@ export default function App({
                     role={role}
                     userId={session.id}
                     userName={session.name}
+                    userEmail={session.email}
                     templates={templates}
                     onOpenLead={(id) => setSelectedId(id)}
                     notify={showNotice}
@@ -4931,6 +5041,8 @@ export default function App({
                   setTasks={setTasks}
                   leads={visibleLeads}
                   currentUserId={session.id}
+                  onMoved={applyMoved}
+                  notify={showNotice}
                   onOpenLead={(leadId) => {
                     if (visibleLeads.some((lead) => sameId(lead.id, leadId))) setSelectedId(leadId)
                     else showNotice('This task is not linked to a lead you can open')
@@ -4960,6 +5072,7 @@ export default function App({
                   onTeamsChanged={setTeams}
                   stageRules={stageRules}
                   onStageRulesSaved={setStageRules}
+                  open={settingsOpen}
                 />
               )}
             </>

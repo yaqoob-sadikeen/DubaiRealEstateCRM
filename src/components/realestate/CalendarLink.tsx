@@ -5,6 +5,7 @@ import type { CalendarLinkStatus } from '@/app/(frontend)/calendar-actions'
 import { calendarLinkStatusAction, createCalendarLinkAction, revokeCalendarLinkAction } from '@/lib/crm-actions'
 import { formatRelative } from '@/lib/dubai-time'
 import { btn, ErrorText } from './ui'
+import { ListSkeleton } from '../Skeleton'
 
 /**
  * Settings → Calendar (desktop and phone): a private link that Google, Apple or
@@ -62,7 +63,7 @@ export function CalendarLink({ demo = false }: { demo?: boolean }) {
       {demo ? (
         <p className="rounded-lg bg-[var(--ui-soft)] p-3 text-xs">Calendar links need a real account; demo data stays in this browser.</p>
       ) : !status ? (
-        !error && <p className="text-xs !text-[var(--ui-muted)]">Loading…</p>
+        !error && <ListSkeleton rows={1} label="Loading your calendar link" />
       ) : (
         <>
           {status.active && !link && (
@@ -75,7 +76,7 @@ export function CalendarLink({ demo = false }: { demo?: boolean }) {
           {link && (
             <div className="flex flex-col gap-2 rounded-lg border border-[var(--ui-line)] p-3">
               <span className="text-xs font-semibold">Your private calendar link (shown once)</span>
-              <code className="break-all rounded bg-[var(--ui-soft)] p-2 text-[11px]" aria-label="Calendar link">
+              <code className="break-all rounded bg-[var(--ui-soft)] p-2 text-[length:calc(11px*var(--text-scale))]" aria-label="Calendar link">
                 {link}
               </code>
               <div className="flex flex-wrap gap-1.5">
@@ -94,7 +95,7 @@ export function CalendarLink({ demo = false }: { demo?: boolean }) {
                   Apple / Outlook
                 </a>
               </div>
-              <p className="text-[11px] !text-[var(--ui-muted)]">
+              <p className="text-[length:calc(11px*var(--text-scale))] !text-[var(--ui-muted)]">
                 Outlook on the web: Add calendar → Subscribe from web, then paste the link.
               </p>
             </div>

@@ -84,6 +84,7 @@ import {
 } from '@/lib/lead-validation'
 import { hashKey } from '@/lib/integration-keys'
 import { logError } from '@/lib/log'
+import { recordMentions } from '@/lib/mention-notify'
 import { phoneKey } from '@/lib/phone'
 import { endSessions } from '@/lib/sessions'
 import { applyStageEvent } from '@/lib/stage-automation'
@@ -264,7 +265,7 @@ export async function saveLeadAction(input: Lead): Promise<ActionResult<Lead>> {
     const assignee = agent
     if (assignee.id !== user.id && existing?.assignedAgentId !== assignee.id) {
       const lead = { id, name: values.name, source: values.source }
-      pushLater(() => sendPush([assignee.id], messages.leadAssigned(lead, user.name), { kind: 'assignments' }))
+      pushLater(() => sendPush([assignee.id], messages.leadAssigned(lead, user.name), { kind: 'assignments', urgent: true }))
     }
     // An agent who hands a lead to someone else can no longer read it back.
     const saved = await readLead(user, id)
@@ -423,7 +424,7 @@ export async function importLeadsAction(
         if (owner && owner !== user.id) perAgent.set(owner, (perAgent.get(owner) ?? 0) + 1)
       }
       for (const [agentId, total] of perAgent) {
-        pushLater(() => sendPush([agentId], messages.leadsAssigned(total, user.name), { kind: 'assignments' }))
+        pushLater(() => sendPush([agentId], messages.leadsAssigned(total, user.name), { kind: 'assignments', urgent: true }))
       }
       await audit({
         actor: user,
@@ -567,6 +568,8 @@ export async function saveActivityAction(
         await tx.update(leads).set({ nextFollowUp: followUp }).where(eq(leads.id, lead.id))
       }
     })
+    // "@Leila call him before 5": tell the colleagues mentioned.
+    await recordMentions(lead, id, notes, user).catch((error) => logError('recordMentions', error, { userId: user.id }))
     // Calls, meetings and messages move the lead forward (Settings → Pipeline & sources).
     const event = activityEvent(type, notes)
     const automation = event ? await applyStageEvent(lead, event, user, { at: occurredAt }) : undefined

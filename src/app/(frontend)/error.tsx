@@ -31,7 +31,7 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
             Reload
           </button>
         </div>
-        {reference && <p className="mt-4 text-[11px] text-[#8d95a2]">Error reference: {reference}</p>}
+        {reference && <p className="mt-4 text-[length:calc(11px*var(--text-scale))] text-[#8d95a2]">Error reference: {reference}</p>}
       </section>
     </main>
   )

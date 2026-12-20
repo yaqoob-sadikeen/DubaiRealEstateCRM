@@ -1,6 +1,7 @@
 import React from 'react'
 import type { Metadata, Viewport } from 'next'
 import './styles.css'
+import { TEXT_SIZE_SCRIPT } from '@/lib/text-size'
 
 const title = 'Svish Realty CRM'
 const description =
@@ -23,7 +24,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* The text size chosen on this device (Settings → Appearance), before the first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: TEXT_SIZE_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-white text-zinc-950 antialiased">
         <div id="root" tabIndex={-1}>
           {children}

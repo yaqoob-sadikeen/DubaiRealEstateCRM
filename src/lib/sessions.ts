@@ -18,7 +18,13 @@ const TOUCH_MS = 5 * 60 * 1000
 export const hashSession = (sessionCookie: string) => createHash('sha256').update(sessionCookie).digest('hex')
 
 /** Records a new sign-in; also clears rows that have run out. */
-export async function recordSession(userId: string, sessionCookie: string, userAgent: string, ip: string | null) {
+export async function recordSession(
+  userId: string,
+  sessionCookie: string,
+  userAgent: string,
+  ip: string | null,
+  device: { isNew: boolean; deviceId: string | null } = { isNew: false, deviceId: null },
+) {
   const now = new Date()
   await db.delete(userSessions).where(lt(userSessions.expiresAt, now))
   const id = crypto.randomUUID()
@@ -30,6 +36,8 @@ export async function recordSession(userId: string, sessionCookie: string, userA
     ip: ip?.slice(0, 45) || null,
     lastSeenAt: now,
     expiresAt: new Date(now.getTime() + FIREBASE_SESSION_MS),
+    newDevice: device.isNew,
+    knownDeviceId: device.deviceId,
   })
   return id
 }

@@ -14,6 +14,7 @@ import 'server-only'
 // Without the first four, WhatsApp sending is off and the composer only opens WhatsApp.
 
 import { createHmac, timingSafeEqual } from 'crypto'
+import { recordServiceError, recordServiceOk } from '@/lib/service-status'
 
 export function whatsappConfigured() {
   return Boolean(
@@ -85,9 +86,17 @@ async function post(payload: Record<string, unknown>): Promise<SendResult> {
     error?: { code?: number; message?: string; error_data?: { details?: string } }
   }
   const messageId = body.messages?.[0]?.id
-  if (response.ok && messageId) return { ok: true, messageId }
+  if (response.ok && messageId) {
+    void recordServiceOk('whatsapp-send')
+    return { ok: true, messageId }
+  }
   const code = body.error?.code
-  return { ok: false, code, error: explain(code, body.error?.error_data?.details || body.error?.message || '') }
+  const error = explain(code, body.error?.error_data?.details || body.error?.message || '')
+  // Problems with the set-up (token, template, Meta's side), not with one client's number.
+  if (code === 190 || code === 132001 || response.status === 401 || response.status >= 500) {
+    void recordServiceError('whatsapp-send', error)
+  }
+  return { ok: false, code, error }
 }
 
 /** Free text (allowed within 24 hours of the client's last message). */

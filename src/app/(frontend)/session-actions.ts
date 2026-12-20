@@ -6,7 +6,7 @@
 
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { db } from '@/db'
-import { pushSubscriptions, users, userSessions } from '@/db/schema'
+import { knownDevices, pushSubscriptions, users, userSessions } from '@/db/schema'
 import { fail, SESSION_EXPIRED, throttle, type ActionResult } from '@/lib/action-helpers'
 import { getSessionState } from '@/lib/app-auth'
 import { audit } from '@/lib/audit'
@@ -22,6 +22,8 @@ export type SignedInDevice = {
   signedInISO: string
   lastSeenISO: string
   current: boolean
+  /** Signed in from a browser not used before (the person was alerted). */
+  newDevice: boolean
 }
 
 /** The signed-in person (two-step done) and this request's session id. */
@@ -44,6 +46,7 @@ async function devicesOf(userId: string, currentId: string): Promise<SignedInDev
       signedInISO: row.createdAt.toISOString(),
       lastSeenISO: row.lastSeenAt.toISOString(),
       current: row.id === currentId,
+      newDevice: row.newDevice,
     }))
     .sort((a, b) => Number(b.current) - Number(a.current))
 }
@@ -61,8 +64,12 @@ export async function listSessionsAction(): Promise<ActionResult<SignedInDevice[
   }
 }
 
-/** Signs one of your other devices out (and stops its notifications). */
-export async function endSessionAction(sessionId: string): Promise<ActionResult<SignedInDevice[]>> {
+/**
+ * Signs one of your other devices out (and stops its notifications). With
+ * `notMe` ("This wasn't me"), the browser is also forgotten, so signing in on it
+ * again raises a new alert.
+ */
+export async function endSessionAction(sessionId: string, notMe = false): Promise<ActionResult<SignedInDevice[]>> {
   const state = await signedIn()
   if (!state) return fail(SESSION_EXPIRED)
   const limited = throttle(state.user)
@@ -70,14 +77,24 @@ export async function endSessionAction(sessionId: string): Promise<ActionResult<
   if (!isUuid(sessionId)) return fail('This device could not be found.')
   if (sessionId === state.sessionId) return fail('This is the device you’re using. Use Sign out instead.')
   try {
+    const [row] = await db
+      .select({ device: userSessions.device, knownDeviceId: userSessions.knownDeviceId })
+      .from(userSessions)
+      .where(and(eq(userSessions.id, sessionId), eq(userSessions.userId, state.user.id)))
+      .limit(1)
     const ended = await endSessions({ sessionId, userId: state.user.id })
+    if (ended && notMe && row?.knownDeviceId) {
+      await db.delete(knownDevices).where(and(eq(knownDevices.id, row.knownDeviceId), eq(knownDevices.userId, state.user.id)))
+    }
     if (ended) {
       await audit({
         actor: state.user,
-        action: 'auth.session_end',
+        action: notMe ? 'auth.not_me' : 'auth.session_end',
         entityType: 'user',
         entityId: state.user.id,
-        summary: `${state.user.name} signed out one of their other devices`,
+        summary: notMe
+          ? `${state.user.name} reported a sign-in on ${row?.device || 'a device'} as not them; it was signed out`
+          : `${state.user.name} signed out one of their other devices`,
       })
     }
     return { ok: true, data: await devicesOf(state.user.id, state.sessionId) }
